@@ -1,4 +1,8 @@
+# The requirements-dev.txt header lists --no-index, but that flag was never
+# passed. pip-tools 7.6.0 with click 8.5.0 writes it on every run, as of
+# December 2026. Drop --no-index when regenerating, or pip finds no packages.
 -r requirements.in
 pytest
 pytest-cov
+pytest-xdist
 pre-commit

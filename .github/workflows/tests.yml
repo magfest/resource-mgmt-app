@@ -21,9 +21,11 @@ jobs:
           pip install -r requirements.txt
           pip install -r requirements-dev.txt
 
+      # One worker per runner core. Each worker has its own in-memory SQLite
+      # database, so tests do not share state across workers.
       - name: Run tests
         env:
           APP_ENV: testing
           SECRET_KEY: ci-test-secret-key
           DEV_LOGIN_ENABLED: "false"
-        run: pytest --tb=short -q
+        run: pytest --tb=short -q -n auto
