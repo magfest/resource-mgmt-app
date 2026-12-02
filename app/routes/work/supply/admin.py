@@ -63,6 +63,7 @@ from .. import work_bp
 from .admin_lines import (
     SupplyAdminError,
     admin_add_line,
+    admin_change_line_notes,
     admin_change_requested_quantity,
     admin_item_choices,
     admin_remove_line,
@@ -856,7 +857,8 @@ def supply_admin_line_add(public_id: str):
         quantity = parse_admin_quantity(request.form.get("quantity"))
         notes = normalize_reason(request.form.get("notes"), required=False)
         return admin_add_line(work_item, item, quantity, notes, user_ctx,
-                              at_finalize=at_finalize)
+                              at_finalize=at_finalize,
+                              requester_notes=request.form.get("requester_notes"))
 
     return _run_line_edit(
         public_id, edit,
@@ -880,6 +882,20 @@ def supply_admin_line_quantity(public_id: str, line_number: int):
     return _run_line_edit(
         public_id, edit,
         lambda line: f"Line {line.line_number} now asks for {line.supply_detail.quantity_requested}.",
+        _line_page_error(line_number),
+    )
+
+
+@work_bp.post("/admin/supply/order/<public_id>/lines/<int:line_number>/notes")
+def supply_admin_line_notes(public_id: str, line_number: int):
+    """Replace a line's Notes; the review decision stands."""
+    def edit(work_item, user_ctx, at_finalize):
+        line = _locked_line(work_item, line_number)
+        admin_change_line_notes(line, request.form.get("requester_notes"), user_ctx)
+        return line
+
+    return _run_line_edit(
+        public_id, edit, lambda line: f"Line {line.line_number} notes saved.",
         _line_page_error(line_number),
     )
 

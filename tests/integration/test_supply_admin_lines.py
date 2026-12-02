@@ -621,3 +621,95 @@ def test_queue_selector_shows_filtered_event_with_no_orders(app, client, seed_wo
     alt = seed_workflow_data["second_event_cycle"]
     body = client.get(f"/admin/supply/queue/?event={alt.code}").get_data(as_text=True)
     assert re.search(rf'<option value="{alt.code}"\s+selected>', body)
+
+
+# Edit notes
+
+def _notes(client, env, number, notes, return_to="order"):
+    return client.post(f"{env.admin_url}/lines/{number}/notes", data={
+        "requester_notes": notes, "return_to": return_to,
+    })
+
+
+def test_edit_notes_keeps_the_review_decision(app, client, seed_workflow_data):
+    env = _env(client, seed_workflow_data)
+    assert _reviewer_decides(client, env, 1, "approve", approved_quantity="40")["success"]
+
+    resp = _notes(client, env, 1, "Rental order R-100\r\nPick up at dock")
+
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith(env.order_url)
+    line = _line(env, 1)
+    assert line.supply_detail.requester_notes == "Rental order R-100\nPick up at dock"
+    assert _ag(line).status == "APPROVED"
+    assert line.supply_detail.quantity_reviewed == 40
+    audit = WorkLineAuditEvent.query.filter_by(
+        work_line_id=line.id, field_name="requester_notes").one()
+    assert audit.event_type == "FIELD_CHANGE"
+    assert audit.old_value == "" and audit.new_value == "Rental order R-100\nPick up at dock"
+    assert audit.created_by_user_id == "test:admin"
+
+
+def test_edit_notes_refusals(app, client, seed_workflow_data):
+    env = _env(client, seed_workflow_data, quantities=(100, 5))
+    env.sharpie.notes_required = True
+    db.session.commit()
+    detail = _line(env, 1).supply_detail
+    detail.requester_notes = "booth"
+    db.session.commit()
+
+    for number, text, message in (
+            (1, "booth", "Line 1 already has those notes."),
+            (1, "   ", "Sharpie Markers needs notes; they cannot be cleared."),
+            (1, "x" * 5001, "Keep notes to 5000 characters or fewer.")):
+        resp = _notes(client, env, number, text)
+        assert resp.status_code == 302
+        page = client.get(resp.headers["Location"]).get_data(as_text=True)
+        assert message in page, text[:10]
+
+    _remove(client, env, 2)
+    resp = _notes(client, env, 2, "anything")
+    assert "Line 2 is already removed." in client.get(resp.headers["Location"]).get_data(as_text=True)
+    assert WorkLineAuditEvent.query.filter_by(field_name="requester_notes").count() == 0
+
+
+def test_line_page_offers_notes_edit_and_says_it_stays_decided(app, client, seed_workflow_data):
+    env = _env(client, seed_workflow_data)
+    _line(env, 1).supply_detail.requester_notes = "for registration"
+    db.session.commit()
+
+    body = client.get(f"{env.line_url}/1/review").get_data(as_text=True)
+
+    assert f'action="{env.admin_url}/lines/1/notes"' in body
+    assert ">for registration</textarea>" in body
+    assert "Saving notes does not send the line back to the review group." in body
+
+    _notes(client, env, 1, "R-100")
+    body = client.get(f"{env.line_url}/1/review").get_data(as_text=True)
+    assert "NOTES CHANGED" in body
+
+
+def test_add_line_fills_department_notes(app, client, seed_workflow_data):
+    env = _env(client, seed_workflow_data)
+    page = client.get(f"{env.admin_url}/lines/add").get_data(as_text=True)
+    assert 'name="requester_notes"' in page
+
+    resp = _add(client, env, env.board, 3, requester_notes="3x SDI cables\r\nfor stage B",
+                notes="split from line 1")
+
+    assert resp.status_code == 302
+    detail = _line(env, 2).supply_detail
+    assert detail.requester_notes == "3x SDI cables\nfor stage B"
+
+
+def test_add_line_needs_notes_for_a_notes_required_item(app, client, seed_workflow_data):
+    env = _env(client, seed_workflow_data)
+    env.board.notes_required = True
+    db.session.commit()
+
+    resp = _add(client, env, env.board, 1)
+
+    assert resp.status_code == 200
+    assert "Foam Board needs notes." in resp.get_data(as_text=True)
+    db.session.expire_all()
+    assert WorkLine.query.filter_by(work_item_id=env.order.id).count() == 1

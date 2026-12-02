@@ -40,7 +40,11 @@
       <input type="number" name="quantity" min="1" max="100000" step="1" required
              value="{{ values.get('quantity', '') }}" style="width: 8rem;">
     </label>
-    <label class="small" style="display: block; margin-bottom: 16px;">Reason (optional)
+    <label class="small" style="display: block; margin-bottom: 12px;">Notes
+      <span class="muted">(shown on the line, like the department's notes)</span>
+      <textarea name="requester_notes" rows="3" maxlength="5000" style="width: 100%;">{{ values.get('requester_notes', '') }}</textarea>
+    </label>
+    <label class="small" style="display: block; margin-bottom: 16px;">Reason for adding (optional)
       <input type="text" name="notes" maxlength="1000" value="{{ values.get('notes', '') }}">
     </label>
     <div style="display: flex; gap: 12px; align-items: center;">
