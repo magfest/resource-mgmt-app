@@ -30,7 +30,7 @@
         {% for category, items in admin_items %}
           <optgroup label="{{ category.name }}">
             {% for item in items %}
-              <option value="{{ item.id }}"{% if chosen == item.id|string %} selected{% endif %}>{{ item.item_name }} ({{ item.unit }})</option>
+              <option value="{{ item.id }}"{% if chosen == item.id|string %} selected{% endif %}>{{ item.item_name }} ({{ item.unit }}){% if not item.is_orderable %} - not in catalog{% endif %}</option>
             {% endfor %}
           </optgroup>
         {% endfor %}

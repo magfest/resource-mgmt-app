@@ -159,13 +159,10 @@ def test_add_line_at_finalize_lands_approved_without_group_review(app, client, s
 def test_add_refuses_unavailable_items_and_bad_quantities(app, client, seed_workflow_data):
     env = _env(client, seed_workflow_data)
     retired = seed_item(env.category, "Retired Item", is_active=False)
-    hidden = seed_item(env.category, "Deploy Only AP")
-    hidden.is_orderable = False
     db.session.commit()
     unavailable = "That item is not available to order."
     for item, qty, message in (
             (retired, 1, unavailable),
-            (hidden, 1, unavailable),
             (env.board, 0, "Enter a quantity of at least 1."),
             (env.board, "abc", "Enter a whole-number quantity."),
             (env.board, 100001, "Enter a quantity of 100,000 or less."),
@@ -175,6 +172,22 @@ def test_add_refuses_unavailable_items_and_bad_quantities(app, client, seed_work
         assert message in resp.get_data(as_text=True), (item.name, qty)
     db.session.expire_all()
     assert WorkLine.query.filter_by(work_item_id=env.order.id).count() == 1
+
+
+def test_admin_adds_an_item_hidden_from_the_catalog(app, client, seed_workflow_data):
+    env = _env(client, seed_workflow_data)
+    hidden = seed_item(env.category, "Laminator")
+    hidden.is_orderable = False
+    db.session.commit()
+
+    page = client.get(f"{env.admin_url}/lines/add").get_data(as_text=True)
+    assert re.search(rf'value="{hidden.id}"[^>]*>Laminator \(each\) - not in catalog<', page)
+    assert f'>Foam Board (each)<' in page
+
+    assert _add(client, env, hidden, 2).status_code == 302
+    line = _line(env, 2)
+    assert line.supply_detail.item_id == hidden.id
+    assert _ag(line).status == "PENDING"
 
 
 def test_new_line_number_counts_removed_lines(app, client, seed_workflow_data):

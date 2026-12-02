@@ -1140,7 +1140,7 @@ class TestSupplyItemDetailEditMode:
         assert ">for registration</textarea>" in html
         assert "Save changes" in html
 
-    def test_item_on_two_lines_links_to_order_page(
+    def test_item_on_two_lines_links_to_order_page_and_adds_another(
         self, app, client, seed_workflow_data
     ):
         wt = _seed_supply(seed_workflow_data)
@@ -1153,7 +1153,10 @@ class TestSupplyItemDetailEditMode:
 
         assert "On your order as 2 lines" in html
         assert f'href="/{seed_workflow_data["cycle"].code}/{seed_workflow_data["department"].code}/supply/order/{work_item.public_id}"' in html
-        assert 'name="quantity"' not in html
+        assert f"/supply/order/{work_item.public_id}/lines/add" in html
+        assert "/update" not in html
+        assert "Add another line" in html
+        assert ">tech booth<" not in html
 
     def test_item_not_in_order_keeps_add_form(self, app, client, seed_workflow_data):
         wt = _seed_supply(seed_workflow_data)
@@ -1264,7 +1267,29 @@ class TestSupplyCatalogRowActions:
         assert ">Edit</a>" in one_row
         two_row = _row_html(html, third.id)
         assert "Edit on order page" in two_row
-        assert "data-supply-open" not in two_row
+        # A department splits one item across groups, such as radios for three
+        # teams, so a third line must stay reachable from the row.
+        assert "data-supply-open" in two_row and "Add another line" in two_row
+        assert "data-update-url" not in two_row
+
+    def test_third_line_of_one_item_is_added(self, app, client, seed_workflow_data):
+        work_item, (category, popular_item, plain_item) = self._setup(seed_workflow_data)
+        _add_line(work_item, plain_item, quantity=1, notes="a", line_number=1)
+        _add_line(work_item, plain_item, quantity=1, notes="b", line_number=2)
+        cycle = seed_workflow_data["cycle"]
+        dept = seed_workflow_data["department"]
+        _login(client, "test:admin")
+
+        resp = client.post(
+            f"/{cycle.code}/{dept.code}/supply/order/{work_item.public_id}/lines/add",
+            data={"item_id": str(plain_item.id), "quantity": "4", "notes": "c"},
+        )
+
+        assert resp.status_code == 302
+        db.session.expire_all()
+        lines = WorkLine.query.filter_by(work_item_id=work_item.id).order_by(WorkLine.line_number).all()
+        assert [l.supply_detail.item_id for l in lines] == [plain_item.id] * 3
+        assert lines[2].supply_detail.requester_notes == "c"
 
     def test_rows_have_no_inputs_and_one_dialog(self, app, client, seed_workflow_data):
         work_item, _ = self._setup(seed_workflow_data)
