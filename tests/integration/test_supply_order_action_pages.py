@@ -144,14 +144,15 @@ def test_admin_sees_change_card_with_origin(app, client, seed_workflow_data):
     body = client.get(f"{env.line_url}/1/review?return_to=finalize").get_data(as_text=True)
     assert f'action="{env.admin_url}/lines/1/quantity"' in body
     assert f'action="{env.admin_url}/lines/1/remove"' in body
-    assert body.count('name="return_to" value="finalize"') == 2
+    assert f'action="{env.admin_url}/lines/1/notes"' in body
+    assert body.count('name="return_to" value="finalize"') == 3
     assert "Changes here skip the review group." in body
 
 
 def test_change_card_defaults_to_the_order_origin(app, client, seed_workflow_data):
     env = _env(client, seed_workflow_data)
     body = client.get(f"{env.line_url}/1/review?return_to=https://evil.example").get_data(as_text=True)
-    assert body.count('name="return_to" value="order"') == 2
+    assert body.count('name="return_to" value="order"') == 3
     assert "evil.example" not in body
     assert ("Quantity changes here go back to the review group. "
             "The department sees every change and its reason.") in body

@@ -49,6 +49,8 @@ from .form_utils import (
 from .line_state import ADDED_COMMENT_PREFIX, is_line_removed, is_order_closed
 
 MAX_REASON_LENGTH = 1000
+# Department notes have no limit on the requester side; this bounds a paste.
+MAX_LINE_NOTES_LENGTH = 5000
 
 REMOVED_REVIEW_NOTE = "Removed by Supply admin: {reason}"
 
@@ -218,13 +220,15 @@ def _reopen_review(review: WorkLineReview, line: WorkLine, reason: str, user_ctx
 
 
 def admin_add_line(work_item, item: SupplyItem, quantity: int, notes: str | None,
-                   user_ctx, *, at_finalize: bool) -> WorkLine:
+                   user_ctx, *, at_finalize: bool,
+                   requester_notes: str | None = None) -> WorkLine:
     """Add a line to a submitted order.
 
     From the finalize screen it lands approved with no group review. From the
     order page it is routed to its category's group as PENDING. `notes` is the
-    admin's optional reason; it goes to the audit row and a public comment,
-    never to `requester_notes`, which holds only the department's words.
+    admin's optional reason for adding it, kept in the audit row and a public
+    comment. `requester_notes` fills the line's Notes, which reviewers, reports
+    and the inventory allocation page read.
     """
     # Imported here: admin_final.helpers must not load with the work routes.
     from app.routes.admin_final.helpers import get_or_create_admin_review
@@ -233,6 +237,9 @@ def admin_add_line(work_item, item: SupplyItem, quantity: int, notes: str | None
     _check_quantity(quantity)
     if item is None or not item.is_active:
         raise SupplyAdminError("That item is not available to order.")
+    requester_notes = normalize_line_notes(requester_notes)
+    if requester_notes is None and item.notes_required:
+        raise SupplyAdminError(f"{item.item_name} needs notes.")
 
     # Removed lines keep their numbers, so the max covers them too.
     last = (
@@ -252,6 +259,7 @@ def admin_add_line(work_item, item: SupplyItem, quantity: int, notes: str | None
         work_line=line,
         item=item,
         quantity_requested=quantity,
+        requester_notes=requester_notes,
         added_by_admin_user_id=user_ctx.user_id,
     )
     db.session.add(detail)
@@ -302,6 +310,45 @@ def admin_add_line(work_item, item: SupplyItem, quantity: int, notes: str | None
             created_by_user_id=user_ctx.user_id,
         ))
     return line
+
+
+def normalize_line_notes(raw: str | None) -> str | None:
+    """Return a line's notes with CRLF as LF and outer whitespace stripped, or None."""
+    text = (raw or "").replace("\r\n", "\n").strip()
+    if len(text) > MAX_LINE_NOTES_LENGTH:
+        raise SupplyAdminError(
+            f"Keep notes to {MAX_LINE_NOTES_LENGTH} characters or fewer."
+        )
+    return text or None
+
+
+def admin_change_line_notes(line: WorkLine, raw_notes: str | None, user_ctx) -> None:
+    """Replace a line's department notes, recording the old text in line history.
+
+    The review decision stands: notes carry details such as a rental order
+    number, and changing them does not change what the group approved.
+    """
+    require_editable_order(line.work_item)
+    detail = _require_live_line(line)
+    notes = normalize_line_notes(raw_notes)
+    if notes is None and detail.item is not None and detail.item.notes_required:
+        raise SupplyAdminError(
+            f"{detail.item.item_name} needs notes; they cannot be cleared."
+        )
+    old_notes = detail.requester_notes
+    if notes == old_notes:
+        raise SupplyAdminError(f"Line {line.line_number} already has those notes.")
+
+    detail.requester_notes = notes
+    db.session.add(WorkLineAuditEvent(
+        work_line_id=line.id,
+        event_type=AUDIT_EVENT_FIELD_CHANGE,
+        field_name="requester_notes",
+        # "" rather than None: the History templates print None as the word.
+        old_value=old_notes or "",
+        new_value=notes or "",
+        created_by_user_id=user_ctx.user_id,
+    ))
 
 
 def admin_change_requested_quantity(line: WorkLine, new_quantity: int, reason: str,

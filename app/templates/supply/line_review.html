@@ -187,6 +187,17 @@
             {% endif %}
           </div>
 
+          <form method="post" class="form-narrow" style="margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #eee;"
+                action="{{ url_for('work.supply_admin_line_notes', public_id=work_item.public_id, line_number=line.line_number) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="return_to" value="{{ return_to }}">
+            <label class="small" style="display: block; margin-bottom: 4px;">Notes
+              <textarea name="requester_notes" rows="4" maxlength="5000" style="width: 100%;">{{ detail.requester_notes or '' }}</textarea>
+            </label>
+            <div class="muted small" style="margin-bottom: 8px;">Saving notes does not send the line back to the review group. Line History keeps the old text.</div>
+            <button type="submit" class="btn">Save notes</button>
+          </form>
+
           <form method="post" class="form-narrow" style="margin-bottom: 16px;"
                 action="{{ url_for('work.supply_admin_line_quantity', public_id=work_item.public_id, line_number=line.line_number) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -252,6 +263,10 @@
                   {% else %}
                     <span class="pill">REVIEW: {{ event.new_value }}</span>
                   {% endif %}
+                {% elif event.event_type == 'FIELD_CHANGE' and event.field_name == 'requester_notes' %}
+                  <span class="pill">NOTES CHANGED</span>
+                  <div class="small" style="margin-top: 4px;"><span class="muted">Was:</span> <span style="white-space: pre-wrap;">{{ event.old_value or '(empty)' }}</span></div>
+                  <div class="small"><span class="muted">Now:</span> <span style="white-space: pre-wrap;">{{ event.new_value or '(empty)' }}</span></div>
                 {% elif event.event_type == 'REQUESTER_RESPONSE' %}
                   <span class="pill" style="background: #d1fae5; color: #065f46;">RESPONDED</span>
                 {% else %}
