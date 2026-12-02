@@ -96,13 +96,16 @@ def normalize_reason(raw: str | None, *, required: bool) -> str | None:
 
 
 def admin_item_choices() -> list[tuple[SupplyCategory, list[SupplyItem]]]:
-    """Active, orderable items grouped by active category, for the add picker."""
+    """Active items grouped by active category, for the add picker.
+
+    Items with is_orderable False are included. That flag hides an item from
+    the department catalog; it does not stop a Supply admin adding it.
+    """
     items = (
         SupplyItem.query
         .join(SupplyCategory, SupplyItem.category_id == SupplyCategory.id)
         .filter(
             SupplyItem.is_active == True,  # noqa: E712
-            SupplyItem.is_orderable == True,  # noqa: E712
             SupplyCategory.is_active == True,  # noqa: E712
         )
         .order_by(
@@ -228,7 +231,7 @@ def admin_add_line(work_item, item: SupplyItem, quantity: int, notes: str | None
 
     require_editable_order(work_item)
     _check_quantity(quantity)
-    if item is None or not item.is_active or not item.is_orderable:
+    if item is None or not item.is_active:
         raise SupplyAdminError("That item is not available to order.")
 
     # Removed lines keep their numbers, so the max covers them too.
