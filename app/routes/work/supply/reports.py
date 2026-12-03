@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from flask import Response, abort, flash, render_template, request, url_for
-from sqlalchemy import select
+from sqlalchemy import Select, select
 
 from app import db
 from app.models import (
@@ -90,24 +91,15 @@ def reviewer_quantity(review_status: str | None, quantity_reviewed: int | None,
     return None
 
 
-def demand_lines(event_cycle_id: int, *, include_drafts: bool,
-                 category_id: int | None = None,
-                 item_id: int | None = None) -> list[DemandRow]:
-    """Live Supply order lines for one event, in one query.
+def live_supply_lines(event_cycle_id: int, statuses: Sequence[str], *entities) -> Select:
+    """Select `entities` over the live Supply order lines of one event.
 
     Closed orders, removed lines and archived orders are left out. Items that
     were deactivated after being ordered stay in: the demand was real.
     """
-    statuses = [WORK_ITEM_STATUS_SUBMITTED, WORK_ITEM_STATUS_FINALIZED]
-    if include_drafts:
-        statuses.append(WORK_ITEM_STATUS_DRAFT)
-    query = (
-        select(
-            SupplyOrderLineDetail, SupplyItem.item_name, SupplyItem.unit,
-            SupplyCategory.name, Department.name, Department.code,
-            WorkItem.public_id, WorkItem.status, EventCycle.code,
-            WorkLineReview.status,
-        )
+    return (
+        select(*entities)
+        .select_from(SupplyOrderLineDetail)
         .join(WorkLine, WorkLine.id == SupplyOrderLineDetail.work_line_id)
         .join(WorkItem, WorkItem.id == WorkLine.work_item_id)
         .join(SupplyOrderDetail, SupplyOrderDetail.work_item_id == WorkItem.id)
@@ -116,9 +108,6 @@ def demand_lines(event_cycle_id: int, *, include_drafts: bool,
         .join(EventCycle, EventCycle.id == WorkPortfolio.event_cycle_id)
         .join(SupplyItem, SupplyItem.id == SupplyOrderLineDetail.item_id)
         .join(SupplyCategory, SupplyCategory.id == SupplyItem.category_id)
-        .outerjoin(WorkLineReview, db.and_(
-            WorkLineReview.work_line_id == WorkLine.id,
-            WorkLineReview.stage == REVIEW_STAGE_APPROVAL_GROUP))
         .where(
             WorkPortfolio.event_cycle_id == event_cycle_id,
             WorkItem.status.in_(statuses),
@@ -126,6 +115,27 @@ def demand_lines(event_cycle_id: int, *, include_drafts: bool,
             SupplyOrderDetail.closed_at.is_(None),
             SupplyOrderLineDetail.removed_at.is_(None),
         )
+    )
+
+
+def demand_lines(event_cycle_id: int, *, include_drafts: bool,
+                 category_id: int | None = None,
+                 item_id: int | None = None) -> list[DemandRow]:
+    """Live Supply order lines for one event, in one query."""
+    statuses = [WORK_ITEM_STATUS_SUBMITTED, WORK_ITEM_STATUS_FINALIZED]
+    if include_drafts:
+        statuses.append(WORK_ITEM_STATUS_DRAFT)
+    query = (
+        live_supply_lines(
+            event_cycle_id, statuses,
+            SupplyOrderLineDetail, SupplyItem.item_name, SupplyItem.unit,
+            SupplyCategory.name, Department.name, Department.code,
+            WorkItem.public_id, WorkItem.status, EventCycle.code,
+            WorkLineReview.status,
+        )
+        .outerjoin(WorkLineReview, db.and_(
+            WorkLineReview.work_line_id == WorkLine.id,
+            WorkLineReview.stage == REVIEW_STAGE_APPROVAL_GROUP))
         .order_by(SupplyCategory.name, SupplyItem.item_name, Department.name, WorkItem.public_id)
     )
     if category_id is not None:
