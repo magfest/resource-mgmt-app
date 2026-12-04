@@ -1,0 +1,161 @@
+{# One Supply item across departments, with decision controls for reviewers. #}
+{% extends "layout/base.html" %}
+{% from "supply/_line_decision_macros.html" import pending_controls, undo_form with context %}
+
+{% block title %}Review by item{% endblock %}
+
+{% block content %}
+  <div style="display:flex; justify-content:space-between; gap:16px; align-items:flex-start; flex-wrap: wrap; margin-bottom: 16px;">
+    <div>
+      <h1 style="margin:0;">{{ item.item_name if item else "Review by item" }}</h1>
+      {% if item and cycle %}
+        <div class="muted" style="margin-top:4px;">
+          {{ cycle.name }} &middot; {{ item.unit }} &middot; {{ current.category_name }}
+          &middot; <a href="{{ url_for('work.supply_report_item', item_id=item.id, event=cycle.code) }}">Demand report for this item</a>
+        </div>
+      {% endif %}
+    </div>
+    <form id="picker-form" method="get" action="{{ url_for('work.supply_review_by_item') }}" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <label for="rbi-event" class="muted small">Event</label>
+      <select id="rbi-event" name="event">
+        {% for ev in event_options %}
+          <option value="{{ ev.code }}" {% if cycle and ev.code == cycle.code %}selected{% endif %}>{{ ev.name }}</option>
+        {% endfor %}
+      </select>
+      {% if options %}
+        <label for="rbi-item" class="muted small">Item</label>
+        <select id="rbi-item" name="item">
+          {% for o in options %}
+            {% if loop.first or o.category_name != loop.previtem.category_name %}
+              {% if not loop.first %}</optgroup>{% endif %}
+              <optgroup label="{{ o.category_name }}">
+            {% endif %}
+            <option value="{{ o.item_id }}" {% if current and o.item_id == current.item_id %}selected{% endif %}>{{ o.label }}</option>
+            {% if loop.last %}</optgroup>{% endif %}
+          {% endfor %}
+        </select>
+      {% endif %}
+      <noscript><button type="submit" class="btn">Show</button></noscript>
+      {% if next_option %}
+        <a class="btn" href="{{ url_for('work.supply_review_by_item', event=cycle.code, item=next_option.item_id) }}">Next waiting &rarr;</a>
+      {% endif %}
+    </form>
+  </div>
+
+  {% if not current %}
+    <section class="card">
+      <p class="muted" style="margin:0;">Nothing is routed to your review groups for this event.</p>
+    </section>
+  {% else %}
+    <div style="display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;">
+      <div class="card" style="flex: 1; min-width: 130px; text-align: center;">
+        <div style="font-size: 24px; font-weight: 700;" id="tile-requested">{{ totals.requested }}</div>
+        <div class="muted small">Requested</div>
+        <div class="muted small">{{ totals.departments }} departments, {{ totals.orders }} orders</div>
+      </div>
+      <div class="card" style="flex: 1; min-width: 130px; text-align: center;">
+        <div style="font-size: 24px; font-weight: 700; color: #059669;" id="tile-approved">{{ totals.approved }}</div>
+        <div class="muted small">Approved so far</div>
+        {% if totals.finalized_lines %}<div class="muted small">{{ totals.finalized_lines }} finalized</div>{% endif %}
+      </div>
+      <div class="card" style="flex: 1; min-width: 130px; text-align: center;">
+        <div style="font-size: 24px; font-weight: 700; color: #d97706;" id="tile-waiting">{{ totals.waiting }}</div>
+        <div class="muted small">{{ scope.waiting_label }}</div>
+      </div>
+      <div class="card" style="flex: 1; min-width: 130px; text-align: center;">
+        <div style="font-size: 24px; font-weight: 700;" id="tile-flagged">{{ totals.flagged_departments }}</div>
+        <div class="muted small">On 2+ orders</div>
+      </div>
+    </div>
+
+    {% if draft_count %}
+      <p class="muted small">
+        {% if draft_count == 1 %}1 more line is on a draft order and not listed.{% else %}{{ draft_count }} more lines are on draft orders and not listed.{% endif %}
+      </p>
+    {% endif %}
+
+    {% for group in groups %}
+      <section class="card" {% if group.flagged %}style="border: 2px solid #d97706;"{% endif %}>
+        <h2 style="margin: 0 0 8px 0; font-size: 18px;">
+          {{ group.department_name }}
+          {% if group.flagged %}
+            <span class="small" style="color: #b45309; font-weight: 600;">Same item on {{ group.order_count }} orders{% if group.same_qty %}, same qty{% endif %}</span>
+          {% endif %}
+        </h2>
+        <table class="responsive-cards" style="table-layout: auto;">
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th style="width: 90px;">Qty</th>
+              <th>Notes</th>
+              <th style="width: 380px;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in group.rows %}
+              {% set approved = approved_by_line[row.line.id] %}
+              <tr data-line-url="{{ row.line_url }}"
+                  data-requested-qty="{{ row.detail.quantity_requested }}"
+                  data-status="{{ row.state }}"
+                  data-undo-return="review_by_item"
+                  data-approved-qty="{{ approved if approved is not none else '' }}"
+                  data-waiting="{{ 1 if waiting_by_line[row.line.id] else 0 }}">
+                <td data-label="Order">
+                  <a href="{{ url_for('work.supply_order_detail', event=cycle.code, dept=row.dept_code, public_id=row.work_item.public_id) }}">{{ row.work_item.public_id }}</a>
+                  {% if row.submitted_at %}<div class="muted small">{{ row.submitted_at.strftime('%b %d') }}</div>{% endif %}
+                </td>
+                <td class="num" data-label="Qty">
+                  {{ row.detail.quantity_requested }}
+                  {% if row.detail.quantity_confidence_label %}<div class="muted small">{{ row.detail.quantity_confidence_label }}</div>{% endif %}
+                </td>
+                <td data-label="Notes" style="white-space: pre-wrap;">{{ row.detail.requester_notes or '' }}</td>
+                <td class="line-actions cell-stack" data-label="Actions">
+                  {% if row.state == 'pending' %}
+                    {% if row.decidable %}
+                      {{ pending_controls(row.detail.quantity_requested) }}
+                    {% else %}
+                      <span class="muted small">Waiting on review group</span>
+                    {% endif %}
+                  {% elif row.state == 'kicked_back' %}
+                    <span class="muted small">Waiting on requester</span>
+                  {% else %}
+                    <span class="muted small">{{ row.status_label }}</span>
+                    {% if row.can_undo %}{{ undo_form(row.line_url ~ '/reopen', 'review_by_item') }}{% endif %}
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </section>
+    {% endfor %}
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% include "supply/_line_decision_script.html" %}
+<script nonce="{{ csp_nonce }}">
+  document.getElementById('picker-form').addEventListener('change', function () {
+    this.submit();
+  });
+
+  // Requested and flagged are fixed by the item; a decision moves only
+  // Approved so far and Waiting. Totals are re-summed from the rows.
+  document.addEventListener('supply:line-decided', function (e) {
+    var row = e.target;
+    var d = e.detail;
+    var approved = '';
+    if (d.status === 'APPROVED' && d.quantity !== null) approved = d.quantity;
+    else if (d.status === 'REJECTED') approved = '0';
+    row.setAttribute('data-approved-qty', approved);
+    row.setAttribute('data-waiting', '0');
+    var approvedTotal = 0, waitingTotal = 0;
+    document.querySelectorAll('tr[data-line-url]').forEach(function (r) {
+      approvedTotal += parseInt(r.getAttribute('data-approved-qty'), 10) || 0;
+      waitingTotal += parseInt(r.getAttribute('data-waiting'), 10) || 0;
+    });
+    document.getElementById('tile-approved').textContent = approvedTotal;
+    document.getElementById('tile-waiting').textContent = waitingTotal;
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,179 @@
+{# Decision script for Supply review pages. Include inside {% block scripts %}.
+   Rows are any [data-line-url] element: data-line-url is the line URL without
+   an action, data-requested-qty and data-undo-return feed the redraw, and
+   data-kicked-label optionally overrides the "Waiting on requester" text.
+   The script fires "supply:line-decided" on the row after every redraw.
+   buildUndoForm mirrors the undo_form macro in _line_decision_macros.html;
+   change both together. #}
+<script nonce="{{ csp_nonce }}">
+(function() {
+  var csrfToken = '{{ csrf_token() }}';
+
+  var statusLabels = {
+    'PENDING': 'Pending',
+    'APPROVED': 'Approved',
+    'APPROVED_NEEDS_REVIEW': 'Approved',
+    'REJECTED': 'Rejected',
+    'NEEDS_INFO': 'Info Requested',
+    'NEEDS_ADJUSTMENT': 'Adjustment Requested'
+  };
+  var statusMap = { 'approve': 'APPROVED', 'reject': 'REJECTED', 'needs-info': 'NEEDS_INFO' };
+  var requiresNote = ['reject', 'needs-info'];
+
+  function setPill(row, status) {
+    var pill = row.querySelector('.line-status-pill');
+    if (!pill) return;
+    pill.textContent = statusLabels[status] || status;
+    // Matches the pill classes render_status_pill chooses on the server.
+    pill.className = 'pill line-status-pill';
+    if (status === 'APPROVED' || status === 'APPROVED_NEEDS_REVIEW') {
+      pill.classList.add('pill-success');
+    } else if (status === 'REJECTED') {
+      pill.classList.add('pill-rejected');
+    } else if (status === 'NEEDS_INFO' || status === 'NEEDS_ADJUSTMENT') {
+      pill.classList.add('pill-warning');
+    } else {
+      pill.classList.add('pill-draft');
+    }
+  }
+
+  function setCell(cell, text, color) {
+    cell.innerHTML = '<span class="muted small"></span>';
+    cell.firstChild.textContent = text;
+    if (color) {
+      cell.firstChild.className = 'small';
+      cell.firstChild.style.color = color;
+    }
+  }
+
+  function readOnlyText(row, status, quantity) {
+    if (status === 'APPROVED' || status === 'APPROVED_NEEDS_REVIEW') {
+      var requested = row.getAttribute('data-requested-qty');
+      // Same wording as reviewer_quantity_label, so a reload reads the same.
+      if (quantity !== null && quantity !== '' && requested) {
+        return 'Approved ' + quantity + ' of ' + requested;
+      }
+      return 'Approved';
+    }
+    if (status === 'REJECTED') return 'Rejected';
+    return row.getAttribute('data-kicked-label') || 'Waiting on requester';
+  }
+
+  function announce(row, status, quantity) {
+    row.setAttribute('data-status', status);
+    setPill(row, status);
+    row.dispatchEvent(new CustomEvent('supply:line-decided', {
+      bubbles: true,
+      detail: { status: status, quantity: quantity }
+    }));
+  }
+
+  document.addEventListener('click', function(e) {
+    var btn = e.target.closest('.quick-action');
+    if (!btn) return;
+    var row = btn.closest('[data-line-url]');
+    if (!row) return;
+
+    var action = btn.getAttribute('data-action');
+    var noteInput = row.querySelector('.line-note');
+    var note = noteInput ? noteInput.value.trim() : '';
+    var feedback = row.querySelector('.action-feedback');
+    var feedbackSpinner = feedback.querySelector('.feedback-spinner');
+    var feedbackText = feedback.querySelector('.feedback-text');
+    var actionsCell = row.querySelector('.line-actions');
+
+    if (requiresNote.indexOf(action) !== -1 && !note) {
+      feedbackText.textContent = 'Note required for this action';
+      feedbackSpinner.style.display = 'none';
+      feedback.style.display = 'block';
+      feedback.style.color = '#dc3545';
+      noteInput.focus();
+      return;
+    }
+
+    var buttons = row.querySelectorAll('.quick-action');
+    function enable() {
+      buttons.forEach(function(b) { b.disabled = false; b.style.opacity = '1'; });
+    }
+    buttons.forEach(function(b) { b.disabled = true; b.style.opacity = '0.6'; });
+    feedbackSpinner.style.display = 'inline';
+    feedbackText.textContent = 'Processing...';
+    feedback.style.display = 'block';
+    feedback.style.color = '#666';
+
+    var formData = new FormData();
+    formData.append('csrf_token', csrfToken);
+    if (note) formData.append('note', note);
+    formData.append('ajax', '1');
+    var qtyInput = row.querySelector('.line-approve-qty');
+    var quantity = (action === 'approve' && qtyInput) ? qtyInput.value.trim() : null;
+    if (quantity !== null) formData.append('approved_quantity', quantity);
+
+    fetch(row.getAttribute('data-line-url') + '/' + action, {
+      method: 'POST',
+      body: formData,
+      headers: { 'Accept': 'application/json' }
+    })
+    .then(function(response) { return response.json(); })
+    .then(function(data) {
+      if (data.success) {
+        var newStatus = statusMap[action];
+        setCell(actionsCell, readOnlyText(row, newStatus, quantity));
+        if (data.can_undo && (newStatus === 'APPROVED' || newStatus === 'REJECTED')) {
+          actionsCell.appendChild(buildUndoForm(row));
+        }
+        announce(row, newStatus, quantity);
+      } else if (data.removed) {
+        // A Supply admin removed the line after this page loaded.
+        var name = row.querySelector('.line-item-name');
+        if (name) name.style.textDecoration = 'line-through';
+        setCell(actionsCell, data.error, '#dc3545');
+        announce(row, 'REJECTED', null);
+      } else if (data.current_status && data.current_status !== 'PENDING') {
+        // Someone else decided this line first; show their result, no Undo.
+        setCell(actionsCell, readOnlyText(row, data.current_status, null));
+        var err = document.createElement('div');
+        err.className = 'small';
+        err.style.color = '#dc3545';
+        err.textContent = data.error || 'This line was already decided';
+        actionsCell.appendChild(err);
+        announce(row, data.current_status, null);
+      } else {
+        feedbackSpinner.style.display = 'none';
+        feedbackText.textContent = data.error || 'Error occurred';
+        feedback.style.color = '#dc3545';
+        enable();
+      }
+    })
+    .catch(function() {
+      feedbackSpinner.style.display = 'none';
+      feedbackText.textContent = 'Network error';
+      feedback.style.color = '#dc3545';
+      enable();
+    });
+  });
+
+  function buildUndoForm(row) {
+    var form = document.createElement('form');
+    form.method = 'post';
+    form.action = row.getAttribute('data-line-url') + '/reopen';
+    form.style.display = 'inline';
+    form.style.marginLeft = '8px';
+    [['csrf_token', csrfToken], ['return_to', row.getAttribute('data-undo-return')]].forEach(function(pair) {
+      var input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = pair[0];
+      input.value = pair[1];
+      form.appendChild(input);
+    });
+    var button = document.createElement('button');
+    button.type = 'submit';
+    button.className = 'btn';
+    button.style.padding = '2px 8px';
+    button.style.fontSize = '12px';
+    button.textContent = 'Undo';
+    form.appendChild(button);
+    return form;
+  }
+})();
+</script>

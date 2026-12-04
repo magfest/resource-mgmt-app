@@ -85,6 +85,7 @@
         {% for group in supply_groups %}
           <a href="{{ url_for('approvals.dashboard_group', group_code=group.code) }}">{{ group.name }}</a>
         {% endfor %}
+        <a href="{{ url_for('work.supply_review_by_item') }}">Review by Item</a>
         {% endif %}
         {% if nav_supply_reports and not supply_admin %}
         <div class="top-nav-menu-label">Supply Orders</div>
@@ -95,6 +96,7 @@
         <a href="{{ url_for('work.supply_admin_queue') }}">Supply Queue</a>
         <a href="{{ url_for('work.supply_all_orders') }}">All Supply Orders</a>
         <a href="{{ url_for('work.supply_report_demand') }}">Demand Report</a>
+        {% if not supply_groups %}<a href="{{ url_for('work.supply_review_by_item') }}">Review by Item</a>{% endif %}
         <a href="{{ url_for('approvals.dashboard_home', work_type='SUPPLY') }}">Reviewer Groups</a>
         <a href="{{ url_for('admin_config.supply_categories.list_supply_categories') }}">Supply Categories</a>
         <a href="{{ url_for('admin_config.supply_items.list_supply_items') }}">Supply Items</a>
