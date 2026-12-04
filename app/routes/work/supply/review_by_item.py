@@ -9,10 +9,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from flask import url_for
+from flask import render_template, request, url_for
 from sqlalchemy import case, func, select
 
 from app import db
+from app.routes import get_user_ctx
 from app.models import (
     ApprovalGroup,
     Department,
@@ -37,7 +38,14 @@ from app.routes.work.helpers.review_state import (
     get_line_review_state,
 )
 from .line_state import final_quantity_label, reviewer_quantity_label
-from .reports import live_supply_lines, reviewer_quantity
+from .. import work_bp
+from .reports import (
+    _require_report_reader,
+    _resolve_event,
+    _supply_event_options,
+    live_supply_lines,
+    reviewer_quantity,
+)
 
 _LISTED = [WORK_ITEM_STATUS_SUBMITTED, WORK_ITEM_STATUS_FINALIZED]
 
@@ -173,6 +181,15 @@ def _status_label(state: str, detail, ag) -> str | None:
     return None
 
 
+def _line_base_url(line, work_item, dept_code: str, event_code: str) -> str:
+    """Return the line URL without its action; callers append /approve, /reopen and so on."""
+    review_url = url_for(
+        "approvals.line_review", event=event_code, dept=dept_code,
+        public_id=work_item.public_id, line_num=line.line_number,
+        work_type_slug="supply")
+    return review_url.removesuffix("/review")
+
+
 def item_rows(event_cycle_id: int, item_id: int, user_ctx) -> list[ItemLineRow]:
     """Return every listed line of one item, with state and permitted actions."""
     query = (
@@ -196,10 +213,7 @@ def item_rows(event_cycle_id: int, item_id: int, user_ctx) -> list[ItemLineRow]:
             decidable=state == STATE_PENDING and can_decide_line(line, user_ctx),
             can_undo=state == STATE_DECIDED and can_reopen_line(line, user_ctx),
             status_label=_status_label(state, detail, ag),
-            line_url=url_for(
-                "approvals.line_review", event=event_code, dept=dept_code,
-                public_id=work_item.public_id, line_num=line.line_number,
-                work_type_slug="supply"),
+            line_url=_line_base_url(line, work_item, dept_code, event_code),
             ag_status=ag.status if ag is not None else None,
         ))
     return rows
@@ -247,33 +261,33 @@ class ItemTotals:
     flagged_departments: int
 
 
-def _counts_as_waiting(row: ItemLineRow, scope: ReviewerScope) -> bool:
+def counts_as_waiting(row: ItemLineRow, scope: ReviewerScope) -> bool:
     if row.state != STATE_PENDING:
         return False
     return (scope.waiting_group_ids is None
             or row.routed_group_id in scope.waiting_group_ids)
 
 
+def row_approved(row: ItemLineRow) -> int | None:
+    """Return the row's share of "Approved so far", or None when undecided."""
+    detail = row.detail
+    if row.state == STATE_FINALIZED:
+        return detail.quantity_approved or 0
+    return reviewer_quantity(
+        row.ag_status, detail.quantity_reviewed, detail.quantity_requested)
+
+
 def item_totals(rows: list[ItemLineRow], groups: list[DepartmentGroup],
                 scope: ReviewerScope) -> ItemTotals:
     """Sum one item's rows; `approved` mixes admin-final and reviewer quantities."""
-    approved = 0
-    for row in rows:
-        detail = row.detail
-        if row.state == STATE_FINALIZED:
-            approved += detail.quantity_approved or 0
-            continue
-        reviewed = reviewer_quantity(
-            row.ag_status, detail.quantity_reviewed, detail.quantity_requested)
-        if reviewed is not None:
-            approved += reviewed
+    approved = sum(row_approved(r) or 0 for r in rows)
     return ItemTotals(
         requested=sum(r.detail.quantity_requested for r in rows),
         departments=len(groups),
         orders=len({r.work_item.id for r in rows}),
         approved=approved,
         finalized_lines=sum(1 for r in rows if r.state == STATE_FINALIZED),
-        waiting=sum(1 for r in rows if _counts_as_waiting(r, scope)),
+        waiting=sum(1 for r in rows if counts_as_waiting(r, scope)),
         flagged_departments=sum(1 for g in groups if g.flagged),
     )
 
@@ -307,3 +321,42 @@ def draft_line_count(event_cycle_id: int, item_id: int) -> int:
         func.count(SupplyOrderLineDetail.work_line_id),
     ).where(SupplyItem.id == item_id)
     return int(db.session.scalar(query) or 0)
+
+
+@work_bp.get("/admin/supply/review-by-item")
+def supply_review_by_item():
+    """One item's lines across departments, with decision controls for reviewers."""
+    supply_wt = _require_report_reader()
+    user_ctx = get_user_ctx()
+    cycle, unknown = _resolve_event(supply_wt, (request.args.get("event") or "").strip())
+    scope = reviewer_scope(user_ctx, supply_wt)
+
+    options: list[ItemOption] = []
+    current = None
+    rows: list[ItemLineRow] = []
+    if cycle is not None:
+        options = item_options(cycle.id, scope)
+        wanted = request.args.get("item", type=int)
+        current = next((o for o in options if o.item_id == wanted), None) \
+            or pick_default_item(options)
+    groups: list[DepartmentGroup] = []
+    totals = None
+    drafts = 0
+    next_option = None
+    if current is not None:
+        rows = item_rows(cycle.id, current.item_id, user_ctx)
+        groups = group_by_department(rows)
+        totals = item_totals(rows, groups, scope)
+        drafts = draft_line_count(cycle.id, current.item_id)
+        next_option = next_waiting_item(options, current.item_id)
+
+    return render_template(
+        "supply/review_by_item.html",
+        cycle=cycle, unknown_event=unknown, event_options=_supply_event_options(supply_wt),
+        options=options, current=current,
+        item=db.session.get(SupplyItem, current.item_id) if current else None,
+        groups=groups, totals=totals, scope=scope, draft_count=drafts,
+        next_option=next_option,
+        approved_by_line={r.line.id: row_approved(r) for r in rows},
+        waiting_by_line={r.line.id: counts_as_waiting(r, scope) for r in rows},
+    )

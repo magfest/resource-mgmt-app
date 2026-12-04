@@ -1,0 +1,43 @@
+{# Decision controls shared by the Supply line review pages. #}
+{% macro pending_controls(requested_qty) %}
+<div class="quick-action-row" style="display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap;">
+  <label class="small" style="font-weight: 600; display: flex; align-items: center; gap: 4px; width: 100%;">
+    Approve qty
+    <input type="number" class="line-approve-qty" min="1" step="1"
+           value="{{ requested_qty if requested_qty else 1 }}"
+           style="width: 80px; padding: 4px 8px; font-size: 12px;">
+  </label>
+  <input type="text" class="line-note" placeholder="Note (required for reject/info)"
+         style="flex: 1; min-width: 120px; padding: 4px 8px; font-size: 12px;">
+  <div class="ag-actions" style="display: flex; gap: 4px;">
+    <button type="button" class="btn quick-action" data-action="approve"
+            style="padding: 4px 8px; font-size: 12px; background: #059669; color: #fff; border-color: #059669;">
+      Approve
+    </button>
+    <button type="button" class="btn quick-action" data-action="reject"
+            style="padding: 4px 8px; font-size: 12px; background: #dc3545; color: #fff; border-color: #dc3545;">
+      Reject
+    </button>
+    <button type="button" class="btn quick-action" data-action="needs-info"
+            style="padding: 4px 8px; font-size: 12px;">
+      Info
+    </button>
+  </div>
+</div>
+<div class="action-feedback" style="display: none; margin-top: 4px; font-size: 12px;">
+  <span class="feedback-spinner" style="display: none;">
+    <svg width="14" height="14" viewBox="0 0 24 24" style="vertical-align: middle; margin-right: 4px; animation: spin 1s linear infinite;">
+      <circle cx="12" cy="12" r="10" stroke="#666" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/>
+    </svg>
+  </span>
+  <span class="feedback-text"></span>
+</div>
+{% endmacro %}
+
+{% macro undo_form(reopen_url, return_to) %}
+<form method="post" action="{{ reopen_url }}" style="display: inline;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="return_to" value="{{ return_to }}">
+  <button type="submit" class="btn" style="padding: 2px 8px; font-size: 12px;">Undo</button>
+</form>
+{% endmacro %}

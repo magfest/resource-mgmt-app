@@ -1,6 +1,8 @@
 """Data layer for the Supply review-by-item page."""
 from datetime import datetime, timezone
 
+import re
+
 import pytest
 
 from app import db
@@ -31,8 +33,8 @@ from app.routes.work.supply.review_by_item import (
 )
 
 from .supply_helpers import (
-    add_line, login, seed_approval_group, seed_category, seed_item, seed_supply,
-    set_pickup_details,
+    add_line, login, seed_approval_group, seed_category, seed_item, seed_reviewer,
+    seed_supply, set_pickup_details,
 )
 
 _counter = {"n": 0}
@@ -248,3 +250,129 @@ def test_draft_line_count(app, world):
     _sub(world, world["bravo"], world["water"], 5)
     assert draft_line_count(world["cycle"].id, world["water"].id) == 2
     assert draft_line_count(world["cycle"].id, world["cords"].id) == 0
+
+
+URL = "/admin/supply/review-by-item"
+
+
+def _get(world, user, item=None, **params):
+    login(world["client"], user)
+    if item is not None:
+        params["item"] = item.id
+    return world["client"].get(URL, query_string=params)
+
+
+def _supply_admin(world, user_id="test:sadmin2"):
+    db.session.add(User(id=user_id, email=f"{user_id}@test.local",
+                        display_name="SA2", is_active=True))
+    db.session.flush()
+    db.session.add(UserRole(user_id=user_id, role_code=ROLE_WORKTYPE_ADMIN,
+                            work_type_id=world["wt"].id))
+    db.session.commit()
+    return user_id
+
+
+def test_outsider_gets_403(app, world):
+    db.session.add(User(id="test:outsider", email="o@test.local",
+                        display_name="Out", is_active=True))
+    db.session.commit()
+    assert _get(world, "test:outsider").status_code == 403
+
+
+def test_group_member_sees_controls_on_own_group_lines_only(app, world):
+    _, mine = _sub(world, world["alpha"], world["cords"], 5)
+    _sub(world, world["bravo"], world["cords"], 5)
+    mine.supply_detail.routed_approval_group_id = world["fnb"].id
+    db.session.commit()
+    seed_reviewer(world["data"], world["fnb"])
+    body = _get(world, "test:reviewer", world["cords"]).data
+    assert body.count(b'data-action="approve"') == 1
+    assert b"Waiting on review group" in body
+
+
+def test_waiting_tile_counts_own_group_only(app, world):
+    _sub(world, world["alpha"], world["water"], 5)
+    _, other = _sub(world, world["bravo"], world["water"], 5)
+    other.supply_detail.routed_approval_group_id = world["ops"].id
+    db.session.commit()
+    seed_reviewer(world["data"], world["fnb"])
+    body = _get(world, "test:reviewer", world["water"]).data.decode()
+    tile = re.search(r'id="tile-waiting"[^>]*>\s*(\d+)\s*<', body)
+    assert tile.group(1) == "1"
+    assert body.count('data-waiting="1"') == 1 and body.count('data-waiting="0"') == 1
+    admin_body = _get(world, "test:admin", world["water"]).data.decode()
+    assert re.search(r'id="tile-waiting"[^>]*>\s*2\s*<', admin_body)
+
+
+def test_supply_admin_without_group_is_read_only(app, world):
+    _sub(world, world["alpha"], world["water"], 5)
+    user = _supply_admin(world)
+    body = _get(world, user, world["water"]).data
+    assert b'data-action="approve"' not in body
+    assert b"Waiting on review group" in body
+
+
+def test_finalized_order_never_shows_controls(app, world):
+    work_item, _ = _sub(world, world["alpha"], world["water"], 5)
+    work_item.status = "FINALIZED"
+    db.session.commit()
+    body = _get(world, "test:admin", world["water"]).data
+    assert b"Finalized: " in body
+    assert b'data-action="approve"' not in body
+
+
+@pytest.mark.parametrize("raw", ["999999", "abc", "unlisted"])
+def test_bad_item_param_falls_back_to_default(app, world, raw):
+    _sub(world, world["alpha"], world["water"], 5)
+    param = world["cords"].id if raw == "unlisted" else raw
+    login(world["client"], "test:admin")
+    resp = world["client"].get(URL, query_string={"item": param})
+    assert resp.status_code == 200
+    assert b"Bottled Water" in resp.data
+
+
+def test_empty_list_shows_empty_state(app, world):
+    seed_reviewer(world["data"], world["fnb"])
+    body = _get(world, "test:reviewer").data
+    assert b"Nothing is routed to your review groups for this event." in body
+
+
+def test_row_carries_line_url_and_undo_return(app, world):
+    wi, _ = _sub(world, world["alpha"], world["water"], 5)
+    body = _get(world, "test:admin", world["water"]).data
+    cycle, dept = world["cycle"], world["alpha"]
+    assert (f'data-line-url="/{cycle.code}/{dept.code}/supply/item/'
+            f'{wi.public_id}/line/1"').encode() in body
+    assert b'data-undo-return="review_by_item"' in body
+
+
+def test_flagged_department_renders_flag_text(app, world):
+    _sub(world, world["alpha"], world["water"], 5)
+    _sub(world, world["alpha"], world["water"], 5)
+    body = _get(world, "test:admin", world["water"]).data
+    assert b"Same item on 2 orders, same qty" in body
+
+
+def test_draft_note_shown_when_drafts_exist(app, world):
+    _sub(world, world["alpha"], world["water"], 5)
+    _sub(world, world["bravo"], world["water"], 5, submit=False)
+    body = _get(world, "test:admin", world["water"]).data
+    assert b"1 more line is on a draft order and not listed." in body
+
+
+def test_decided_row_offers_undo_to_reopen_url(app, world):
+    wi, line = _sub(world, world["alpha"], world["water"], 5)
+    _group_review(line, "APPROVED", reviewed=5)
+    body = _get(world, "test:admin", world["water"]).data
+    assert f'action="/{world["cycle"].code}/ALPHA/supply/item/{wi.public_id}/line/1/reopen"'.encode() in body
+    assert b'name="return_to" value="review_by_item"' in body
+
+
+def test_row_links_order_and_shows_confidence_without_status_column(app, world):
+    wi, _ = _sub(world, world["alpha"], world["water"], 5)
+    body = _get(world, "test:admin", world["water"]).data.decode()
+    href = f'/{world["cycle"].code}/ALPHA/supply/order/{wi.public_id}'
+    assert f'<a href="{href}">{wi.public_id}</a>' in body
+    assert "I know for sure" in body
+    assert "<th>Status</th>" not in body
+    assert "Bottled Water" in body and "FOOD Supplies" in body

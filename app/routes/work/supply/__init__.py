@@ -13,3 +13,4 @@ from . import catalog
 from . import submit
 from . import admin
 from . import reports
+from . import review_by_item
