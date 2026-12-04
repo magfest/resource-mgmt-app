@@ -36,7 +36,7 @@
 
 {# _line_decision_script.html rebuilds this form in JS after a decision; change both together. #}
 {% macro undo_form(reopen_url, return_to) %}
-<form method="post" action="{{ reopen_url }}" style="display: inline;">
+<form method="post" action="{{ reopen_url }}" style="display: inline; margin-left: 8px;">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="return_to" value="{{ return_to }}">
   <button type="submit" class="btn" style="padding: 2px 8px; font-size: 12px;">Undo</button>

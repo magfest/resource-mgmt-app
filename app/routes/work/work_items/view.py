@@ -41,7 +41,6 @@ from app.routes.admin_final.helpers import (
     get_finalization_summary,
 )
 from .common import get_work_item_by_public_id
-from app.routes.work.supply.line_state import reviewer_quantity_label
 from app.routes.approvals.helpers import can_decide_line, can_reopen_line
 from app.routes.work.helpers.checkout import STAFF_READ_WORK_TYPES, is_work_type_staffer
 from app.routes.work.helpers.review_state import is_group_final, uses_review_sessions
@@ -307,6 +306,7 @@ def quick_review(event: str, dept: str, public_id: str, work_type_slug: str = "b
 
     # Batch load reviews for all visible lines (avoids N+1 queries)
     from app.routes.admin_final.helpers import batch_load_reviews_by_line
+    from app.routes.work.supply.line_state import reviewer_quantity_label
     visible_line_ids = [line.id for line in visible_lines]
     reviews_by_line = batch_load_reviews_by_line(visible_line_ids)
 

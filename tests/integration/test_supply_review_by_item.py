@@ -1,4 +1,4 @@
-"""Data layer for the Supply review-by-item page."""
+"""Supply review-by-item page: its queries and its route."""
 from datetime import datetime, timezone
 
 import re
@@ -431,3 +431,153 @@ def test_quick_review_item_links_to_review_page(app, world):
     assert re.search(
         rf'<a href="{re.escape(href)}"[^>]*>\s*<strong class="line-item-name"[^>]*>Bottled Water</strong>',
         html)
+
+
+def _actions_cell(body, line_url):
+    """Return the Actions cell text of the row whose data-line-url is `line_url`."""
+    match = re.search(
+        rf'data-line-url="{re.escape(line_url)}".*?<td class="line-actions[^"]*"[^>]*>(.*?)</td>',
+        body, re.S)
+    assert match, f"row {line_url} not found"
+    return match.group(1)
+
+
+def _line_url(world, dept, work_item, line):
+    return (f"/{world['cycle'].code}/{dept.code}/supply/item/"
+            f"{work_item.public_id}/line/{line.line_number}")
+
+
+def _admin_reject_over_pending_group(line):
+    """Record an admin rejection while the group review stays PENDING, as a reopen leaves it."""
+    db.session.add(WorkLineReview(
+        work_line_id=line.id, stage=REVIEW_STAGE_ADMIN_FINAL,
+        status="REJECTED", created_by_user_id="test:admin"))
+    line.supply_detail.quantity_approved = 0
+    db.session.commit()
+
+
+def _add_at_finalize(app, work_item, item, qty):
+    from app.routes.work.supply.admin_lines import admin_add_line
+    with app.test_request_context():
+        line = admin_add_line(work_item, item, qty, None, _ctx("test:admin", super_admin=True),
+                              at_finalize=True)
+    db.session.commit()
+    return line
+
+
+def _waiting_option(body, item):
+    match = re.search(
+        rf'<option value="{item.id}"[^>]*>{re.escape(item.item_name)} \((\d+) waiting\)</option>',
+        body)
+    return int(match.group(1)) if match else 0
+
+
+def _tile_waiting(body):
+    return int(re.search(r'id="tile-waiting"[^>]*>\s*(\d+)\s*<', body).group(1))
+
+
+def test_line_added_at_finalize_reads_admin_label(app, world):
+    wi, _ = _sub(world, world["alpha"], world["water"], 5)
+    added = _add_at_finalize(app, wi, world["water"], 4)
+    body = _get(world, "test:admin", world["water"]).data.decode()
+    cell = _actions_cell(body, _line_url(world, world["alpha"], wi, added))
+    assert "Admin: Approved 4 of 4" in cell
+    assert "None" not in cell and "/reopen" not in cell
+
+
+def test_admin_rejection_over_pending_group_review_reads_admin_label(app, world):
+    wi, line = _sub(world, world["alpha"], world["water"], 10)
+    _admin_reject_over_pending_group(line)
+    body = _get(world, "test:admin", world["water"]).data.decode()
+    cell = _actions_cell(body, _line_url(world, world["alpha"], wi, line))
+    assert "Admin: Not approved" in cell
+    assert 'data-action="approve"' not in cell and "/reopen" not in cell
+    assert _tile_waiting(body) == 0
+
+
+def test_dropdown_waiting_count_matches_tile(app, world):
+    _sub(world, world["alpha"], world["water"], 5)
+    added_to, _ = _sub(world, world["bravo"], world["water"], 5)
+    _add_at_finalize(app, added_to, world["water"], 3)
+    _, rejected = _sub(world, world["dept"], world["water"], 5)
+    _admin_reject_over_pending_group(rejected)
+    seed_reviewer(world["data"], world["fnb"])
+    for user in ("test:admin", "test:reviewer"):
+        body = _get(world, user, world["water"]).data.decode()
+        assert _waiting_option(body, world["water"]) == _tile_waiting(body) == 2, user
+
+
+def test_unrouted_item_with_lines_opens_for_group_member(app, world):
+    _sub(world, world["alpha"], world["water"], 5)
+    _sub(world, world["alpha"], world["cords"], 7)
+    seed_reviewer(world["data"], world["fnb"])
+    body = _get(world, "test:reviewer", world["cords"]).data.decode()
+    assert re.search(
+        rf'<option value="{world["cords"].id}" selected>'
+        r'Extension Cords \(not routed to your groups\)</option>', body)
+    assert "<h1" in body and "Extension Cords</h1>" in body
+    assert 'data-action="approve"' not in body
+    assert "Waiting on review group" in body
+    assert "no submitted orders" not in body
+
+
+@pytest.mark.parametrize("raw", ["999999", "abc", "unlisted"])
+def test_bad_item_param_flashes_the_item_shown(app, world, raw):
+    _sub(world, world["alpha"], world["water"], 5)
+    param = world["cords"].id if raw == "unlisted" else raw
+    login(world["client"], "test:admin")
+    body = world["client"].get(URL, query_string={"item": param}).data.decode()
+    assert "That item has no submitted orders in" in body
+    assert "showing Bottled Water." in body
+
+
+def test_supply_admin_without_group_sees_no_undo(app, world):
+    wi, line = _sub(world, world["alpha"], world["water"], 5)
+    _group_review(line, "APPROVED", reviewed=5)
+    user = _supply_admin(world)
+    body = _get(world, user, world["water"]).data.decode()
+    cell = _actions_cell(body, _line_url(world, world["alpha"], wi, line))
+    assert "Approved 5 of 5" in cell
+    assert "Undo" not in cell and '/reopen"' not in body
+
+
+def test_same_name_departments_stay_apart(app, world):
+    twin = Department(code="TWIN", name=world["alpha"].name, is_active=True)
+    db.session.add(twin)
+    db.session.commit()
+    _sub(world, world["alpha"], world["water"], 5)
+    _sub(world, twin, world["water"], 5)
+    scope = reviewer_scope(world["admin_ctx"], world["wt"])
+    with app.test_request_context():
+        rows = item_rows(world["cycle"].id, world["water"].id, world["admin_ctx"])
+        groups = group_by_department(rows)
+    assert len(groups) == 2 and not any(g.flagged for g in groups)
+    totals = item_totals(rows, groups, scope)
+    assert (totals.departments, totals.flagged_departments) == (2, 0)
+
+
+def test_finalized_labels(app, world):
+    approved, _ = _sub(world, world["alpha"], world["water"], 10)
+    _finalize(approved, 6)
+    cut, _ = _sub(world, world["bravo"], world["water"], 4)
+    _finalize(cut, 0)
+    with app.test_request_context():
+        rows = item_rows(world["cycle"].id, world["water"].id, world["admin_ctx"])
+    assert sorted(r.status_label for r in rows) == [
+        "Finalized: 6 of 10", "Finalized: not approved"]
+
+
+def test_group_rejection_reads_rejected(app, world):
+    wi, line = _sub(world, world["alpha"], world["water"], 5)
+    _group_review(line, "REJECTED")
+    body = _get(world, "test:admin", world["water"]).data.decode()
+    assert "Rejected" in _actions_cell(body, _line_url(world, world["alpha"], wi, line))
+
+
+def test_kicked_back_line_waits_on_requester_without_controls(app, world):
+    wi, line = _sub(world, world["alpha"], world["water"], 5)
+    _group_review(line, "NEEDS_INFO")
+    body = _get(world, "test:admin", world["water"]).data.decode()
+    cell = _actions_cell(body, _line_url(world, world["alpha"], wi, line))
+    assert "Waiting on requester" in cell
+    assert "data-action=" not in cell and "/reopen" not in cell

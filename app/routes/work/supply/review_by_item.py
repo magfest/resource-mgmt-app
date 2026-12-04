@@ -1,16 +1,17 @@
-"""Data layer for the Supply review-by-item page.
+"""The Supply review-by-item page: its route and the queries behind it.
 
 The page lists one item's lines across departments so a reviewer can compare
-duplicate orders side by side. This module only reads; decisions go through the
-approvals routes. Closed orders, removed lines and archived orders never appear.
+duplicate orders side by side. Decisions post to the approvals routes; this
+module only reads. Closed orders, removed lines and archived orders never appear.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
 
-from flask import render_template, request, url_for
+from flask import flash, render_template, request, url_for
 from sqlalchemy import case, func, select
+from sqlalchemy.orm import aliased
 
 from app import db
 from app.routes import get_user_ctx
@@ -24,14 +25,21 @@ from app.models import (
     WorkItem,
     WorkLine,
     WorkLineReview,
+    REVIEW_STAGE_ADMIN_FINAL,
     REVIEW_STAGE_APPROVAL_GROUP,
+    REVIEW_STATUS_APPROVED,
+    REVIEW_STATUS_NEEDS_ADJUSTMENT,
+    REVIEW_STATUS_NEEDS_INFO,
     REVIEW_STATUS_PENDING,
     REVIEW_STATUS_REJECTED,
     WORK_ITEM_STATUS_DRAFT,
     WORK_ITEM_STATUS_FINALIZED,
     WORK_ITEM_STATUS_SUBMITTED,
 )
-from app.routes.approvals.helpers import can_decide_line, can_reopen_line
+from app.routes.approvals.helpers import (
+    can_decide_line, can_reopen_line, is_reviewer_for_line,
+)
+from app.routes.work.helpers import is_worktype_admin
 from app.routes.work.helpers.review_state import (
     AWAITING_REQUESTER,
     AWAITING_REVIEWER_GROUP,
@@ -68,8 +76,6 @@ class ReviewerScope:
 
 def reviewer_scope(user_ctx, supply_wt) -> ReviewerScope:
     """Return the viewer's item and waiting scope for the Supply work type."""
-    from app.routes.work.helpers.context import is_worktype_admin
-
     held = set(user_ctx.approval_group_ids or ())
     groups = frozenset(
         db.session.scalars(
@@ -97,20 +103,33 @@ class ItemOption:
     category_name: str
     waiting: int
     lines: int
+    routed: bool = True
 
     @property
     def label(self) -> str:
+        if not self.routed:
+            return f"{self.item_name} (not routed to your groups)"
         if self.waiting == 0:
             return f"{self.item_name} (all decided)"
         return f"{self.item_name} ({self.waiting} waiting)"
 
 
-def _is_waiting_clause(scope: ReviewerScope):
-    """SQL test for a line on a SUBMITTED order whose group review is open."""
+# get_line_review_state takes a line out of the group's queue once the admin
+# stage decides or kicks it back; this SQL must agree with it.
+_ADMIN_CLOSES_GROUP_QUEUE = (
+    REVIEW_STATUS_APPROVED, REVIEW_STATUS_REJECTED,
+    REVIEW_STATUS_NEEDS_INFO, REVIEW_STATUS_NEEDS_ADJUSTMENT,
+)
+
+
+def _is_waiting_clause(scope: ReviewerScope, group_review, admin_review):
+    """SQL test for a line on a SUBMITTED order that still waits on its group."""
     clauses = [
         WorkItem.status == WORK_ITEM_STATUS_SUBMITTED,
-        db.or_(WorkLineReview.status.is_(None),
-               WorkLineReview.status == REVIEW_STATUS_PENDING),
+        db.or_(group_review.status.is_(None),
+               group_review.status == REVIEW_STATUS_PENDING),
+        db.or_(admin_review.status.is_(None),
+               admin_review.status.notin_(_ADMIN_CLOSES_GROUP_QUEUE)),
     ]
     if scope.waiting_group_ids is not None:
         clauses.append(
@@ -118,30 +137,47 @@ def _is_waiting_clause(scope: ReviewerScope):
     return db.and_(*clauses)
 
 
-def item_options(event_cycle_id: int, scope: ReviewerScope) -> list[ItemOption]:
-    """List the items the viewer can review, with waiting counts."""
-    waiting = func.sum(case((_is_waiting_clause(scope), 1), else_=0))
-    query = (
-        live_supply_lines(
-            event_cycle_id, _LISTED,
-            SupplyItem.id, SupplyItem.item_name, SupplyCategory.name,
-            waiting, func.count(SupplyOrderLineDetail.work_line_id),
-        )
-        .outerjoin(WorkLineReview, db.and_(
-            WorkLineReview.work_line_id == WorkLine.id,
-            WorkLineReview.stage == REVIEW_STAGE_APPROVAL_GROUP))
-        .group_by(SupplyItem.id, SupplyItem.item_name, SupplyCategory.name)
-        .order_by(SupplyCategory.name, SupplyItem.item_name)
-    )
+def item_options(event_cycle_id: int, scope: ReviewerScope,
+                 include_item_id: int | None = None) -> list[ItemOption]:
+    """List the items the viewer can review, with waiting counts.
+
+    `include_item_id` adds that item even when none of its lines is routed to
+    the viewer's groups; its option is marked not routed.
+    """
+    group_review = aliased(WorkLineReview)
+    admin_review = aliased(WorkLineReview)
+    waiting = func.sum(case((_is_waiting_clause(scope, group_review, admin_review), 1),
+                            else_=0))
     if scope.item_group_ids is not None:
         routed = func.sum(case(
             (SupplyOrderLineDetail.routed_approval_group_id.in_(scope.item_group_ids), 1),
             else_=0))
-        query = query.having(routed > 0)
+    else:
+        routed = func.count(SupplyOrderLineDetail.work_line_id)
+    query = (
+        live_supply_lines(
+            event_cycle_id, _LISTED,
+            SupplyItem.id, SupplyItem.item_name, SupplyCategory.name,
+            waiting, func.count(SupplyOrderLineDetail.work_line_id), routed,
+        )
+        .outerjoin(group_review, db.and_(
+            group_review.work_line_id == WorkLine.id,
+            group_review.stage == REVIEW_STAGE_APPROVAL_GROUP))
+        .outerjoin(admin_review, db.and_(
+            admin_review.work_line_id == WorkLine.id,
+            admin_review.stage == REVIEW_STAGE_ADMIN_FINAL))
+        .group_by(SupplyItem.id, SupplyItem.item_name, SupplyCategory.name)
+        .order_by(SupplyCategory.name, SupplyItem.item_name)
+    )
+    if scope.item_group_ids is not None:
+        shown = routed > 0
+        if include_item_id is not None:
+            shown = db.or_(shown, SupplyItem.id == include_item_id)
+        query = query.having(shown)
     return [
         ItemOption(item_id=i, item_name=n, category_name=c,
-                   waiting=int(w or 0), lines=int(count))
-        for i, n, c, w, count in db.session.execute(query).all()
+                   waiting=int(w or 0), lines=int(count), routed=int(r or 0) > 0)
+        for i, n, c, w, count, r in db.session.execute(query).all()
     ]
 
 
@@ -150,7 +186,9 @@ class ItemLineRow:
     line: WorkLine
     detail: SupplyOrderLineDetail
     work_item: WorkItem
+    department_id: int
     department_name: str
+    dept_code: str
     submitted_at: datetime | None
     routed_group_id: int | None
     state: str
@@ -171,14 +209,30 @@ def _row_state(work_item: WorkItem, review_state) -> str:
     return STATE_DECIDED
 
 
-def _status_label(state: str, detail, ag) -> str | None:
+def _finalized_label(detail) -> str:
+    qty = detail.quantity_approved
+    if qty is None:
+        return "Finalized: no quantity set"
+    if qty == 0:
+        return "Finalized: not approved"
+    return f"Finalized: {qty} of {detail.quantity_requested}"
+
+
+def _status_label(state: str, detail, review_state) -> str | None:
+    """Return the text for a decided or finalized cell; other states carry their own."""
     if state == STATE_FINALIZED:
-        return "Finalized: " + (final_quantity_label(detail) or "no quantity set")
-    if state == STATE_DECIDED and ag is not None:
-        if ag.status == REVIEW_STATUS_REJECTED:
-            return reviewer_quantity_label(detail, ag) or "Rejected"
-        return reviewer_quantity_label(detail, ag) or "Approved"
-    return None
+        return _finalized_label(detail)
+    if state != STATE_DECIDED:
+        return None
+    # A line added at finalize, or kept through a reopen, can carry an admin
+    # decision while its group review is missing or still PENDING.
+    admin = review_state.admin
+    if admin is not None and admin.status in (REVIEW_STATUS_APPROVED, REVIEW_STATUS_REJECTED):
+        fallback = "Approved" if admin.status == REVIEW_STATUS_APPROVED else "Not approved"
+        return "Admin: " + (final_quantity_label(detail) or fallback)
+    ag = review_state.ag
+    fallback = "Rejected" if ag is not None and ag.status == REVIEW_STATUS_REJECTED else "Approved"
+    return reviewer_quantity_label(detail, ag) or fallback
 
 
 def _line_base_url(line, work_item, dept_code: str, event_code: str) -> str:
@@ -196,23 +250,29 @@ def item_rows(event_cycle_id: int, item_id: int, user_ctx) -> list[ItemLineRow]:
         live_supply_lines(
             event_cycle_id, _LISTED,
             WorkLine, SupplyOrderLineDetail, WorkItem,
-            Department.name, Department.code, EventCycle.code,
+            Department.id, Department.name, Department.code, EventCycle.code,
         )
         .where(SupplyItem.id == item_id)
         .order_by(WorkItem.public_id, WorkLine.line_number)
     )
     rows = []
-    for line, detail, work_item, dept_name, dept_code, event_code in db.session.execute(query).all():
+    for (line, detail, work_item, dept_id, dept_name, dept_code,
+         event_code) in db.session.execute(query).all():
         review_state = get_line_review_state(line)
         state = _row_state(work_item, review_state)
         ag = review_state.ag
+        # Undo also needs the right to decide: an Undo with no decision
+        # buttons beside it reads as a broken page.
+        can_undo = (state == STATE_DECIDED and is_reviewer_for_line(line, user_ctx)
+                    and can_reopen_line(line, user_ctx))
         rows.append(ItemLineRow(
             line=line, detail=detail, work_item=work_item,
-            department_name=dept_name, submitted_at=work_item.submitted_at,
+            department_id=dept_id, department_name=dept_name, dept_code=dept_code,
+            submitted_at=work_item.submitted_at,
             routed_group_id=detail.routed_approval_group_id, state=state,
             decidable=state == STATE_PENDING and can_decide_line(line, user_ctx),
-            can_undo=state == STATE_DECIDED and can_reopen_line(line, user_ctx),
-            status_label=_status_label(state, detail, ag),
+            can_undo=can_undo,
+            status_label=_status_label(state, detail, review_state),
             line_url=_line_base_url(line, work_item, dept_code, event_code),
             ag_status=ag.status if ag is not None else None,
         ))
@@ -221,6 +281,7 @@ def item_rows(event_cycle_id: int, item_id: int, user_ctx) -> list[ItemLineRow]:
 
 @dataclass(frozen=True)
 class DepartmentGroup:
+    department_id: int
     department_name: str
     rows: list[ItemLineRow]
     flagged: bool
@@ -234,20 +295,23 @@ def _row_order(row: ItemLineRow):
 
 
 def group_by_department(rows: list[ItemLineRow]) -> list[DepartmentGroup]:
-    """Group rows by department; departments with 2+ orders come first."""
-    by_dept: dict[str, list[ItemLineRow]] = {}
+    """Group rows by department id; departments with 2+ orders come first.
+
+    Department names are not unique, so two same-name departments stay apart.
+    """
+    by_dept: dict[int, list[ItemLineRow]] = {}
     for row in rows:
-        by_dept.setdefault(row.department_name, []).append(row)
+        by_dept.setdefault(row.department_id, []).append(row)
     groups = []
-    for name, members in by_dept.items():
+    for dept_id, members in by_dept.items():
         members = sorted(members, key=_row_order)
         orders = len({r.work_item.id for r in members})
         flagged = orders >= 2
         same_qty = flagged and len({r.detail.quantity_requested for r in members}) == 1
         groups.append(DepartmentGroup(
-            department_name=name, rows=members, flagged=flagged,
-            same_qty=same_qty, order_count=orders))
-    return sorted(groups, key=lambda g: (not g.flagged, g.department_name))
+            department_id=dept_id, department_name=members[0].department_name,
+            rows=members, flagged=flagged, same_qty=same_qty, order_count=orders))
+    return sorted(groups, key=lambda g: (not g.flagged, g.department_name, g.department_id))
 
 
 @dataclass(frozen=True)
@@ -283,7 +347,7 @@ def item_totals(rows: list[ItemLineRow], groups: list[DepartmentGroup],
     approved = sum(row_approved(r) or 0 for r in rows)
     return ItemTotals(
         requested=sum(r.detail.quantity_requested for r in rows),
-        departments=len(groups),
+        departments=len({r.department_id for r in rows}),
         orders=len({r.work_item.id for r in rows}),
         approved=approved,
         finalized_lines=sum(1 for r in rows if r.state == STATE_FINALIZED),
@@ -335,10 +399,18 @@ def supply_review_by_item():
     current = None
     rows: list[ItemLineRow] = []
     if cycle is not None:
-        options = item_options(cycle.id, scope)
+        raw_item = (request.args.get("item") or "").strip()
         wanted = request.args.get("item", type=int)
-        current = next((o for o in options if o.item_id == wanted), None) \
-            or pick_default_item(options)
+        # Quick Review and the demand report link any item, routed or not, so
+        # an item with listed lines opens even outside the viewer's groups.
+        options = item_options(cycle.id, scope, include_item_id=wanted)
+        current = next((o for o in options if o.item_id == wanted), None)
+        if current is None:
+            current = pick_default_item(options)
+            if raw_item:
+                shown = f"showing {current.item_name}" if current else "nothing to show"
+                flash(f"That item has no submitted orders in {cycle.name}; {shown}.",
+                      "warning")
     groups: list[DepartmentGroup] = []
     totals = None
     drafts = 0

@@ -158,6 +158,7 @@
     form.method = 'post';
     form.action = row.getAttribute('data-line-url') + '/reopen';
     form.style.display = 'inline';
+    form.style.marginLeft = '8px';
     [['csrf_token', csrfToken], ['return_to', row.getAttribute('data-undo-return')]].forEach(function(pair) {
       var input = document.createElement('input');
       input.type = 'hidden';

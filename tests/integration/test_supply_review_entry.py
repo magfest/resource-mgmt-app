@@ -131,7 +131,10 @@ def test_tech_reviewer_sees_other_group_line_without_decision_buttons_in_quick_r
     assert href is not None
     body = client.get(href).data.decode()
     assert "Sharpie Markers" in body
-    assert 'data-line-num="1"' in body and decision_buttons_for_line(body, 1) == []
+    cycle, dept = seed_workflow_data["cycle"], seed_workflow_data["department"]
+    line_url = f"/{cycle.code}/{dept.code}/supply/item/{order.public_id}/line/1"
+    assert f'data-line-url="{line_url}"' in body
+    assert decision_buttons_for_line(body, 1) == []
 
 
 def test_supply_admin_outside_groups_sees_every_line_in_quick_review(client, seed_workflow_data):

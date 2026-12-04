@@ -101,7 +101,7 @@
                   data-approved-qty="{{ approved if approved is not none else '' }}"
                   data-waiting="{{ 1 if waiting_by_line[row.line.id] else 0 }}">
                 <td data-label="Order">
-                  <a href="{{ url_for('work.supply_order_detail', event=cycle.code, dept=row.work_item.portfolio.department.code, public_id=row.work_item.public_id) }}">{{ row.work_item.public_id }}</a>
+                  <a href="{{ url_for('work.supply_order_detail', event=cycle.code, dept=row.dept_code, public_id=row.work_item.public_id) }}">{{ row.work_item.public_id }}</a>
                   {% if row.submitted_at %}<div class="muted small">{{ row.submitted_at.strftime('%b %d') }}</div>{% endif %}
                 </td>
                 <td class="num" data-label="Qty">
