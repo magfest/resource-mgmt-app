@@ -130,10 +130,32 @@
       </section>
     {% endfor %}
   {% endif %}
+{% endblock %}
 
-  <script nonce="{{ csp_nonce }}">
-    document.getElementById('picker-form').addEventListener('change', function () {
-      this.submit();
+{% block scripts %}
+{% include "supply/_line_decision_script.html" %}
+<script nonce="{{ csp_nonce }}">
+  document.getElementById('picker-form').addEventListener('change', function () {
+    this.submit();
+  });
+
+  // Requested and flagged are fixed by the item; a decision moves only
+  // Approved so far and Waiting. Totals are re-summed from the rows.
+  document.addEventListener('supply:line-decided', function (e) {
+    var row = e.target;
+    var d = e.detail;
+    var approved = '';
+    if (d.status === 'APPROVED' && d.quantity !== null) approved = d.quantity;
+    else if (d.status === 'REJECTED') approved = '0';
+    row.setAttribute('data-approved-qty', approved);
+    row.setAttribute('data-waiting', '0');
+    var approvedTotal = 0, waitingTotal = 0;
+    document.querySelectorAll('tr[data-line-url]').forEach(function (r) {
+      approvedTotal += parseInt(r.getAttribute('data-approved-qty'), 10) || 0;
+      waitingTotal += parseInt(r.getAttribute('data-waiting'), 10) || 0;
     });
-  </script>
+    document.getElementById('tile-approved').textContent = approvedTotal;
+    document.getElementById('tile-waiting').textContent = waitingTotal;
+  });
+</script>
 {% endblock %}

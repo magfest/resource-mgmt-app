@@ -14,6 +14,7 @@
      notes referenced in the TechOps template). #}
 {% extends "layout/base.html" %}
 {% from "macros/status_pill.html" import render_status_pill %}
+{% from "supply/_line_decision_macros.html" import pending_controls, undo_form with context %}
 
 {% block title %}Quick Review - {{ work_item.public_id }}{% endblock %}
 
@@ -121,7 +122,10 @@
           {% set line_cost_cents = (unit_cost_cents * detail.quantity_requested) if (unit_cost_cents is not none and detail) else None %}
           {% set status = line.status | upper %}
           {% set is_removed = detail and detail.removed_at %}
-          <tr id="line-{{ line.line_number }}" data-line-num="{{ line.line_number }}" data-status="{{ status }}" data-requested-qty="{{ detail.quantity_requested if detail else '' }}">
+          {% set line_url = url_for('approvals.line_review', event=ctx.event_cycle.code, dept=ctx.department.code, public_id=work_item.public_id, line_num=line.line_number, work_type_slug='supply').removesuffix('/review') %}
+          <tr id="line-{{ line.line_number }}" data-line-url="{{ line_url }}" data-status="{{ status }}"
+              data-requested-qty="{{ detail.quantity_requested if detail else '' }}"
+              data-undo-return="quick_review" data-kicked-label="Awaiting requester response">
             <td data-label="Line">
               <a href="{{ url_for('approvals.line_review', event=ctx.event_cycle.code, dept=ctx.department.code, public_id=work_item.public_id, line_num=line.line_number, work_type_slug='supply') }}">
                 {{ line.line_number }}
@@ -176,65 +180,17 @@
                 <div class="small"><strong>Removed by Supply admin</strong></div>
                 <div class="muted small" style="white-space: pre-wrap;">{{ detail.removed_reason }}</div>
               {% elif status == 'PENDING' and row.can_decide %}
-                <div class="quick-action-row" style="display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap;">
-                  <label class="small" style="font-weight: 600; display: flex; align-items: center; gap: 4px; width: 100%;">
-                    Approve qty
-                    <input type="number" class="line-approve-qty" min="1" step="1"
-                           value="{{ detail.quantity_requested if detail else 1 }}"
-                           style="width: 80px; padding: 4px 8px; font-size: 12px;">
-                  </label>
-                  <input type="text" class="line-note" placeholder="Note (required for reject/info)"
-                         style="flex: 1; min-width: 120px; padding: 4px 8px; font-size: 12px;">
-                  <div class="ag-actions" style="display: flex; gap: 4px;">
-                    <button type="button" class="btn quick-action" data-action="approve"
-                            style="padding: 4px 8px; font-size: 12px; background: #059669; color: #fff; border-color: #059669;">
-                      Approve
-                    </button>
-                    <button type="button" class="btn quick-action" data-action="reject"
-                            style="padding: 4px 8px; font-size: 12px; background: #dc3545; color: #fff; border-color: #dc3545;">
-                      Reject
-                    </button>
-                    <button type="button" class="btn quick-action" data-action="needs-info"
-                            style="padding: 4px 8px; font-size: 12px;">
-                      Info
-                    </button>
-                  </div>
-                </div>
+                {{ pending_controls(detail.quantity_requested if detail else 1) }}
               {% elif status == 'PENDING' and (uses_sessions is not defined or uses_sessions) %}
                 <span class="muted small">Start a review session above to act on this line.</span>
               {% elif status in ['NEEDS_INFO', 'NEEDS_ADJUSTMENT'] %}
                 <span class="muted small">Awaiting requester response</span>
-              {% elif status == 'APPROVED' %}
-                <span class="muted small">Approved</span>
-                {% if row.can_reopen %}
-                  <form method="post" action="{{ url_for('approvals.line_reopen', event=ctx.event_cycle.code, dept=ctx.department.code, public_id=work_item.public_id, line_num=line.line_number, work_type_slug='supply') }}" style="display: inline;">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="return_to" value="quick_review">
-                    <button type="submit" class="btn" style="padding: 2px 8px; font-size: 12px;">Undo</button>
-                  </form>
-                {% endif %}
-              {% elif status == 'REJECTED' %}
-                <span class="muted small">Rejected</span>
-                {% if row.can_reopen %}
-                  <form method="post" action="{{ url_for('approvals.line_reopen', event=ctx.event_cycle.code, dept=ctx.department.code, public_id=work_item.public_id, line_num=line.line_number, work_type_slug='supply') }}" style="display: inline;">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="return_to" value="quick_review">
-                    <button type="submit" class="btn" style="padding: 2px 8px; font-size: 12px;">Undo</button>
-                  </form>
-                {% endif %}
+              {% elif status in ['APPROVED', 'REJECTED'] %}
+                <span class="muted small">{{ row.status_label or ('Approved' if status == 'APPROVED' else 'Rejected') }}</span>
+                {% if row.can_reopen %}{{ undo_form(line_url ~ '/reopen', 'quick_review') }}{% endif %}
               {% else %}
                 <span class="muted small">-</span>
               {% endif %}
-
-              {# Inline feedback message with loading spinner #}
-              <div class="action-feedback" style="display: none; margin-top: 4px; font-size: 12px;">
-                <span class="feedback-spinner" style="display: none;">
-                  <svg width="14" height="14" viewBox="0 0 24 24" style="vertical-align: middle; margin-right: 4px; animation: spin 1s linear infinite;">
-                    <circle cx="12" cy="12" r="10" stroke="#666" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/>
-                  </svg>
-                </span>
-                <span class="feedback-text"></span>
-              </div>
             </td>
           </tr>
         {% endfor %}
@@ -265,186 +221,10 @@
 {% endblock %}
 
 {% block scripts %}
+{% include "supply/_line_decision_script.html" %}
 <script nonce="{{ csp_nonce }}">
 (function() {
-  var csrfToken = '{{ csrf_token() }}';
-  var eventCode = '{{ ctx.event_cycle.code }}';
-  var deptCode = '{{ ctx.department.code }}';
-  var publicId = '{{ work_item.public_id }}';
-
-  // Action URL templates. {line} substitutes the line number per row.
-  // Supply URLs use the /supply/ literal segment so the polymorphic
-  // line_review handler picks up work_type_slug=supply.
-  var actionUrls = {
-    'approve':    '/' + eventCode + '/' + deptCode + '/supply/item/' + publicId + '/line/{line}/approve',
-    'reject':     '/' + eventCode + '/' + deptCode + '/supply/item/' + publicId + '/line/{line}/reject',
-    'needs-info': '/' + eventCode + '/' + deptCode + '/supply/item/' + publicId + '/line/{line}/needs-info'
-  };
-
-  var statusMap = {
-    'approve': 'APPROVED',
-    'reject': 'REJECTED',
-    'needs-info': 'NEEDS_INFO'
-  };
-
-  var friendlyStatusLabels = {
-    'PENDING': 'Pending',
-    'APPROVED': 'Approved',
-    'REJECTED': 'Rejected',
-    'NEEDS_INFO': 'Info Requested'
-  };
-
-  var requiresNote = ['reject', 'needs-info'];
-
-  document.addEventListener('click', function(e) {
-    var btn = e.target.closest('.quick-action');
-    if (!btn) return;
-
-    var action = btn.getAttribute('data-action');
-    var row = btn.closest('tr');
-    var lineNum = row.getAttribute('data-line-num');
-    var noteInput = row.querySelector('.line-note');
-    var note = noteInput ? noteInput.value.trim() : '';
-    var feedback = row.querySelector('.action-feedback');
-    var feedbackSpinner = feedback.querySelector('.feedback-spinner');
-    var feedbackText = feedback.querySelector('.feedback-text');
-
-    if (requiresNote.indexOf(action) !== -1 && !note) {
-      feedbackText.textContent = 'Note required for this action';
-      feedbackSpinner.style.display = 'none';
-      feedback.style.display = 'block';
-      feedback.style.color = '#dc3545';
-      noteInput.focus();
-      return;
-    }
-
-    var buttons = row.querySelectorAll('.quick-action');
-    buttons.forEach(function(b) {
-      b.disabled = true;
-      b.style.opacity = '0.6';
-    });
-    feedbackSpinner.style.display = 'inline';
-    feedbackText.textContent = 'Processing...';
-    feedback.style.display = 'block';
-    feedback.style.color = '#666';
-
-    var url = actionUrls[action].replace('{line}', lineNum);
-
-    var formData = new FormData();
-    formData.append('csrf_token', csrfToken);
-    if (note) {
-      formData.append('note', note);
-    }
-    formData.append('ajax', '1');
-    var qtyInput = row.querySelector('.line-approve-qty');
-    if (action === 'approve' && qtyInput) {
-      formData.append('approved_quantity', qtyInput.value.trim());
-    }
-    var requestedQty = row.getAttribute('data-requested-qty');
-
-    fetch(url, {
-      method: 'POST',
-      body: formData,
-      headers: { 'Accept': 'application/json' }
-    })
-    .then(function(response) { return response.json(); })
-    .then(function(data) {
-      if (data.success) {
-        var newStatus = statusMap[action];
-        row.setAttribute('data-status', newStatus);
-
-        var pill = row.querySelector('.line-status-pill');
-        pill.textContent = friendlyStatusLabels[newStatus] || newStatus;
-        // Match the Jinja pill-class mapping above (high-contrast classes).
-        pill.className = 'pill line-status-pill';
-        if (newStatus === 'APPROVED') {
-          pill.classList.add('pill-success');
-        } else if (newStatus === 'REJECTED') {
-          pill.classList.add('pill-rejected');
-        } else if (newStatus === 'NEEDS_INFO') {
-          pill.classList.add('pill-warning');
-        } else {
-          pill.classList.add('pill-draft');
-        }
-
-        var actionsCell = row.querySelector('.line-actions');
-        if (newStatus === 'APPROVED') {
-          var approvedText = 'Approved';
-          if (qtyInput && requestedQty) {
-            approvedText = 'Approved ' + qtyInput.value.trim() + ' of ' + requestedQty;
-          }
-          actionsCell.innerHTML = '<span class="muted small"></span>';
-          actionsCell.firstChild.textContent = approvedText;
-        } else if (newStatus === 'REJECTED') {
-          actionsCell.innerHTML = '<span class="muted small">Rejected</span>';
-        } else if (newStatus === 'NEEDS_INFO') {
-          actionsCell.innerHTML = '<span class="muted small">Awaiting requester response</span>';
-        }
-
-        if (data.can_undo && (newStatus === 'APPROVED' || newStatus === 'REJECTED')) {
-          actionsCell.appendChild(buildUndoForm(lineNum));
-        }
-
-        updateSummaryCounts();
-
-        feedbackSpinner.style.display = 'none';
-        feedbackText.textContent = 'Done!';
-        feedback.style.color = '#059669';
-      } else if (data.removed) {
-        // A Supply admin removed the line after this page loaded; redraw it as removed.
-        row.setAttribute('data-status', 'REJECTED');
-        var removedPill = row.querySelector('.line-status-pill');
-        removedPill.textContent = friendlyStatusLabels['REJECTED'];
-        removedPill.className = 'pill line-status-pill pill-rejected';
-        var name = row.querySelector('.line-item-name');
-        if (name) name.style.textDecoration = 'line-through';
-        var cell = row.querySelector('.line-actions');
-        cell.innerHTML = '<div class="small" style="color: #dc3545;"></div>';
-        cell.firstChild.textContent = data.error;
-        updateSummaryCounts();
-      } else {
-        feedbackSpinner.style.display = 'none';
-        feedbackText.textContent = data.error || 'Error occurred';
-        feedback.style.color = '#dc3545';
-        buttons.forEach(function(b) {
-          b.disabled = false;
-          b.style.opacity = '1';
-        });
-      }
-    })
-    .catch(function(err) {
-      feedbackSpinner.style.display = 'none';
-      feedbackText.textContent = 'Network error';
-      feedback.style.color = '#dc3545';
-      buttons.forEach(function(b) {
-        b.disabled = false;
-        b.style.opacity = '1';
-      });
-    });
-  });
-
-  // Mirrors the Undo form the server renders for decided rows.
-  function buildUndoForm(lineNum) {
-    var form = document.createElement('form');
-    form.method = 'post';
-    form.action = '/' + eventCode + '/' + deptCode + '/supply/item/' + publicId + '/line/' + lineNum + '/reopen';
-    form.style.display = 'inline';
-    [['csrf_token', csrfToken], ['return_to', 'quick_review']].forEach(function(pair) {
-      var input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = pair[0];
-      input.value = pair[1];
-      form.appendChild(input);
-    });
-    var button = document.createElement('button');
-    button.type = 'submit';
-    button.className = 'btn';
-    button.style.padding = '2px 8px';
-    button.style.fontSize = '12px';
-    button.textContent = 'Undo';
-    form.appendChild(button);
-    return form;
-  }
+  document.addEventListener('supply:line-decided', updateSummaryCounts);
 
   function updateSummaryCounts() {
     var rows = document.querySelectorAll('tr[data-status]');

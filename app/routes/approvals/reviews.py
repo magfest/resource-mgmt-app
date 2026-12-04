@@ -345,10 +345,16 @@ def line_reopen(event: str, dept: str, public_id: str, line_num: int, work_type_
     user_ctx = get_user_ctx()
     work_item, line, ctx = get_work_item_and_line(event, dept, public_id, line_num, work_type_slug)
     # Only the literal value is honored; the form never supplies a URL.
-    if request.form.get("return_to") == "quick_review":
+    return_to = request.form.get("return_to")
+    if return_to == "quick_review":
         back = redirect(url_for(
             "work.quick_review", event=event, dept=dept, public_id=public_id,
             work_type_slug=work_type_slug,
+        ))
+    elif return_to == "review_by_item" and line.supply_detail is not None:
+        back = redirect(url_for(
+            "work.supply_review_by_item", event=event,
+            item=line.supply_detail.item_id,
         ))
     else:
         back = redirect(url_for(

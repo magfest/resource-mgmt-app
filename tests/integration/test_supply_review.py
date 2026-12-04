@@ -251,3 +251,39 @@ class TestSupplyCheckoutButton:
                 f"{work_item.public_id}/checkout") in body
         assert (f"/{cycle.code}/{dept.code}/budget/item/"
                 f"{work_item.public_id}/checkout") not in body
+
+
+class TestSupplyQuickReviewSharedRows:
+    """Quick Review rows carry the contract the shared decision script reads."""
+
+    def _url(self, cycle, dept, work_item):
+        return f"/{cycle.code}/{dept.code}/supply/item/{work_item.public_id}"
+
+    def test_second_decision_returns_current_status(self, app, client, seed_workflow_data):
+        wt, cycle, dept, group, item, work_item, line = setup_submitted_order(
+            app, client, seed_workflow_data, quantity=10)
+        login(client, "test:reviewer")
+        base = self._url(cycle, dept, work_item) + f"/line/{line.line_number}"
+        first = client.post(base + "/approve", data={"ajax": "1", "approved_quantity": "4"})
+        assert first.get_json()["success"] is True
+        data = client.post(base + "/approve", data={"ajax": "1"}).get_json()
+        assert data["success"] is False and data["current_status"] == "APPROVED"
+
+    def test_quick_review_shows_reviewed_quantity_on_load(self, app, client, seed_workflow_data):
+        wt, cycle, dept, group, item, work_item, line = setup_submitted_order(
+            app, client, seed_workflow_data, quantity=10)
+        login(client, "test:reviewer")
+        base = self._url(cycle, dept, work_item)
+        client.post(base + f"/line/{line.line_number}/approve",
+                    data={"ajax": "1", "approved_quantity": "4"})
+        body = client.get(base + "/quick-review").data.decode()
+        assert "Approved 4 of 10" in body
+
+    def test_quick_review_rows_carry_line_url(self, app, client, seed_workflow_data):
+        wt, cycle, dept, group, item, work_item, line = setup_submitted_order(
+            app, client, seed_workflow_data, quantity=10)
+        login(client, "test:reviewer")
+        base = self._url(cycle, dept, work_item)
+        body = client.get(base + "/quick-review").data.decode()
+        assert f'data-line-url="{base}/line/{line.line_number}"' in body
+        assert 'data-undo-return="quick_review"' in body

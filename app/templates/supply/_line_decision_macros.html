@@ -34,6 +34,7 @@
 </div>
 {% endmacro %}
 
+{# _line_decision_script.html rebuilds this form in JS after a decision; change both together. #}
 {% macro undo_form(reopen_url, return_to) %}
 <form method="post" action="{{ reopen_url }}" style="display: inline;">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

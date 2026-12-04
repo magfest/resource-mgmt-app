@@ -60,6 +60,15 @@ def test_undo_returns_to_quick_review_when_asked(app, client, seed_workflow_data
     assert resp.headers["Location"].startswith("/")
 
 
+def test_undo_returns_to_review_by_item_when_asked(app, client, seed_workflow_data):
+    wt, cycle, dept, group, item, wi, line = _approved_order(app, client, seed_workflow_data)
+    resp = _reopen(client, cycle, dept, wi, line, return_to="review_by_item")
+    location = resp.headers["Location"]
+    assert location.startswith("/admin/supply/review-by-item")
+    assert f"item={item.id}" in location
+    assert f"event={cycle.code}" in location
+
+
 def test_undo_ignores_other_return_to_values(app, client, seed_workflow_data):
     wt, cycle, dept, group, item, wi, line = _approved_order(app, client, seed_workflow_data)
     resp = _reopen(client, cycle, dept, wi, line, return_to="https://evil.example/")
