@@ -376,3 +376,58 @@ def test_row_links_order_and_shows_confidence_without_status_column(app, world):
     assert "I know for sure" in body
     assert "<th>Status</th>" not in body
     assert "Bottled Water" in body and "FOOD Supplies" in body
+
+
+def _nav_count(world, user):
+    login(world["client"], user)
+    return world["client"].get("/").data.count(b"Review by Item")
+
+
+def test_nav_link_for_group_member(app, world):
+    seed_reviewer(world["data"], world["fnb"])
+    assert _nav_count(world, "test:reviewer") == 1
+
+
+def test_nav_link_for_supply_admin(app, world):
+    assert _nav_count(world, _supply_admin(world)) == 1
+
+
+def test_nav_link_once_for_admin_who_is_also_group_member(app, world):
+    user = _supply_admin(world)
+    db.session.add(UserRole(user_id=user, role_code="APPROVER",
+                            approval_group_id=world["fnb"].id))
+    db.session.commit()
+    login(world["client"], user)
+    html = world["client"].get("/").data.decode()
+    assert html.count("Review by Item") == 1
+    review = html.index('top-nav-menu-label">Review<')
+    assert review < html.index("Review by Item") < html.index("Supply Orders")
+
+
+def test_no_nav_link_for_outsider(app, world):
+    db.session.add(User(id="test:outsider", email="o@test.local",
+                        display_name="Out", is_active=True))
+    db.session.commit()
+    assert _nav_count(world, "test:outsider") == 0
+
+
+def test_item_report_links_to_review_page(app, world):
+    login(world["client"], "test:admin")
+    code = world["cycle"].code
+    html = world["client"].get(
+        f"/admin/supply/reports/item/{world['water'].id}?event={code}").data.decode()
+    href = f"{URL}?event={code}&amp;item={world['water'].id}"
+    assert f'href="{href}"' in html
+    assert "Review by Item" in html
+
+
+def test_quick_review_item_links_to_review_page(app, world):
+    wi, _ = _sub(world, world["dept"], world["water"], 5)
+    login(world["client"], "test:admin")
+    code = world["cycle"].code
+    html = world["client"].get(
+        f"/{code}/{world['dept'].code}/supply/item/{wi.public_id}/quick-review").data.decode()
+    href = f"{URL}?event={code}&amp;item={world['water'].id}"
+    assert re.search(
+        rf'<a href="{re.escape(href)}"[^>]*>\s*<strong class="line-item-name"[^>]*>Bottled Water</strong>',
+        html)

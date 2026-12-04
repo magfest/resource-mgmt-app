@@ -19,6 +19,7 @@
     <div style="display:flex; gap:8px;">
       <a class="btn" href="{{ url_for('work.supply_report_demand', **carry) }}">Back to report</a>
       {% if cycle %}
+        <a class="btn" href="{{ url_for('work.supply_review_by_item', event=cycle.code, item=item.id) }}">Review by Item</a>
         <a class="btn" href="{{ url_for('work.supply_report_item', item_id=item.id, format='csv', **carry) }}">Download CSV</a>
       {% endif %}
     </div>

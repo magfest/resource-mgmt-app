@@ -134,7 +134,7 @@
             <td data-label="Item">
               <div class="qr-item">
               {% if item %}
-                <strong class="line-item-name" style="font-size: 13px;{% if is_removed %} text-decoration: line-through;{% endif %}">{{ item.item_name }}</strong>
+                <a href="{{ url_for('work.supply_review_by_item', event=ctx.event_cycle.code, item=item.id) }}"><strong class="line-item-name" style="font-size: 13px;{% if is_removed %} text-decoration: line-through;{% endif %}">{{ item.item_name }}</strong></a>
                 {% if item.category %}
                   <div class="muted small">{{ item.category.name }}</div>
                 {% endif %}
