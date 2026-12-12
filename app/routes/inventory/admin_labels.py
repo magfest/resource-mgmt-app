@@ -74,6 +74,10 @@ def _find(code: str) -> _Found | None:
         InvUnitIdentifier.kind.in_((INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG)),
         InvUnitIdentifier.normalized_value == code,
         InvUnitIdentifier.retired_at.is_(None)).first()
+    if ident is None:
+        # A manufacturer UPC on a count-only item has no I- prefix.
+        item = db.session.query(SupplyItem).filter_by(barcode=code).first()
+        return _Found(code, INV_JOB_ITEM, fields_for_item(item)) if item else None
     if ident:
         unit = ident.unit
         job_type = (INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED

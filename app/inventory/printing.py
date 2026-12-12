@@ -123,7 +123,11 @@ def fields_for_container(container) -> dict:
 
 
 def fields_for_item(item) -> dict:
-    return {"rows": [["Item", item.item_name]], "footer": None}
+    """Return an item label's fields: the name as a title of up to three lines.
+
+    Jobs stored with an Item row still print that row.
+    """
+    return {"rows": [], "footer": None, "title": item.item_name, "title_lines": 3}
 
 
 def label_spec(code: str, fields: dict, printed_date: date | None) -> LabelSpec:
@@ -137,7 +141,7 @@ def label_spec(code: str, fields: dict, printed_date: date | None) -> LabelSpec:
     elif printed_date:
         rows.append(("Printed", printed_date.isoformat()))
     return LabelSpec(code, tuple(rows), fields.get("footer"), fields.get("title"),
-                     spec_text, last_date)
+                     spec_text, last_date, fields.get("title_lines", 1))
 
 
 def render_job(job: InvPrintJob) -> str:
