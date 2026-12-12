@@ -11,7 +11,9 @@ from app.inventory.allocation import active_allocation_count
 from app.inventory.checks import unit_code
 from app.inventory.codes import normalize_code
 from app.inventory.item_rights import item_rights
-from app.inventory.printing import local_stamp
+from app.inventory.labels import PREFIX_ITEM, allocate
+from app.inventory.printing import fields_for_item, label_spec, local_stamp
+from app.inventory.zpl import can_print_code
 from app.inventory.stock_report import supplies_on_hand
 from app.inventory.unit_fields import active_fields, display_value
 from app.models import (
@@ -21,9 +23,11 @@ from app.models import (
 from app.routes import get_user_ctx
 
 from . import inventory_bp
+from .admin_labels import _batch_page
 from .helpers import (
-    render_inventory_page, require_inventory_admin, require_item_viewer,
-    require_ordering_editor, require_shared_editor,
+    is_inventory_admin, render_inventory_page, require_inventory_admin,
+    require_inventory_operator, require_item_viewer, require_ordering_editor,
+    require_shared_editor,
 )
 
 
@@ -276,6 +280,10 @@ def _save_stock_fields(item, back, needs_asset_tag=None, pack_size_raw=None):
     barcode = normalize_code(request.form.get("barcode")) or None
     pack_size, error = (_parse_pack_size(pack_size_raw) if pack_size_raw is not None
                         else (item.pack_size, None))
+    # Print label can assign a barcode while this form sits open; a stale form would erase it.
+    if ("barcode_was" in request.form
+            and (normalize_code(request.form.get("barcode_was")) or None) != item.barcode):
+        error = "This item's barcode changed since this page loaded. Reload and try again."
     error = error or _barcode_error(item.id, barcode)
     if error:
         flash(error, "error")
@@ -314,3 +322,36 @@ def save_item_on_hand(item_id: int):
         abort(404)
     back = redirect(url_for("inventory.item_page", item_id=item.id, tab="on_hand"))
     return _save_stock_fields(item, back, pack_size_raw=request.form.get("pack_size", ""))
+
+
+@inventory_bp.post("/admin/items/<int:item_id>/label")
+@require_inventory_operator
+def print_item_label(item_id: int):
+    """Show a count-only item's label, giving it the next I- number when it has no barcode.
+
+    The barcode is never replaced; a shelf label must keep scanning. The row lock makes
+    two admins pressing at once share one number.
+    """
+    item = (db.session.query(SupplyItem).filter_by(id=item_id)
+            .with_for_update().populate_existing().first())
+    if item is None or item.is_serialized:
+        abort(404)
+    back = redirect(url_for("inventory.item_page", item_id=item.id, tab="on_hand"))
+    if not item.barcode:
+        if not is_inventory_admin(get_user_ctx()):
+            flash("Only an inventory admin can give an item a barcode.", "error")
+            return back
+        # Imported here: app.routes.admin.helpers is circular at module level.
+        from app.routes.admin.helpers import log_config_change, track_changes
+        old_state = item_state(item)
+        item.barcode = allocate(PREFIX_ITEM, 1)[0]
+        item.updated_by_user_id = get_user_ctx().user_id
+        log_config_change("supply_item", item.id, CONFIG_AUDIT_UPDATE,
+                          track_changes(old_state, item_state(item)))
+        db.session.commit()
+    elif not can_print_code(item.barcode):
+        flash("This item's barcode is too long or holds characters a barcode cannot print.",
+              "error")
+        return back
+    return _batch_page([label_spec(item.barcode, fields_for_item(item), None)], 300)
+

@@ -4,7 +4,7 @@ import re
 import pytest
 
 from app import db
-from app.models import ConfigAuditEvent, InvUnit, SupplyItem
+from app.models import ConfigAuditEvent, InvLabelSequence, InvUnit, SupplyItem
 from app.inventory.ledger import Actor, add_stock
 from tests.inventory.helpers import login, make_allocation, make_asset, make_container, supply_line
 
@@ -540,3 +540,88 @@ def test_deactivating_is_refused_while_assets_are_allocated(client, alloc):
     assert ("Test TV has 1 allocated asset. Release it before making the item inactive."
             in page)
     assert db.session.get(SupplyItem, alloc.tv.id).is_active is True
+
+
+LABEL = "/inv/admin/items/{}/label"
+
+
+def test_an_admin_gives_a_barcodeless_item_the_next_i_number(client, inv):
+    login(client, "test:invadmin")
+    html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
+    db.session.refresh(inv.pens)
+    assert inv.pens.barcode == "I-0001"
+    assert "^FDI-0001^FS" in html and "Blue Pen" in html and "Send to print queue" in html
+    assert db.session.query(ConfigAuditEvent).filter_by(entity_id=str(inv.pens.id)).count() == 1
+
+
+def test_a_second_press_reuses_the_number(client, inv):
+    login(client, "test:invadmin")
+    client.post(LABEL.format(inv.pens.id))
+    client.post(LABEL.format(inv.pens.id))
+    db.session.refresh(inv.pens)
+    assert inv.pens.barcode == "I-0001"
+    assert db.session.get(InvLabelSequence, "I").next_value == 2
+
+
+def test_an_item_with_a_upc_prints_the_upc(client, inv):
+    inv.pens.barcode = "012345678905"
+    db.session.commit()
+    login(client, "test:operator")
+    html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
+    assert "^FD012345678905^FS" in html
+    assert db.session.get(InvLabelSequence, "I") is None
+
+
+def test_an_operator_cannot_assign_a_number(client, inv):
+    login(client, "test:operator")
+    response = client.post(LABEL.format(inv.pens.id), follow_redirects=True)
+    db.session.refresh(inv.pens)
+    assert inv.pens.barcode is None
+    assert "Only an inventory admin can give an item a barcode." in response.get_data(as_text=True)
+
+
+def test_an_unprintable_barcode_is_refused(client, inv):
+    inv.pens.barcode = "X" * 21
+    db.session.commit()
+    login(client, "test:operator")
+    response = client.post(LABEL.format(inv.pens.id), follow_redirects=True)
+    assert "a barcode cannot print" in response.get_data(as_text=True)
+
+
+def test_a_tracked_item_has_no_print_label_route(client, inv):
+    login(client, "test:invadmin")
+    assert client.post(LABEL.format(inv.laptop.id)).status_code == 404
+
+
+def test_the_batch_screen_queues_an_item_with_a_upc(client, inv):
+    inv.pens.barcode = "012345678905"
+    db.session.commit()
+    login(client, "test:operator")
+    html = client.post("/inv/admin/labels/reprint",
+                       data={"codes": "012345678905"}).get_data(as_text=True)
+    assert "Not printed" not in html and "^FD012345678905^FS" in html
+
+
+def test_the_print_label_button_shows_to_who_can_use_it(client, inv):
+    url = f"/inv/admin/items/{inv.pens.id}?tab=on_hand"
+    login(client, "test:operator")
+    assert "Print label" not in client.get(url).get_data(as_text=True)
+    login(client, "test:invadmin")
+    assert "Print label" in client.get(url).get_data(as_text=True)
+    inv.pens.barcode = "I-0007"
+    db.session.commit()
+    login(client, "test:operator")
+    assert "Print label" in client.get(url).get_data(as_text=True)
+
+
+def test_a_stale_on_hand_form_cannot_erase_a_new_barcode(client, inv):
+    login(client, "test:invadmin")
+    page = client.get(f"/inv/admin/items/{inv.pens.id}?tab=on_hand").get_data(as_text=True)
+    assert 'name="barcode_was" value=""' in page
+    client.post(LABEL.format(inv.pens.id))
+    response = client.post(f"/inv/admin/items/{inv.pens.id}/on-hand",
+                           data={"pack_size": "12", "barcode": "", "barcode_was": ""},
+                           follow_redirects=True)
+    db.session.refresh(inv.pens)
+    assert inv.pens.barcode == "I-0001" and inv.pens.pack_size is None
+    assert "barcode changed since this page loaded" in response.get_data(as_text=True)

@@ -14,11 +14,11 @@ from app import db
 from app.inventory.codes import normalize_code
 from app.inventory.labels import MAX_BATCH, PREFIX_CONTAINER, PREFIX_ITEM, PREFIX_UNIT, allocate, parse, was_issued
 from app.inventory.printing import (
-    fields_for_container, fields_for_item, fields_for_unit, label_spec, local_today,
-    request_label, unit_number,
+    fields_for_container, fields_for_item, fields_for_unit, is_sheet, label_spec, local_today,
+    request_label, sheet_printers, unit_number,
 )
 from app.inventory.zpl import SUPPORTED_DPI, LabelSpec, can_print_code, render_batch
-from app.models import InvContainer, InvUnitIdentifier, SupplyItem
+from app.models import InvContainer, InvPrinter, InvUnitIdentifier, SupplyItem
 from app.inventory.ledger import InventoryError
 from app.models.constants import (
     INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG, INV_JOB_CONTAINER, INV_JOB_ITEM,
@@ -74,6 +74,10 @@ def _find(code: str) -> _Found | None:
         InvUnitIdentifier.kind.in_((INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG)),
         InvUnitIdentifier.normalized_value == code,
         InvUnitIdentifier.retired_at.is_(None)).first()
+    if ident is None:
+        # A manufacturer UPC on a count-only item has no I- prefix.
+        item = db.session.query(SupplyItem).filter_by(barcode=code).first()
+        return _Found(code, INV_JOB_ITEM, fields_for_item(item)) if item else None
     if ident:
         unit = ident.unit
         job_type = (INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED
@@ -132,7 +136,8 @@ def _batch_page(specs, dpi, unknown=(), unprintable=(), overflow=()):
     return render_inventory_page("inventory/label_batch.html", specs=specs, dpi=dpi,
                                  zpl=render_batch(specs, dpi), unknown=unknown,
                                  unprintable=unprintable, overflow=overflow,
-                                 max_batch=MAX_BATCH, send_token=secrets.token_hex(8))
+                                 max_batch=MAX_BATCH, send_token=secrets.token_hex(8),
+                                 sheets=[(p, secrets.token_hex(8)) for p in sheet_printers()])
 
 
 @inventory_bp.get("/admin/labels")
@@ -167,8 +172,15 @@ def reprint_labels():
 def queue_labels():
     """Queue one print job per code. A missing route queues nothing.
 
-    A repeated send_token returns the jobs of the first send.
+    A repeated send_token returns the jobs of the first send. A posted printer_id
+    must name an active 4x6 printer, which then takes every job in place of the routes.
     """
+    sheet = None
+    if request.form.get("printer_id"):
+        sheet = db.session.get(InvPrinter, request.form.get("printer_id", type=int) or 0)
+        if sheet is None or not sheet.is_active or not is_sheet(sheet):
+            flash("Choose an active 4 x 6 printer.", "error")
+            return redirect(url_for("inventory.print_queue"))
     found, unknown, unprintable, overflow = _sort_codes(request.form.get("codes"),
                                                         _find_or_reserved)
 
@@ -194,7 +206,7 @@ def queue_labels():
             request_label(hit.job_type, hit.code, hit.fields, actor, INV_JOB_SOURCE_BATCH,
                           printed_date=local_today() if hit.unit else None,
                           unit=hit.unit, container=hit.container, batch_id=batch_id,
-                          client_request_id=f"{token}-{n}")
+                          client_request_id=f"{token}-{n}", printer=sheet)
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")

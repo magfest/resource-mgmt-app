@@ -10,8 +10,10 @@ from flask import flash, redirect, request, url_for
 
 from app import db
 from app.inventory.ledger import InventoryError
-from app.inventory.printing import cancel_batch, cancel_job, printer_status, request_label
-from app.inventory.zpl import SUPPORTED_DPI, SUPPORTED_SIZES
+from app.inventory.printing import (
+    cancel_batch, cancel_job, is_sheet, printer_status, request_label,
+)
+from app.inventory.zpl import SHEET_SIZE, SUPPORTED_DPI, SUPPORTED_SIZES
 from app.models import InvDevice, InvPrinter, InvPrintJob, InvPrintRoute, User
 from app.models.constants import (
     INV_JOB_CLAIMED, INV_JOB_FAILED, INV_JOB_CONTAINER, INV_JOB_ITEM, INV_JOB_OWNED_UNIT,
@@ -28,6 +30,8 @@ ROUTE_TYPES = (
     (INV_JOB_CONTAINER, "Location or container"), (INV_JOB_ITEM, "Item"),
     (INV_JOB_SIGNIN_CARD, "Sign-in card"),
 )
+# A 4x6 sheet prints each label four times; four copies of a sign-in card are four credentials.
+CARD_ON_SHEET = "Sign-in cards print on 2 x 3 stock; choose another printer."
 QUEUE_LIMIT = 200
 # "reprint-<job id>-<token>" must fit InvPrintJob.client_request_id, a String(64).
 _TOKEN_MAX = 32
@@ -66,6 +70,10 @@ def _fill_printer(printer: InvPrinter) -> None:
     size = next((s for s in SUPPORTED_SIZES if _size_value(s) == request.form.get("size")), None)
     if size is None:
         raise InventoryError("Choose one of the supported label sizes.")
+    card_route = printer.id is not None and db.session.query(InvPrintRoute).filter_by(
+        job_type=INV_JOB_SIGNIN_CARD, printer_id=printer.id).first()
+    if size == SHEET_SIZE and card_route:
+        raise InventoryError(CARD_ON_SHEET)
     stock = (request.form.get("stock") or "").strip()
     if len(stock) > 64:
         raise InventoryError("Describe the stock in 64 characters or fewer.")
@@ -152,9 +160,13 @@ def save_routes():
         if printer_id is None:
             if route is not None:
                 db.session.delete(route)
-        elif db.session.get(InvPrinter, printer_id) is None:
+        elif (printer := db.session.get(InvPrinter, printer_id)) is None:
             db.session.rollback()
             flash("That printer does not exist.", "error")
+            return redirect(url_for("inventory.printers"))
+        elif job_type == INV_JOB_SIGNIN_CARD and is_sheet(printer):
+            db.session.rollback()
+            flash(CARD_ON_SHEET, "error")
             return redirect(url_for("inventory.printers"))
         elif route is None:
             db.session.add(InvPrintRoute(job_type=job_type, printer_id=printer_id))
@@ -198,7 +210,8 @@ def reprint_job(job_id: int):
     try:
         request_label(job.job_type, job.code, job.fields, admin_actor(), INV_JOB_SOURCE_SCAN,
                       printed_date=job.printed_date, unit=job.unit, container=job.container,
-                      client_request_id=f"reprint-{job.id}-{_page_token()}")
+                      client_request_id=f"reprint-{job.id}-{_page_token()}",
+                      printer=job.printer if is_sheet(job.printer) else None)
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")

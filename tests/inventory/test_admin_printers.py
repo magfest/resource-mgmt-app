@@ -9,7 +9,7 @@ from app.inventory.printing import render_job
 from app.models import InvPrinter, InvPrintJob, InvPrintRoute
 from app.models.constants import (
     INV_JOB_CANCELLED, INV_JOB_CONTAINER, INV_JOB_FAILED, INV_JOB_OWNED_UNIT,
-    INV_JOB_QUEUED, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN,
+    INV_JOB_QUEUED, INV_JOB_SENT, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN,
 )
 from tests.inventory.helpers import login, make_container
 
@@ -69,7 +69,7 @@ def test_an_unsupported_label_size_is_refused(client, inv):
     device = _station()
     db.session.commit()
     login(client, "test:invadmin")
-    for over in ({"size": "4x6"}, {"dpi": "600"}, {"size": "abc"}):
+    for over in ({"size": "4x4"}, {"dpi": "600"}, {"size": "abc"}):
         response = client.post(PRINTERS, data=_form(device, **over), follow_redirects=True)
         assert "label size" in response.get_data(as_text=True).lower() or "dpi" in response.get_data(as_text=True).lower()
     assert db.session.query(InvPrinter).count() == 0
@@ -345,3 +345,98 @@ def test_label_routes_use_asset_and_item(client, inv):
     for word in ("Owned asset", "Rented asset", "<label>Item", "Location or container"):
         assert word in page
     assert "Owned unit" not in page and "Item type" not in page
+
+
+def test_a_4x6_printer_can_be_saved(client, inv):
+    device = _station()
+    db.session.commit()
+    login(client, "test:invadmin")
+    client.post(PRINTERS, data=_form(device, size="4x6"))
+    printer = db.session.query(InvPrinter).one()
+    assert (float(printer.width_in), float(printer.height_in)) == (4.0, 6.0)
+    assert "4 x 6 in" in client.get(PRINTERS).get_data(as_text=True)
+
+
+def test_sign_in_cards_cannot_route_to_a_4x6_printer(client, inv):
+    sheet = _printer("Sheet")
+    sheet.width_in, sheet.height_in = 4, 6
+    db.session.commit()
+    login(client, "test:invadmin")
+    html = client.post(PRINTERS + "/routes", data={"job_type_SIGNIN_CARD": str(sheet.id)},
+                       follow_redirects=True).get_data(as_text=True)
+    assert "2 x 3 stock" in html and db.session.query(InvPrintRoute).count() == 0
+
+
+def test_a_card_printer_cannot_be_changed_to_4x6(client, inv):
+    device = _station()
+    card = _printer("Cards", device)
+    _route("SIGNIN_CARD", card)
+    db.session.commit()
+    login(client, "test:invadmin")
+    html = client.post(PRINTERS, data=_form(device, printer_id=str(card.id), name="Cards",
+                                            device_name="Cards", size="4x6"),
+                       follow_redirects=True).get_data(as_text=True)
+    db.session.refresh(card)
+    assert float(card.width_in) == 2.0 and "2 x 3 stock" in html
+
+
+def _sheet(name="Sheet", device=None):
+    printer = _printer(name, device)
+    printer.width_in, printer.height_in = 4, 6
+    db.session.flush()
+    return printer
+
+
+def test_a_batch_sent_to_the_sheet_printer_skips_the_route(client, inv):
+    _route(INV_JOB_CONTAINER, _printer())
+    sheet = _sheet()
+    make_container(inv, "C-0001", name="Bin 1")
+    db.session.commit()
+    login(client, "test:operator")
+    html = client.post("/inv/admin/labels/reprint",
+                       data={"codes": "C-0001"}).get_data(as_text=True)
+    assert "Send to Sheet (4 per sheet)" in html
+    client.post(QUEUE_POST, data={"codes": "C-0001", "printer_id": str(sheet.id)})
+    job = db.session.query(InvPrintJob).one()
+    assert job.printer_id == sheet.id
+    assert render_job(job).count("^LH") == 4
+
+
+def test_the_queue_refuses_a_printer_that_is_not_an_active_sheet(client, inv):
+    plain = _printer()
+    _route(INV_JOB_CONTAINER, plain)
+    off = _sheet("Off")
+    off.is_active = False
+    make_container(inv, "C-0001")
+    db.session.commit()
+    login(client, "test:operator")
+    for printer in (plain, off):
+        response = client.post(QUEUE_POST, data={"codes": "C-0001",
+                                                 "printer_id": str(printer.id)},
+                               follow_redirects=True)
+        assert "Choose an active 4 x 6 printer." in response.get_data(as_text=True)
+    assert db.session.query(InvPrintJob).count() == 0
+
+
+def test_no_sheet_button_without_a_sheet_printer(client, inv):
+    make_container(inv, "C-0001")
+    db.session.commit()
+    login(client, "test:operator")
+    html = client.post("/inv/admin/labels/reprint",
+                       data={"codes": "C-0001"}).get_data(as_text=True)
+    assert "4 per sheet" not in html
+
+
+def test_reprinting_a_sheet_job_from_the_queue_stays_on_the_sheet(client, inv):
+    _route(INV_JOB_CONTAINER, _printer())
+    sheet = _sheet()
+    container = make_container(inv, "C-0001")
+    job = InvPrintJob(printer_id=sheet.id, job_type=INV_JOB_CONTAINER, code="C-0001",
+                      fields={"rows": [], "footer": None}, source=INV_JOB_SOURCE_BATCH,
+                      status=INV_JOB_SENT, container_id=container.id)
+    db.session.add(job)
+    db.session.commit()
+    login(client, "test:operator")
+    client.post(f"/inv/admin/print-queue/{job.id}/reprint", data={"page_token": "abc"})
+    newest = db.session.query(InvPrintJob).order_by(InvPrintJob.id.desc()).first()
+    assert newest.id != job.id and newest.printer_id == sheet.id

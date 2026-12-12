@@ -37,6 +37,11 @@ def test_card_label_shows_name_and_words_not_the_value(app_ctx):
     assert "^BC" in zpl and "^FDOP-ABCDEFGHJKMN^FS" in zpl
 
 
+def test_a_card_never_renders_on_a_4x6_sheet():
+    with pytest.raises(ValueError):
+        render_card("Jamie Lee", "OP-ABCDEFGHJKMN", date(2026, 12, 7), 203, 4.0, 6.0)
+
+
 def test_issue_card_queues_a_job_and_ends_shifts(app_ctx, card_route, device):
     start_shift(device, "test:operator")
     job = issue_card(db.session.get(User, "test:operator"), Actor(user_id="test:invadmin"))

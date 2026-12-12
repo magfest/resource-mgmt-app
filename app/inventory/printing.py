@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from app import db
 from app.inventory.ledger import Actor, InventoryError, savepoint
 from app.inventory.unit_fields import details_line, model_number, spec_line
-from app.inventory.zpl import LabelSpec, can_print_code, render_card, render_label
+from app.inventory.zpl import SHEET_SIZE, LabelSpec, can_print_code, render_card, render_label
 from app.models import InvPrinter, InvPrintJob, InvPrintRoute
 from app.models.constants import (
     INV_CONDITION_RETIRED, INV_JOB_CANCELLED, INV_JOB_CLAIMED, INV_JOB_CONTAINER,
@@ -123,7 +123,11 @@ def fields_for_container(container) -> dict:
 
 
 def fields_for_item(item) -> dict:
-    return {"rows": [["Item", item.item_name]], "footer": None}
+    """Return an item label's fields: the name as a title of up to three lines.
+
+    Jobs stored with an Item row still print that row.
+    """
+    return {"rows": [], "footer": None, "title": item.item_name, "title_lines": 3}
 
 
 def label_spec(code: str, fields: dict, printed_date: date | None) -> LabelSpec:
@@ -137,7 +141,7 @@ def label_spec(code: str, fields: dict, printed_date: date | None) -> LabelSpec:
     elif printed_date:
         rows.append(("Printed", printed_date.isoformat()))
     return LabelSpec(code, tuple(rows), fields.get("footer"), fields.get("title"),
-                     spec_text, last_date)
+                     spec_text, last_date, fields.get("title_lines", 1))
 
 
 def render_job(job: InvPrintJob) -> str:
@@ -151,6 +155,11 @@ def render_job(job: InvPrintJob) -> str:
     return render_label(spec, printer.dpi, float(printer.width_in), float(printer.height_in))
 
 
+def is_sheet(printer: InvPrinter) -> bool:
+    """Return whether the printer holds 4x6 sheets, which print each label four times."""
+    return (float(printer.width_in), float(printer.height_in)) == SHEET_SIZE
+
+
 def printer_for(job_type: str) -> InvPrinter:
     """Return the active printer routed for a job type."""
     route = db.session.query(InvPrintRoute).filter_by(job_type=job_type).first()
@@ -159,17 +168,30 @@ def printer_for(job_type: str) -> InvPrinter:
     return route.printer
 
 
+def sheet_printers() -> list[InvPrinter]:
+    """Return the active 4x6 printers, by name."""
+    printers = (db.session.query(InvPrinter).filter(InvPrinter.is_active.is_(True))
+                .order_by(InvPrinter.name).all())
+    return [p for p in printers if is_sheet(p)]
+
+
 def request_label(job_type, code, fields, actor: Actor, source, printed_date=None,
                   unit=None, container=None, batch_id=None,
-                  client_request_id=None) -> InvPrintJob:
-    """Queue one label. A repeated client_request_id returns the first job."""
+                  client_request_id=None, printer: InvPrinter | None = None) -> InvPrintJob:
+    """Queue one label. A repeated client_request_id returns the first job.
+
+    A given printer takes the job in place of the routed one.
+    """
     if job_type not in INV_JOB_TYPES:
         raise InventoryError(f"{job_type or 'That'} is not a label type.")
     if client_request_id:
         existing = _by_request_id(client_request_id)
         if existing is not None:
             return existing
-    printer = printer_for(job_type)
+    if printer is None:
+        printer = printer_for(job_type)
+    elif not printer.is_active:
+        raise InventoryError("That printer is turned off. Ask an inventory admin.")
     job = InvPrintJob(
         printer_id=printer.id, job_type=job_type, code=code, fields=fields,
         printed_date=printed_date, source=source, batch_id=batch_id,

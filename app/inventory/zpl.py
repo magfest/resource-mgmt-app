@@ -1,10 +1,10 @@
-"""ZPL for FestOps labels on 2 in x 3 in direct-thermal stock.
+"""ZPL for FestOps labels on 2 in x 3 in stock, or four to a 4 in x 6 in sheet.
 
-The roll is 2 in wide across the printhead and 3 in long. Fields use rotation R,
-so a label reads 3 in wide by 2 in tall once turned. ZPL positions are printer
-dots, so layout here is in inches and converted per print station: GX430t is
-300 dpi, the GX420 series is 203 dpi. Rotated fields run along the Y axis; the
-top of the turned label sits at the highest X.
+A label is 2 in across the printhead and 3 in long; rotation R turns it to read
+3 in wide by 2 in tall, so the top sits at the highest X. Layout is in inches,
+converted to dots per printer: GX430t is 300 dpi, the GX420 series 203 dpi. A
+4x6 sheet is spare shipping stock; it repeats the 2x3 label in a 2 by 2 grid,
+each copy placed with ^LH, and the volunteer cuts it into four.
 """
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from datetime import date
 
 SUPPORTED_DPI = (203, 300)
-SUPPORTED_SIZES = {(2.0, 3.0)}
+LABEL_SIZE = (2.0, 3.0)
+SHEET_SIZE = (4.0, 6.0)
+SUPPORTED_SIZES = {LABEL_SIZE, SHEET_SIZE}
 
 # Narrow bar width in dots, about 0.01 in at each resolution.
 _MODULE_DOTS = {203: 2, 300: 3}
@@ -61,6 +63,8 @@ class LabelSpec:
     # left, the date right-justified. The date is never cut.
     last_line: str | None = None
     last_date: str | None = None
+    # An item label has no rows, so its name may wrap onto more lines at full size.
+    title_lines: int = 1
 
 
 def _dots(inches: float, dpi: int) -> int:
@@ -144,8 +148,26 @@ def render_label(spec: LabelSpec, dpi: int, width_in: float = 2.0,
                  height_in: float = 3.0) -> str:
     if dpi not in SUPPORTED_DPI:
         raise ValueError(f"Unsupported dpi {dpi}; expected one of {SUPPORTED_DPI}")
-    if (float(width_in), float(height_in)) not in SUPPORTED_SIZES:
+    size = (float(width_in), float(height_in))
+    if size not in SUPPORTED_SIZES:
         raise ValueError(f"Unsupported label size {width_in} x {height_in} in.")
+    fields = _label_fields(spec, dpi)
+    lines = ["^XA", "^CI28", f"^PW{_dots(size[0], dpi)}", f"^LL{_dots(size[1], dpi)}"]
+    if size == LABEL_SIZE:
+        homes = [(0, 0)]
+    else:
+        across, along = _dots(LABEL_SIZE[0], dpi), _dots(LABEL_SIZE[1], dpi)
+        homes = [(0, 0), (across, 0), (0, along), (across, along)]
+    for x, y in homes:
+        lines.append(f"^LH{x},{y}")
+        lines.extend(fields)
+    lines.append("^XZ")
+    return "\n".join(lines)
+
+
+def _label_fields(spec: LabelSpec, dpi: int) -> list[str]:
+    """Return the field commands for one 2x3 label, relative to its label home."""
+    width_in, height_in = LABEL_SIZE
     code = _barcode_data(spec.code)
     pw, ll = _dots(width_in, dpi), _dots(height_in, dpi)
     margin = _dots(_MARGIN, dpi)
@@ -156,7 +178,7 @@ def render_label(spec: LabelSpec, dpi: int, width_in: float = 2.0,
         # The turned label's top is the highest X; a band's origin is its lower edge.
         return pw - _dots(top_in + band_in, dpi)
 
-    lines = ["^XA", "^CI28", f"^PW{pw}", f"^LL{ll}", "^LH0,0"]
+    lines = []
 
     bar_h = _dots(_BAR_H, dpi)
     bar_width = (11 * len(code) + 35) * module
@@ -174,10 +196,12 @@ def render_label(spec: LabelSpec, dpi: int, width_in: float = 2.0,
     row_top = number_top + _NUMBER_H + _GAP
     if spec.title:
         title = _field(spec.title)
-        title_h = _fitted(_dots(_TITLE_H, dpi), title, _TITLE_FULL_CHARS)
-        lines.append(f"^FO{x_for(row_top, _TITLE_H)},{margin}^A0R,{title_h},{title_h}"
-                     f"^FB{span},1,0,C^FD{title}^FS")
-        row_top += _TITLE_H + _GAP
+        count = max(1, spec.title_lines)
+        band = _TITLE_H * count
+        title_h = _fitted(_dots(_TITLE_H, dpi), title, _TITLE_FULL_CHARS * count)
+        lines.append(f"^FO{x_for(row_top, band)},{margin}^A0R,{title_h},{title_h}"
+                     f"^FB{span},{count},0,C^FD{title}^FS")
+        row_top += band + _GAP
 
     # A row must end above the footer rule, or above the bottom margin with no
     # footer. Only a titled label is trimmed; an untitled one keeps its output.
@@ -219,8 +243,7 @@ def render_label(spec: LabelSpec, dpi: int, width_in: float = 2.0,
         lines.append(f"^FO{x_for(rule_top, _RULE_H)},{margin}^GB{rule},{span},{rule}^FS")
         lines.append(f"^FO{x_for(footer_top, _FOOTER_H)},{margin}^A0R,{footer_h},{footer_h}"
                      f"^FB{span},1,0,C^FD{footer}^FS")
-    lines.append("^XZ")
-    return "\n".join(lines)
+    return lines
 
 
 def render_card(name: str, code: str, printed: date, dpi: int, width_in: float = 2.0,
@@ -228,11 +251,12 @@ def render_card(name: str, code: str, printed: date, dpi: int, width_in: float =
     """Render a sign-in card: barcode, caption, name, print date.
 
     The code appears only as barcode data. Printing it as text would let anyone
-    who sees the card read the credential.
+    who sees the card read the credential. A card prints on 2x3 stock only; a
+    4x6 sheet would make four copies of one credential.
     """
     if dpi not in SUPPORTED_DPI:
         raise ValueError(f"Unsupported dpi {dpi}; expected one of {SUPPORTED_DPI}")
-    if (float(width_in), float(height_in)) not in SUPPORTED_SIZES:
+    if (float(width_in), float(height_in)) != LABEL_SIZE:
         raise ValueError(f"Unsupported label size {width_in} x {height_in} in.")
     code = _barcode_data(code)
     pw, ll = _dots(width_in, dpi), _dots(height_in, dpi)

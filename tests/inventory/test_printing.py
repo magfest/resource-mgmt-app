@@ -220,9 +220,10 @@ def test_unnamed_asset_row_says_item_and_rented_footer_says_asset(inv):
     assert fields["footer"] == "Rented asset. Return to MAGFest FestOps"
 
 
-def test_item_rows_say_item(inv):
+def test_item_labels_title_the_item_name(inv):
     from app.inventory.printing import fields_for_item
-    assert fields_for_item(inv.laptop)["rows"] == [["Item", "Laptop"]]
+    assert fields_for_item(inv.laptop) == {"rows": [], "footer": None,
+                                           "title": "Laptop", "title_lines": 3}
 
 
 def test_container_and_item_fields_carry_no_footer(inv):
@@ -233,7 +234,6 @@ def test_container_and_item_fields_carry_no_footer(inv):
     assert fields_for_container(named) == {"rows": [["Kind", "Pallet"], ["Name", "Main"]],
                                            "footer": None}
     assert fields_for_container(plain)["rows"] == [["Kind", "Pallet"]]
-    assert fields_for_item(inv.laptop) == {"rows": [["Item", "Laptop"]], "footer": None}
 
 
 def test_render_job_adds_the_printed_date_row_only_when_the_job_has_one(inv):
