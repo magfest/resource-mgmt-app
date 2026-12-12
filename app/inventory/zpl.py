@@ -63,6 +63,8 @@ class LabelSpec:
     # left, the date right-justified. The date is never cut.
     last_line: str | None = None
     last_date: str | None = None
+    # An item label has no rows, so its name may wrap onto more lines at full size.
+    title_lines: int = 1
 
 
 def _dots(inches: float, dpi: int) -> int:
@@ -194,10 +196,12 @@ def _label_fields(spec: LabelSpec, dpi: int) -> list[str]:
     row_top = number_top + _NUMBER_H + _GAP
     if spec.title:
         title = _field(spec.title)
-        title_h = _fitted(_dots(_TITLE_H, dpi), title, _TITLE_FULL_CHARS)
-        lines.append(f"^FO{x_for(row_top, _TITLE_H)},{margin}^A0R,{title_h},{title_h}"
-                     f"^FB{span},1,0,C^FD{title}^FS")
-        row_top += _TITLE_H + _GAP
+        count = max(1, spec.title_lines)
+        band = _TITLE_H * count
+        title_h = _fitted(_dots(_TITLE_H, dpi), title, _TITLE_FULL_CHARS * count)
+        lines.append(f"^FO{x_for(row_top, band)},{margin}^A0R,{title_h},{title_h}"
+                     f"^FB{span},{count},0,C^FD{title}^FS")
+        row_top += band + _GAP
 
     # A row must end above the footer rule, or above the bottom margin with no
     # footer. Only a titled label is trimmed; an untitled one keeps its output.
