@@ -524,6 +524,30 @@ def test_a_stale_line_keeps_the_earlier_date(inv):
     assert line["last_counted"] == "Nov 1, 10:05 AM"
 
 
+def test_a_second_count_payload_compiles_for_postgres(inv):
+    # Tests run on SQLite, which accepts `IS NOT 'STALE'`; Postgres allows IS NOT
+    # only before NULL, TRUE or FALSE and refuses the whole query.
+    import re
+    from sqlalchemy import event
+    from sqlalchemy.dialects import postgresql
+    tote = make_container(inv, "C-0001", kind="BIN")
+    submit_count(start_count(tote, ACTOR), [CountLineIn(inv.pens.id, kept=5)], ACTOR)
+    second = start_count(tote, ACTOR)
+    compiled = []
+    session = db.session()
+
+    def capture(state):
+        compiled.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    event.listen(session, "do_orm_execute", capture)
+    try:
+        assert count_payload(second)["blind"] is False
+    finally:
+        event.remove(session, "do_orm_execute", capture)
+    assert any("max(inv_counts.submitted_at)" in sql for sql in compiled)
+    assert not [sql for sql in compiled if re.search(r"IS NOT %\(", sql)]
+
+
 def test_the_date_comes_from_the_latest_submitted_count_with_that_item(inv):
     from datetime import datetime
     tote = make_container(inv, "C-0001", kind="BIN")

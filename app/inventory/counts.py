@@ -99,7 +99,7 @@ def _last_counted(count: InvCount) -> dict[int, datetime]:
             .filter(InvCount.container_id == count.container_id,
                     InvCount.submitted_at.isnot(None), InvCount.id != count.id,
                     InvCountLine.counted_quantity.isnot(None),
-                    InvCountLine.outcome.isnot(INV_COUNT_LINE_STALE), not_undone())
+                    InvCountLine.outcome.is_distinct_from(INV_COUNT_LINE_STALE), not_undone())
             .group_by(InvCountLine.item_id).all())
     return dict(rows)
 
