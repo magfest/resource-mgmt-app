@@ -85,6 +85,19 @@ def test_unsupported_dpi_and_size_are_refused_and_batches_join():
     assert render_batch([spec, LabelSpec("C-0002", (), None)], 300).count("^XA") == 2
 
 
+@pytest.mark.parametrize("dpi,pw,ll,tile_w,tile_h", [(300, 1200, 1800, 600, 900),
+                                                      (203, 812, 1218, 406, 609)])
+def test_a_4x6_sheet_holds_the_label_four_times(dpi, pw, ll, tile_w, tile_h):
+    spec = LabelSpec("C-0001", (("Kind", "Box"),), None)
+    one = render_label(spec, dpi)
+    sheet = render_label(spec, dpi, 4.0, 6.0)
+    assert sheet.count("^XA") == 1 and f"^PW{pw}" in sheet and f"^LL{ll}" in sheet
+    homes = re.findall(r"\^LH(\d+),(\d+)", sheet)
+    assert homes == [("0", "0"), (str(tile_w), "0"), ("0", str(tile_h)),
+                     (str(tile_w), str(tile_h))]
+    assert sheet.count("^FDC-0001^FS") == 4 * one.count("^FDC-0001^FS")
+
+
 @pytest.mark.parametrize("code", ["", "C-" + "1" * 19, "A>5B", "A^B", "A~B", "CAFÉ-1"])
 def test_codes_the_barcode_would_change_are_refused(code):
     with pytest.raises(ValueError):
