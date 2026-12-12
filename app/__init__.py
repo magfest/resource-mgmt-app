@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets as stdlib_secrets  # Avoid conflict with app.secrets
 import threading
 from datetime import timedelta
+import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
 from flask import Flask, session, render_template, g, request
 from flask.sessions import SecureCookieSessionInterface
 from flask_migrate import Migrate
@@ -63,6 +66,25 @@ def create_app() -> Flask:
             "than silently falling back to development."
         )
     is_production = env == "production"
+
+    # --- Sentry (optional) ---
+    # Enabled only when SENTRY_DSN is set. Sample 100% of traces outside production,
+    # 10% in production (override with SENTRY_TRACES_SAMPLE_RATE).
+    sentry_dsn = os.environ.get("SENTRY_DSN", "").strip()
+    if sentry_dsn:
+        default_rate = "0.1" if is_production else "1.0"
+        sentry_sdk.init(
+            dsn=sentry_dsn,
+            environment=env,
+            release=os.environ.get("SENTRY_RELEASE") or os.environ.get("HEROKU_SLUG_COMMIT") or None,
+            data_collection={"user_info": True},
+            traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", default_rate)),
+            profile_session_sample_rate=float(os.environ.get("SENTRY_PROFILE_SAMPLE_RATE", default_rate)),
+            profile_lifecycle="trace",
+            # Warnings and errors only: info logs here include user emails.
+            integrations=[LoggingIntegration(level=logging.WARNING)],
+            _experiments={"agent_setup_complete": True},
+        )
 
     # --- Secret Key (REQUIRED in production) ---
     secret_key = get_secret("SECRET_KEY")
@@ -1011,7 +1033,8 @@ def create_app() -> Flask:
         # Database connection issues (connection refused, timeout, etc.)
         db.session.rollback()
         g._skip_nav_queries = True
-        app.logger.error(f"Database connection error: {error}", exc_info=True)   
+        app.logger.error(f"Database connection error: {error}", exc_info=True)
+        sentry_sdk.capture_exception(error)  # handled here, so Sentry's Flask hook never sees it
         return render_template('errors/503.html', error=error if app.debug else None), 503
 
     @app.errorhandler(DatabaseError)
@@ -1019,7 +1042,8 @@ def create_app() -> Flask:
         # Other database errors
         db.session.rollback()
         g._skip_nav_queries = True
-        app.logger.error(f"Database error: {error}", exc_info=True)      
+        app.logger.error(f"Database error: {error}", exc_info=True)
+        sentry_sdk.capture_exception(error)  # handled here, so Sentry's Flask hook never sees it
         return render_template('errors/500.html', error=error if app.debug else None), 500
 
     # In production, catch all unhandled exceptions
@@ -1029,6 +1053,7 @@ def create_app() -> Flask:
             db.session.rollback()
             g._skip_nav_queries = True
             app.logger.error(f"Unhandled exception: {error}", exc_info=True)
+            sentry_sdk.capture_exception(error)  # handled here, so Sentry's Flask hook never sees it
             return render_template('errors/500.html', error=None), 500
 
     # --- CLI Commands ---
