@@ -19,6 +19,16 @@
   <input type="hidden" name="dpi" value="{{ dpi }}">
   <button type="submit" class="btn btn-primary">Send to print queue</button>
 </form>
+{% for p, token in sheets %}
+<form method="post" action="{{ url_for('inventory.queue_labels') }}" class="mb-16">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="codes" value="{{ specs|map(attribute='code')|join('\n') }}">
+  <input type="hidden" name="send_token" value="{{ token }}">
+  <input type="hidden" name="dpi" value="{{ dpi }}">
+  <input type="hidden" name="printer_id" value="{{ p.id }}">
+  <button type="submit" class="btn">Send to {{ p.name }} (4 per sheet)</button>
+</form>
+{% endfor %}
 <div class="mb-16">
   <button type="button" class="btn" id="download-zpl">Download .zpl</button>
 </div>
