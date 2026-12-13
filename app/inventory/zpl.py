@@ -1,9 +1,10 @@
-"""ZPL for FestOps labels on 2 in x 3 in stock, or four to a 4 in x 6 in sheet.
+"""ZPL for FestOps labels on 4 in x 2 in or 2 in x 3 in stock, or four to a 4 in x 6 in sheet.
 
-A label is 2 in across the printhead and 3 in long; rotation R turns it to read
-3 in wide by 2 in tall, so the top sits at the highest X. Layout is in inches,
-converted to dots per printer: GX430t is 300 dpi, the GX420 series 203 dpi. A
-4x6 sheet is spare shipping stock; it repeats the 2x3 label in a 2 by 2 grid,
+Every label reads 2 in tall; the stock sets its reading width. A 4x2 label is 4 in
+across the printhead and prints upright. A 2x3 label is 2 in across and 3 in long;
+rotation R turns it to read 3 in wide, so its top sits at the highest X. Layout is in
+inches, converted to dots per printer: GX430t is 300 dpi, the GX420 series 203 dpi.
+A 4x6 sheet is spare shipping stock; it repeats the 2x3 label in a 2 by 2 grid,
 each copy placed with ^LH, and the volunteer cuts it into four.
 """
 from __future__ import annotations
@@ -13,20 +14,26 @@ from dataclasses import dataclass
 from datetime import date
 
 SUPPORTED_DPI = (203, 300)
+# Sizes are (across the printhead, along the feed), as a printer record stores them.
 LABEL_SIZE = (2.0, 3.0)
+WIDE_SIZE = (4.0, 2.0)
 SHEET_SIZE = (4.0, 6.0)
-SUPPORTED_SIZES = {LABEL_SIZE, SHEET_SIZE}
+SUPPORTED_SIZES = {LABEL_SIZE, WIDE_SIZE, SHEET_SIZE}
+# A sheet would print four copies of one sign-in credential.
+CARD_SIZES = {LABEL_SIZE, WIDE_SIZE}
 
 # Narrow bar width in dots, about 0.01 in at each resolution.
 _MODULE_DOTS = {203: 2, 300: 3}
 # Code 128 in subset B takes 11 modules a character plus 35 for start, check,
 # stop and the final bar. Twenty characters at 3 dots a module is 765 dots; with
-# a 10-module quiet zone each side that fits the 840 printable dots at 300 dpi.
-# At 203 dpi, 2-dot modules need 550 of 569.
+# a 10-module quiet zone each side that fits the 840 printable dots of a 2x3
+# label at 300 dpi. At 203 dpi, 2-dot modules need 550 of 569. A 4x2 label has
+# more room and uses the same modules.
 MAX_CODE_LENGTH = 20
 _QUIET_MODULES = 10
 
-# A row value past this many characters prints smaller so it still fits one line.
+# Character budgets are for the 2.8 in printable length of a 2x3 label; a wider label
+# scales them by its own length. A row value past its budget prints smaller.
 ROW_FULL_CHARS = 22
 _NUMBER_FULL_CHARS = 14
 _TITLE_FULL_CHARS = 14
@@ -36,7 +43,9 @@ _MAX_FIELD_CHARS = 64
 # and capital text. Only the last line uses it; rows keep their older, wider budget.
 _LAST_LINE_WIDTH_RATIO = 0.5
 
-# Layout in inches, measured from the top of the turned label.
+# Layout in inches, measured from the top of the label as it is read.
+_LABEL_HEIGHT = 2.0
+_BASE_SPAN = 3.0 - 2 * 0.1
 _MARGIN = 0.1
 _BAR_H = 0.33
 _NUMBER_H = 0.2
@@ -69,6 +78,70 @@ class LabelSpec:
 
 def _dots(inches: float, dpi: int) -> int:
     return round(inches * dpi)
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """One label as read: 2 in tall and `length` in wide, turned (2x3) or upright (4x2)."""
+    dpi: int
+    length: float
+    turned: bool
+
+    @property
+    def rot(self) -> str:
+        return "R" if self.turned else "N"
+
+    @property
+    def margin(self) -> int:
+        return _dots(_MARGIN, self.dpi)
+
+    @property
+    def span(self) -> int:
+        return _dots(self.length, self.dpi) - 2 * self.margin
+
+    def full(self, chars: int) -> int:
+        """Scale a 2x3 character budget to this label's printable length."""
+        return int(chars * (self.length - 2 * _MARGIN) / _BASE_SPAN + 1e-9)
+
+    def at(self, top_in: float, band_in: float, along: int | None = None) -> str:
+        """Return ^FO for a band `top_in` from the top, `along` dots from the left edge."""
+        along = self.margin if along is None else along
+        if self.turned:
+            # The turned label's top is the highest X; a band's origin is its lower edge.
+            return f"^FO{_dots(_LABEL_HEIGHT, self.dpi) - _dots(top_in + band_in, self.dpi)},{along}"
+        return f"^FO{along},{_dots(top_in, self.dpi)}"
+
+    def rule(self, thickness: int) -> str:
+        """Return ^GB for a line across the label's printable length."""
+        if self.turned:
+            return f"^GB{thickness},{self.span},{thickness}"
+        return f"^GB{self.span},{thickness},{thickness}"
+
+    def barcode(self, code: str) -> str:
+        """Return the barcode field, centred along the label's length."""
+        module = _MODULE_DOTS[self.dpi]
+        bar_h = _dots(_BAR_H, self.dpi)
+        along = (_dots(self.length, self.dpi) - (11 * len(code) + 35) * module) // 2
+        return (f"{self.at(_MARGIN, _BAR_H, along)}^BY{module},3,{bar_h}"
+                f"^BC{self.rot},{bar_h},N,N,N^FD{code}^FS")
+
+    def text(self, top_in: float, band_in: float, height: int, value: str,
+             lines: int = 1, justify: str = "C", width: int | None = None) -> str:
+        width = self.span if width is None else width
+        return (f"{self.at(top_in, band_in)}^A0{self.rot},{height},{height}"
+                f"^FB{width},{lines},0,{justify}^FD{value}^FS")
+
+
+def _layout(dpi: int, width_in: float, height_in: float, allowed) -> _Layout:
+    """Return the layout for a printer's stock, refusing an unsupported dpi or size."""
+    if dpi not in SUPPORTED_DPI:
+        raise ValueError(f"Unsupported dpi {dpi}; expected one of {SUPPORTED_DPI}")
+    size = (float(width_in), float(height_in))
+    if size not in allowed:
+        raise ValueError(f"Unsupported label size {width_in} x {height_in} in.")
+    if size == WIDE_SIZE:
+        return _Layout(dpi, WIDE_SIZE[0], turned=False)
+    return _Layout(dpi, LABEL_SIZE[1], turned=True)
 
 
 def _field(text: str) -> str:
@@ -146,18 +219,15 @@ def _fit_last_line(text: str, room: int, height: int, floor: int) -> tuple[str, 
 
 def render_label(spec: LabelSpec, dpi: int, width_in: float = 2.0,
                  height_in: float = 3.0) -> str:
-    if dpi not in SUPPORTED_DPI:
-        raise ValueError(f"Unsupported dpi {dpi}; expected one of {SUPPORTED_DPI}")
+    layout = _layout(dpi, width_in, height_in, SUPPORTED_SIZES)
     size = (float(width_in), float(height_in))
-    if size not in SUPPORTED_SIZES:
-        raise ValueError(f"Unsupported label size {width_in} x {height_in} in.")
-    fields = _label_fields(spec, dpi)
+    fields = _label_fields(spec, layout)
     lines = ["^XA", "^CI28", f"^PW{_dots(size[0], dpi)}", f"^LL{_dots(size[1], dpi)}"]
-    if size == LABEL_SIZE:
-        homes = [(0, 0)]
-    else:
+    if size == SHEET_SIZE:
         across, along = _dots(LABEL_SIZE[0], dpi), _dots(LABEL_SIZE[1], dpi)
         homes = [(0, 0), (across, 0), (0, along), (across, along)]
+    else:
+        homes = [(0, 0)]
     for x, y in homes:
         lines.append(f"^LH{x},{y}")
         lines.extend(fields)
@@ -165,32 +235,17 @@ def render_label(spec: LabelSpec, dpi: int, width_in: float = 2.0,
     return "\n".join(lines)
 
 
-def _label_fields(spec: LabelSpec, dpi: int) -> list[str]:
-    """Return the field commands for one 2x3 label, relative to its label home."""
-    width_in, height_in = LABEL_SIZE
+def _label_fields(spec: LabelSpec, layout: _Layout) -> list[str]:
+    """Return the field commands for one label, relative to its label home."""
+    dpi = layout.dpi
     code = _barcode_data(spec.code)
-    pw, ll = _dots(width_in, dpi), _dots(height_in, dpi)
-    margin = _dots(_MARGIN, dpi)
-    span = ll - 2 * margin
-    module = _MODULE_DOTS[dpi]
-
-    def x_for(top_in: float, band_in: float) -> int:
-        # The turned label's top is the highest X; a band's origin is its lower edge.
-        return pw - _dots(top_in + band_in, dpi)
-
-    lines = []
-
-    bar_h = _dots(_BAR_H, dpi)
-    bar_width = (11 * len(code) + 35) * module
-    bar_y = (ll - bar_width) // 2
-    lines.append(f"^FO{x_for(_MARGIN, _BAR_H)},{bar_y}^BY{module},3,{bar_h}"
-                 f"^BCR,{bar_h},N,N,N^FD{code}^FS")
+    span = layout.span
+    lines = [layout.barcode(code)]
 
     number_top = _MARGIN + _BAR_H + _GAP
     number = _field(code)
-    number_h = _fitted(_dots(_NUMBER_H, dpi), number, _NUMBER_FULL_CHARS)
-    lines.append(f"^FO{x_for(number_top, _NUMBER_H)},{margin}^A0R,{number_h},{number_h}"
-                 f"^FB{span},1,0,C^FD{number}^FS")
+    number_h = _fitted(_dots(_NUMBER_H, dpi), number, layout.full(_NUMBER_FULL_CHARS))
+    lines.append(layout.text(number_top, _NUMBER_H, number_h, number))
 
     row_h = _dots(_ROW_H, dpi)
     row_top = number_top + _NUMBER_H + _GAP
@@ -198,16 +253,16 @@ def _label_fields(spec: LabelSpec, dpi: int) -> list[str]:
         title = _field(spec.title)
         count = max(1, spec.title_lines)
         band = _TITLE_H * count
-        title_h = _fitted(_dots(_TITLE_H, dpi), title, _TITLE_FULL_CHARS * count)
-        lines.append(f"^FO{x_for(row_top, band)},{margin}^A0R,{title_h},{title_h}"
-                     f"^FB{span},{count},0,C^FD{title}^FS")
+        title_h = _fitted(_dots(_TITLE_H, dpi), title,
+                          layout.full(_TITLE_FULL_CHARS) * count)
+        lines.append(layout.text(row_top, band, title_h, title, lines=count))
         row_top += band + _GAP
 
     # A row must end above the footer rule, or above the bottom margin with no
     # footer. Only a titled label is trimmed; an untitled one keeps its output.
     rows = spec.rows
     if spec.title:
-        limit = float(width_in) - _MARGIN
+        limit = _LABEL_HEIGHT - _MARGIN
         if spec.footer:
             limit -= _FOOTER_H + _GAP + _RULE_H + _GAP
         fits = int((limit - row_top - _ROW_H) / _ROW_PITCH + 1e-9) + 1
@@ -215,34 +270,31 @@ def _label_fields(spec: LabelSpec, dpi: int) -> list[str]:
             fits -= 1
         rows = _fit_rows(rows, max(0, fits))
     for index, (label, value) in enumerate(rows):
-        x = x_for(row_top + index * _ROW_PITCH, _ROW_H)
+        top = row_top + index * _ROW_PITCH
         value = _field(value)
-        value_h = _fitted(row_h, value, ROW_FULL_CHARS)
-        lines.append(f"^FO{x},{margin}^A0R,{row_h},{row_h}^FD{_field(label)}^FS")
-        lines.append(f"^FO{x},{margin}^A0R,{value_h},{value_h}"
-                     f"^FB{span},1,0,R^FD{value}^FS")
+        value_h = _fitted(row_h, value, layout.full(ROW_FULL_CHARS))
+        lines.append(f"{layout.at(top, _ROW_H)}^A0{layout.rot},{row_h},{row_h}"
+                     f"^FD{_field(label)}^FS")
+        lines.append(layout.text(top, _ROW_H, value_h, value, justify="R"))
     if spec.last_line or spec.last_date:
-        x = x_for(row_top + len(rows) * _ROW_PITCH, _ROW_H)
+        top = row_top + len(rows) * _ROW_PITCH
         room = span
         if spec.last_date:
             date = _field(spec.last_date)
-            lines.append(f"^FO{x},{margin}^A0R,{row_h},{row_h}^FB{span},1,0,R^FD{date}^FS")
+            lines.append(layout.text(top, _ROW_H, row_h, date, justify="R"))
             room -= math.ceil(len(date) * _LAST_LINE_WIDTH_RATIO * row_h) + _dots(_GAP, dpi)
         if spec.last_line:
             text, text_h = _fit_last_line(_field(spec.last_line), room, row_h,
                                           _dots(_FOOTER_H, dpi))
-            lines.append(f"^FO{x},{margin}^A0R,{text_h},{text_h}"
-                         f"^FB{room},1,0,L^FD{text}^FS")
+            lines.append(layout.text(top, _ROW_H, text_h, text, justify="L", width=room))
 
     if spec.footer:
-        footer_top = float(width_in) - _MARGIN - _FOOTER_H
+        footer_top = _LABEL_HEIGHT - _MARGIN - _FOOTER_H
         rule_top = footer_top - _GAP - _RULE_H
-        rule = _dots(_RULE_H, dpi)
         footer = _field(spec.footer)
-        footer_h = _fitted(_dots(_FOOTER_H, dpi), footer, _FOOTER_FULL_CHARS)
-        lines.append(f"^FO{x_for(rule_top, _RULE_H)},{margin}^GB{rule},{span},{rule}^FS")
-        lines.append(f"^FO{x_for(footer_top, _FOOTER_H)},{margin}^A0R,{footer_h},{footer_h}"
-                     f"^FB{span},1,0,C^FD{footer}^FS")
+        footer_h = _fitted(_dots(_FOOTER_H, dpi), footer, layout.full(_FOOTER_FULL_CHARS))
+        lines.append(f"{layout.at(rule_top, _RULE_H)}{layout.rule(_dots(_RULE_H, dpi))}^FS")
+        lines.append(layout.text(footer_top, _FOOTER_H, footer_h, footer))
     return lines
 
 
@@ -251,42 +303,25 @@ def render_card(name: str, code: str, printed: date, dpi: int, width_in: float =
     """Render a sign-in card: barcode, caption, name, print date.
 
     The code appears only as barcode data. Printing it as text would let anyone
-    who sees the card read the credential. A card prints on 2x3 stock only; a
+    who sees the card read the credential. A card prints on 2x3 or 4x2 stock; a
     4x6 sheet would make four copies of one credential.
     """
-    if dpi not in SUPPORTED_DPI:
-        raise ValueError(f"Unsupported dpi {dpi}; expected one of {SUPPORTED_DPI}")
-    if (float(width_in), float(height_in)) != LABEL_SIZE:
-        raise ValueError(f"Unsupported label size {width_in} x {height_in} in.")
+    layout = _layout(dpi, width_in, height_in, CARD_SIZES)
     code = _barcode_data(code)
-    pw, ll = _dots(width_in, dpi), _dots(height_in, dpi)
-    margin = _dots(_MARGIN, dpi)
-    span = ll - 2 * margin
-    module = _MODULE_DOTS[dpi]
-
-    def x_for(top_in: float, band_in: float) -> int:
-        return pw - _dots(top_in + band_in, dpi)
-
-    bar_h = _dots(_BAR_H, dpi)
-    bar_y = (ll - (11 * len(code) + 35) * module) // 2
-    lines = ["^XA", "^CI28", f"^PW{pw}", f"^LL{ll}", "^LH0,0",
-             f"^FO{x_for(_MARGIN, _BAR_H)},{bar_y}^BY{module},3,{bar_h}"
-             f"^BCR,{bar_h},N,N,N^FD{code}^FS"]
+    lines = ["^XA", "^CI28", f"^PW{_dots(width_in, dpi)}", f"^LL{_dots(height_in, dpi)}",
+             "^LH0,0", layout.barcode(code)]
 
     top = _MARGIN + _BAR_H + _GAP
     cap_h = _dots(_CARD_CAPTION_H, dpi)
-    lines.append(f"^FO{x_for(top, _CARD_CAPTION_H)},{margin}^A0R,{cap_h},{cap_h}"
-                 f"^FB{span},1,0,C^FD{CARD_CAPTION}^FS")
+    lines.append(layout.text(top, _CARD_CAPTION_H, cap_h, CARD_CAPTION))
     top += _CARD_CAPTION_H + _GAP
 
     text = _field(name)
-    name_h = _fitted(_dots(_CARD_NAME_H, dpi), text, _CARD_NAME_FULL_CHARS)
-    lines.append(f"^FO{x_for(top, _CARD_NAME_H)},{margin}^A0R,{name_h},{name_h}"
-                 f"^FB{span},1,0,C^FD{text}^FS")
+    name_h = _fitted(_dots(_CARD_NAME_H, dpi), text, layout.full(_CARD_NAME_FULL_CHARS))
+    lines.append(layout.text(top, _CARD_NAME_H, name_h, text))
     top += _CARD_NAME_H + _GAP
 
-    lines.append(f"^FO{x_for(top, _CARD_CAPTION_H)},{margin}^A0R,{cap_h},{cap_h}"
-                 f"^FB{span},1,0,C^FDPrinted {printed.isoformat()}^FS")
+    lines.append(layout.text(top, _CARD_CAPTION_H, cap_h, f"Printed {printed.isoformat()}"))
     lines.append("^XZ")
     return "\n".join(lines)
 

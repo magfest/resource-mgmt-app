@@ -10,7 +10,7 @@ def test_new_batch_allocates_codes_and_returns_zpl(client, inv):
     html = client.post("/inv/admin/labels/new", data={
         "prefix": "U", "count": "2", "dpi": "300"}).get_data(as_text=True)
     assert "U-00001" in html and "U-00002" in html
-    assert "^PW600" in html
+    assert "^PW1200" in html and "^LL600" in html and "on 4 x 2 in" in html
 
 
 def test_reprint_uses_existing_codes_and_refuses_unknown(client, inv):
@@ -18,8 +18,8 @@ def test_reprint_uses_existing_codes_and_refuses_unknown(client, inv):
     db.session.commit()
     login(client, "test:invadmin")
     html = client.post("/inv/admin/labels/reprint", data={
-        "codes": "c-0001\nC-0999", "dpi": "203"}).get_data(as_text=True)
-    assert "Main Warehouse" in html and "^PW406" in html
+        "codes": "c-0001\nC-0999", "dpi": "203", "size": "2x3"}).get_data(as_text=True)
+    assert "Main Warehouse" in html and "^PW406" in html and "^LL609" in html
     assert "Not printed" in html and "C-0999" in html
     assert "^FDC-0999" not in html
 

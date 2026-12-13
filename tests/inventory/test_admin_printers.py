@@ -357,6 +357,18 @@ def test_a_4x6_printer_can_be_saved(client, inv):
     assert "4 x 6 in" in client.get(PRINTERS).get_data(as_text=True)
 
 
+def test_a_4x2_printer_can_be_saved_and_print_sign_in_cards(client, inv):
+    device = _station()
+    db.session.commit()
+    login(client, "test:invadmin")
+    client.post(PRINTERS, data=_form(device, size="4x2"))
+    printer = db.session.query(InvPrinter).one()
+    assert (float(printer.width_in), float(printer.height_in)) == (4.0, 2.0)
+    assert "4 x 2 in" in client.get(PRINTERS).get_data(as_text=True)
+    client.post(PRINTERS + "/routes", data={"job_type_SIGNIN_CARD": str(printer.id)})
+    assert db.session.query(InvPrintRoute).one().printer_id == printer.id
+
+
 def test_sign_in_cards_cannot_route_to_a_4x6_printer(client, inv):
     sheet = _printer("Sheet")
     sheet.width_in, sheet.height_in = 4, 6
@@ -364,7 +376,7 @@ def test_sign_in_cards_cannot_route_to_a_4x6_printer(client, inv):
     login(client, "test:invadmin")
     html = client.post(PRINTERS + "/routes", data={"job_type_SIGNIN_CARD": str(sheet.id)},
                        follow_redirects=True).get_data(as_text=True)
-    assert "2 x 3 stock" in html and db.session.query(InvPrintRoute).count() == 0
+    assert "2 x 3 or 4 x 2 stock" in html and db.session.query(InvPrintRoute).count() == 0
 
 
 def test_a_card_printer_cannot_be_changed_to_4x6(client, inv):
@@ -377,7 +389,7 @@ def test_a_card_printer_cannot_be_changed_to_4x6(client, inv):
                                             device_name="Cards", size="4x6"),
                        follow_redirects=True).get_data(as_text=True)
     db.session.refresh(card)
-    assert float(card.width_in) == 2.0 and "2 x 3 stock" in html
+    assert float(card.width_in) == 2.0 and "2 x 3 or 4 x 2 stock" in html
 
 
 def _sheet(name="Sheet", device=None):

@@ -37,6 +37,12 @@ def test_card_label_shows_name_and_words_not_the_value(app_ctx):
     assert "^BC" in zpl and "^FDOP-ABCDEFGHJKMN^FS" in zpl
 
 
+def test_a_card_prints_upright_on_4x2_stock_without_the_value_as_text():
+    zpl = render_card("Jamie Lee", "OP-ABCDEFGHJKMN", date(2026, 12, 7), 300, 4.0, 2.0)
+    assert "^PW1200" in zpl and "^LL600" in zpl and "^BCN," in zpl
+    assert "Jamie Lee" in zpl and zpl.count("OP-ABCDEFGHJKMN") == 1
+
+
 def test_a_card_never_renders_on_a_4x6_sheet():
     with pytest.raises(ValueError):
         render_card("Jamie Lee", "OP-ABCDEFGHJKMN", date(2026, 12, 7), 203, 4.0, 6.0)

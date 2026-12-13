@@ -17,7 +17,9 @@ from app.inventory.printing import (
     fields_for_container, fields_for_item, fields_for_unit, is_sheet, label_spec, local_today,
     request_label, sheet_printers, unit_number,
 )
-from app.inventory.zpl import SUPPORTED_DPI, LabelSpec, can_print_code, render_batch
+from app.inventory.zpl import (
+    LABEL_SIZE, SUPPORTED_DPI, WIDE_SIZE, LabelSpec, can_print_code, render_batch,
+)
 from app.models import InvContainer, InvPrinter, InvUnitIdentifier, SupplyItem
 from app.inventory.ledger import InventoryError
 from app.models.constants import (
@@ -45,6 +47,16 @@ def _send_token() -> str:
 def _dpi() -> int:
     dpi = request.form.get("dpi", type=int)
     return dpi if dpi in SUPPORTED_DPI else 300
+
+
+# Roll stock the .zpl download can be laid out for, keyed by form value. 4x2 is the
+# stock FestOps buys; 2x3 rolls left over still print. Sheets go through the queue.
+DOWNLOAD_SIZES = {"4x2": WIDE_SIZE, "2x3": LABEL_SIZE}
+
+
+def _size() -> str:
+    size = request.form.get("size")
+    return size if size in DOWNLOAD_SIZES else "4x2"
 
 
 @dataclass
@@ -133,8 +145,10 @@ def _specs_from_codes(raw: str):
 
 
 def _batch_page(specs, dpi, unknown=(), unprintable=(), overflow=()):
+    size = _size()
     return render_inventory_page("inventory/label_batch.html", specs=specs, dpi=dpi,
-                                 zpl=render_batch(specs, dpi), unknown=unknown,
+                                 size=size, zpl=render_batch(specs, dpi, *DOWNLOAD_SIZES[size]),
+                                 unknown=unknown,
                                  unprintable=unprintable, overflow=overflow,
                                  max_batch=MAX_BATCH, send_token=secrets.token_hex(8),
                                  sheets=[(p, secrets.token_hex(8)) for p in sheet_printers()])

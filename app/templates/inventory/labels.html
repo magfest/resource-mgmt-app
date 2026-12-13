@@ -24,6 +24,9 @@
     <label>Printer <select name="dpi" class="dpi-select">
       <option value="300">GX430t (300 dpi)</option><option value="203">GX420 (203 dpi)</option>
     </select></label>
+    <label>Stock <select name="size" class="size-select">
+      <option value="4x2">4 x 2 in</option><option value="2x3">2 x 3 in</option>
+    </select></label>
   </div>
   <button type="submit" class="btn btn-primary">Reserve and show</button>
 </form>
@@ -37,16 +40,21 @@
   <label>Printer <select name="dpi" class="dpi-select">
     <option value="300">GX430t (300 dpi)</option><option value="203">GX420 (203 dpi)</option>
   </select></label>
+  <label>Stock <select name="size" class="size-select">
+    <option value="4x2">4 x 2 in</option><option value="2x3">2 x 3 in</option>
+  </select></label>
   <button type="submit" class="btn btn-primary">Show labels</button>
 </form>
 {% endset %}
 {% if prefill %}{{ reprint_form }}{{ new_form }}{% else %}{{ new_form }}{{ reprint_form }}{% endif %}
 <script nonce="{{ csp_nonce }}">
-  // Each print station remembers its own printer resolution.
-  document.querySelectorAll('.dpi-select').forEach(function (sel) {
-    try { var saved = localStorage.getItem('inv-dpi'); if (saved) sel.value = saved; } catch (e) {}
-    sel.addEventListener('change', function () {
-      try { localStorage.setItem('inv-dpi', sel.value); } catch (e) {}
+  // Each print station remembers its own printer resolution and label stock.
+  [['.dpi-select', 'inv-dpi'], ['.size-select', 'inv-size']].forEach(function (pair) {
+    document.querySelectorAll(pair[0]).forEach(function (sel) {
+      try { var saved = localStorage.getItem(pair[1]); if (saved) sel.value = saved; } catch (e) {}
+      sel.addEventListener('change', function () {
+        try { localStorage.setItem(pair[1], sel.value); } catch (e) {}
+      });
     });
   });
 </script>

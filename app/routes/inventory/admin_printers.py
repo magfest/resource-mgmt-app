@@ -31,7 +31,7 @@ ROUTE_TYPES = (
     (INV_JOB_SIGNIN_CARD, "Sign-in card"),
 )
 # A 4x6 sheet prints each label four times; four copies of a sign-in card are four credentials.
-CARD_ON_SHEET = "Sign-in cards print on 2 x 3 stock; choose another printer."
+CARD_ON_SHEET = "Sign-in cards print on 2 x 3 or 4 x 2 stock; choose another printer."
 QUEUE_LIMIT = 200
 # "reprint-<job id>-<token>" must fit InvPrintJob.client_request_id, a String(64).
 _TOKEN_MAX = 32

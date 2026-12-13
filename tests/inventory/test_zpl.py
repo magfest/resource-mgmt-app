@@ -263,3 +263,54 @@ def test_a_long_item_title_wraps_at_full_height():
 def test_a_one_line_title_is_unchanged():
     z = render_label(LabelSpec("U-00001", (), None, "MAG-PNTR-007"), 300)
     assert "^FB840,1,0,C^FDMAG-PNTR-007^FS" in z
+
+
+FULLEST = LabelSpec("R-00038", (("Model", "OptiPlex 7010"), ("Vendor tag", "Vendor A: A0038"),
+                                ("Serial", SERIAL_22)),
+                    "Rented asset. Return to MAGFest FestOps", "Signage PC 14",
+                    "Signage PC (i5, 16GB)", "2026/12/13")
+
+
+@pytest.mark.parametrize("dpi,pw,ll", [(300, 1200, 600), (203, 812, 406)])
+def test_a_4x2_label_prints_upright_4_wide_by_2_tall(dpi, pw, ll):
+    z = render_label(FULLEST, dpi, 4.0, 2.0)
+    assert f"^PW{pw}" in z and f"^LL{ll}" in z
+    assert "^BCN," in z and "^A0N," in z and "R," not in re.sub(r"\^FD[^^]*", "", z)
+    for line in z.splitlines():
+        origin = re.match(r"\^FO(\d+),(\d+)", line)
+        if origin:
+            assert 0 <= int(origin.group(1)) < pw and 0 <= int(origin.group(2)) < ll, line
+
+
+def test_a_4x2_barcode_is_centred_across_the_width_with_unchanged_bars():
+    z = render_label(LabelSpec("R-00038", (), None), 300, 4.0, 2.0)
+    x = int(re.search(r"\^FO(\d+),\d+\^BY3,", z).group(1))
+    assert x == (1200 - (11 * 7 + 35) * 3) // 2
+
+
+def test_a_4x2_label_keeps_the_2x3_bands_in_the_same_order():
+    tops = [int(y) for y in re.findall(r"\^FO\d+,(\d+)", render_label(FULLEST, 300, 4.0, 2.0))]
+    assert tops == sorted(tops)
+    for text in ("^FDR-00038^FS", "^FDSignage PC 14^FS", "^FD" + SERIAL_22 + "^FS",
+                 "^FD2026/12/13^FS", "^FDRented asset. Return to MAGFest FestOps^FS"):
+        assert text in render_label(FULLEST, 300, 4.0, 2.0)
+
+
+def test_a_4x2_row_holds_29_characters_at_full_size_where_2x3_holds_22():
+    serial_29, serial_30 = "A" * 29, "A" * 30
+    wide = render_label(LabelSpec("R-00038", (("Serial", serial_29),), None), 300, 4.0, 2.0)
+    assert re.search(rf"\^A0N,45,45\^FB1140,1,0,R\^FD{serial_29}\^FS", wide)
+    longer = render_label(LabelSpec("R-00038", (("Serial", serial_30),), None), 300, 4.0, 2.0)
+    assert not re.search(rf"\^A0N,45,45\^FB1140,1,0,R\^FD{serial_30}\^FS", longer)
+    narrow = render_label(LabelSpec("R-00038", (("Serial", serial_29),), None), 300)
+    assert _value_height(narrow, serial_29) < 45
+
+
+def test_a_4x2_rule_runs_across_the_label():
+    z = render_label(FULLEST, 300, 4.0, 2.0)
+    assert "^GB1140,6,6^FS" in z
+
+
+def test_a_4x6_sheet_still_tiles_the_2x3_label_not_the_4x2():
+    sheet = render_label(LabelSpec("C-0001", (), None), 300, 4.0, 6.0)
+    assert "^BCR," in sheet and "^BCN," not in sheet
