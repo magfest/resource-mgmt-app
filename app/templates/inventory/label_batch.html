@@ -1,7 +1,7 @@
 {% extends "layout/base.html" %}
 {% block title %}Print labels - Inventory{% endblock %}
 {% block content %}
-<h1>{{ specs|length }} label{{ '' if specs|length == 1 else 's' }} at {{ dpi }} dpi</h1>
+<h1>{{ specs|length }} label{{ '' if specs|length == 1 else 's' }} at {{ dpi }} dpi on {{ size|replace('x', ' x ') }} in</h1>
 {% if unknown %}
 <div class="card mb-16"><strong>Not printed, no record holds these numbers:</strong> {{ unknown|join(', ') }}</div>
 {% endif %}
@@ -17,6 +17,7 @@
   <input type="hidden" name="codes" value="{{ specs|map(attribute='code')|join('\n') }}">
   <input type="hidden" name="send_token" value="{{ send_token }}">
   <input type="hidden" name="dpi" value="{{ dpi }}">
+  <input type="hidden" name="size" value="{{ size }}">
   <button type="submit" class="btn btn-primary">Send to print queue</button>
 </form>
 {% for p, token in sheets %}
@@ -25,6 +26,7 @@
   <input type="hidden" name="codes" value="{{ specs|map(attribute='code')|join('\n') }}">
   <input type="hidden" name="send_token" value="{{ token }}">
   <input type="hidden" name="dpi" value="{{ dpi }}">
+  <input type="hidden" name="size" value="{{ size }}">
   <input type="hidden" name="printer_id" value="{{ p.id }}">
   <button type="submit" class="btn">Send to {{ p.name }} (4 per sheet)</button>
 </form>
