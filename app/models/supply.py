@@ -100,6 +100,10 @@ class SupplyItem(db.Model):
     # Leads reserve this item's assets for department order lines.
     needs_pre_allocation = db.Column(db.Boolean, nullable=False, default=False,
                                      server_default=db.false())
+    # Picked when the department arrives, from the pool by the pickup desk; the
+    # Pick station greys its line and refuses a scan of it.
+    pick_at_pickup = db.Column(db.Boolean, nullable=False, default=False,
+                               server_default=db.false())
     # Allocations of this item also fill TechOps lines for this service; Supply lines accept it either way.
     techops_service_type_id = db.Column(
         db.Integer,
