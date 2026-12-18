@@ -132,3 +132,10 @@ def test_pickup_rank_orders_by_options_with_other_last():
     ranked = sorted([other, None, wednesday, "Friday", tuesday], key=pickup_rank)
     assert ranked[:2] == [tuesday, wednesday]
     assert set(ranked[2:]) == {other, None, "Friday"}
+
+
+def test_finish_with_nothing_picked_reads_partial(alloc, inv):
+    order = supply_order(alloc, alloc.alpha, [(inv.pens, 40)])
+    pick = pick_for(order)
+    pick.finished_at = T0
+    assert _state(order, pick) == PICK_PARTIAL

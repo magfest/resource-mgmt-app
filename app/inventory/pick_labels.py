@@ -11,14 +11,17 @@ from uuid import uuid4
 from app import db
 from app.inventory.ledger import Actor, InventoryError
 from app.inventory.pick_zpl import can_encode
-from app.inventory.picking import LINE_AT_PICKUP, PickLine, order_lines, pick_for, pickup_rank
+from app.inventory.picking import (
+    LINE_AT_PICKUP, PickLine, order_lines, pick_for, pick_state, pickup_rank,
+)
 from app.inventory.printing import is_sheet, printer_for, request_label
 from app.models import (
-    Department, EventCycle, InvPick, InvPrinter, InvPrintJob, SupplyOrderDetail, WorkItem,
+    Department, EventCycle, InvPick, InvPickTote, InvPrinter, InvPrintJob, SupplyOrderDetail,
+    WorkItem,
     WorkPortfolio, WorkType,
 )
 from app.models.constants import (
-    INV_JOB_PICK_ORDER, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, WORK_ITEM_STATUS_FINALIZED,
+    INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, WORK_ITEM_STATUS_FINALIZED,
 )
 
 PICK_NEEDS_SHEET = "Pick labels print on a 4x6 printer. Pick a 4x6 printer."
@@ -119,3 +122,60 @@ def reprint_kickoff(work_item: WorkItem, actor: Actor, client_request_id: str) -
         raise InventoryError(NOT_PICKABLE)
     printer = _sheet_printer(INV_JOB_PICK_ORDER)
     return _queue_kickoff(work_item, actor, printer, INV_JOB_SOURCE_SCAN, client_request_id)
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def printer_rooms(tote: InvPickTote) -> list[str]:
+    """Return the rooms of the printers picked into this tote, in pick order."""
+    # Only Supply lines are picked into totes, and a Supply line carries no room.
+    return []
+
+
+def tote_fields(pick: InvPick, tote: InvPickTote) -> dict:
+    """Return what a tote label prints. It names no contents and no tote count."""
+    detail = db.session.get(SupplyOrderDetail, pick.work_item_id) if pick.work_item_id else None
+    return {
+        "department": pick.department.name,
+        "pickup": detail.pickup_time if detail else None,
+        "tote_code": tote.container.label_code,
+        "public_id": pick.code,
+        "printer_rooms": printer_rooms(tote),
+    }
+
+
+def finish_pick(pick: InvPick, actor: Actor) -> dict:
+    """Record a finish and queue a label for each tote that needs one.
+
+    A tote needs a label when it has none for this pick, or when its printer rooms
+    changed since its label printed. Other labels stay valid, because a label shows
+    neither contents nor a tote count.
+    """
+    now = datetime.utcnow()
+    pick.finished_at = now
+    totes = (db.session.query(InvPickTote).filter_by(pick_id=pick.id)
+             .order_by(InvPickTote.id).all())
+    due = []
+    for tote in totes:
+        rooms = printer_rooms(tote)
+        if tote.label_printed_at is None or (tote.label_rooms or []) != rooms:
+            due.append((tote, rooms))
+    if due:
+        printer = _sheet_printer(INV_JOB_PICK_TOTE)
+        stamp = int(now.timestamp() * 1000)
+        for tote, rooms in due:
+            code = tote.container.label_code
+            _require_code(code)
+            request_label(INV_JOB_PICK_TOTE, code, tote_fields(pick, tote), actor,
+                          INV_JOB_SOURCE_SCAN, client_request_id=f"tote-{tote.id}-{stamp}",
+                          printer=printer)
+            tote.label_printed_at, tote.label_rooms = now, rooms
+    lines = order_lines(pick.work_item, pick) if pick.work_item_id else []
+    state = pick_state(pick, lines)
+    short = sum(1 for line in lines if line.short)
+    message = f"Partial: {_plural(short, 'line')} short." if short else "Complete."
+    if due:
+        message += f" {_plural(len(due), 'tote label')} printing."
+    return {"state": state, "labels": len(due), "message": message}

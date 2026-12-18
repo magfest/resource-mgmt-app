@@ -108,3 +108,76 @@ def render_kickoff(code: str, fields: dict, dpi: int, width_in: float = 4.0,
         lines.append(sheet.text(2.8, 0.26, " · ".join(extras)))
     lines.append("^XZ")
     return "\n".join(lines)
+
+
+# A tote label folds on the sheet's centre line over the tote's top edge. Each half
+# reads with its top at the fold: the bottom half upright, the top half turned 180
+# degrees, so both read upright once folded.
+_FOLD = SHEET_SIZE[1] / 2
+_TOTE_MARGIN = 0.2
+_TOTE_WIDTH = SHEET_SIZE[0] - 2 * _TOTE_MARGIN
+_TOTE_QR_BOX = 1.3
+_TOTE_QR_LEFT = SHEET_SIZE[0] - _TOTE_MARGIN - _TOTE_QR_BOX
+_BESIDE_QR = _TOTE_QR_LEFT - _TOTE_MARGIN - 0.1
+_ROOM_ROWS = 3
+
+
+class _Half:
+    """Place fields on one half of a tote label, measured from that half's read top-left."""
+
+    def __init__(self, dpi: int, turned: bool):
+        self.dpi = dpi
+        self.turned = turned
+
+    def at(self, top: int, tall: int, left: int, wide: int) -> str:
+        """Return ^FO for a box in dots; ^FO is the box's top-left as the printer feeds it."""
+        if self.turned:
+            return (f"^FO{_dots(SHEET_SIZE[0], self.dpi) - left - wide},"
+                    f"{_dots(_FOLD, self.dpi) - top - tall}")
+        return f"^FO{left},{_dots(_FOLD, self.dpi) + top}"
+
+    def text(self, top_in: float, band_in: float, value: str,
+             width_in: float = _TOTE_WIDTH) -> str:
+        value = _field(value)
+        wide = _dots(width_in, self.dpi)
+        height = min(_dots(band_in, self.dpi), int(wide / max(len(value), 1) / _WIDTH_RATIO))
+        rot = "I" if self.turned else "N"
+        return (f"{self.at(_dots(top_in, self.dpi), height, _dots(_TOTE_MARGIN, self.dpi), wide)}"
+                f"^A0{rot},{height},{height}^FB{wide},1,0,L^FD{value}^FS")
+
+    def qr(self, top_in: float, code: str) -> str:
+        box = _dots(_TOTE_QR_BOX, self.dpi)
+        return (f"{self.at(_dots(top_in, self.dpi), box, _dots(_TOTE_QR_LEFT, self.dpi), box)}"
+                f"^BQN,2,{_QR_MAGNIFICATION}^FDQA,{_qr_data(code)}^FS")
+
+
+def _room_rows(rooms: list[str]) -> list[str]:
+    rows = [f"Printer: {room}" for room in rooms]
+    if len(rows) > _ROOM_ROWS:
+        more = len(rows) - (_ROOM_ROWS - 1)
+        rows = rows[:_ROOM_ROWS - 1] + [f"+{_plural(more, 'more printer')}"]
+    return rows
+
+
+def _tote_half(half: _Half, code: str, fields: dict) -> list[str]:
+    pickup = fields.get("pickup")
+    lines = [
+        half.text(0.25, 0.4, fields.get("department", "")),
+        half.text(0.75, 0.3, f"Pickup {pickup}" if pickup else "Pickup time not set"),
+        half.text(1.2, 0.35, f"Tote {fields.get('tote_code', code)}", _BESIDE_QR),
+        half.text(1.65, 0.28, fields.get("public_id", ""), _BESIDE_QR),
+        half.qr(1.2, code),
+    ]
+    for row, text in enumerate(_room_rows(fields.get("printer_rooms") or [])):
+        lines.append(half.text(2.05 + row * 0.27, 0.24, text, _BESIDE_QR))
+    return lines
+
+
+def render_tote(code: str, fields: dict, dpi: int, width_in: float = 4.0,
+                height_in: float = 6.0) -> str:
+    """Render a folded tote label: two identical halves, each with the tote's QR."""
+    lines = _sheet_start(dpi, width_in, height_in)
+    lines.extend(_tote_half(_Half(dpi, turned=False), code, fields))
+    lines.extend(_tote_half(_Half(dpi, turned=True), code, fields))
+    lines.append("^XZ")
+    return "\n".join(lines)

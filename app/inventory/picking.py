@@ -111,7 +111,9 @@ def pick_state(pick: InvPick | None, lines: list[PickLine]) -> str:
     """Return the order's pick state. Opening an order writes nothing, so it moves no state."""
     if pick is None:
         return PICK_NONE
-    if not _has_rows(InvPickTote, pick) and not _has_rows(InvPickEntry, pick):
+    # A Finish with nothing picked, when nothing was in stock, reads Partial, not Label printed.
+    if pick.finished_at is None and not _has_rows(InvPickTote, pick) \
+            and not _has_rows(InvPickEntry, pick):
         return PICK_LABEL
     if pick.finished_at is None or (
             pick.last_write_at is not None and pick.last_write_at > pick.finished_at):
