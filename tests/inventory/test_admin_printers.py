@@ -452,3 +452,26 @@ def test_reprinting_a_sheet_job_from_the_queue_stays_on_the_sheet(client, inv):
     client.post(f"/inv/admin/print-queue/{job.id}/reprint", data={"page_token": "abc"})
     newest = db.session.query(InvPrintJob).order_by(InvPrintJob.id.desc()).first()
     assert newest.id != job.id and newest.printer_id == sheet.id
+
+
+def test_pick_labels_cannot_route_to_a_small_printer(client, inv):
+    small = _printer("Small")
+    db.session.commit()
+    login(client, "test:invadmin")
+    html = client.post(PRINTERS + "/routes", data={"job_type_PICK_ORDER": str(small.id)},
+                       follow_redirects=True).get_data(as_text=True)
+    assert "Pick labels print on a 4x6 printer" in html
+    assert db.session.query(InvPrintRoute).count() == 0
+
+
+def test_a_pick_printer_cannot_be_changed_off_4x6(client, inv):
+    device = _station()
+    sheet = _sheet("Picks", device)
+    _route("PICK_TOTE", sheet)
+    db.session.commit()
+    login(client, "test:invadmin")
+    html = client.post(PRINTERS, data=_form(device, printer_id=str(sheet.id), name="Picks",
+                                            device_name="Picks", size="2x3"),
+                       follow_redirects=True).get_data(as_text=True)
+    db.session.refresh(sheet)
+    assert float(sheet.height_in) == 6.0 and "Pick labels print on a 4x6 printer" in html
