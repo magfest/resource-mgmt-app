@@ -8,12 +8,14 @@ from app import db
 from app.inventory.demand import allocation_events, pick_event
 from app.inventory.item_rights import is_supply_admin
 from app.inventory.ledger import InventoryError
-from app.inventory.pick_labels import kickoff_count, print_kickoff_labels, reprint_kickoff
+from app.inventory.pick_labels import (
+    kickoff_count, print_kickoff_labels, print_printer_only, reprint_kickoff,
+)
 from app.inventory.picking import (
     PICK_COMPLETE, PICK_IN_PROGRESS, PICK_LABEL, PICK_NONE, PICK_PARTIAL, pick_overview,
-    pickable_order, shopping_list,
+    pickable_order, printer_only_rows, shopping_list,
 )
-from app.models import EventCycle, WorkItem
+from app.models import Department, EventCycle, WorkItem
 from app.routes import get_user_ctx
 
 from . import inventory_bp
@@ -58,6 +60,7 @@ def picking():
         "inventory/picking.html", events=events, event=event, rows=rows,
         counts=[(STATE_WORDS[state], counts.get(state, 0)) for state in STATE_WORDS],
         state_words=STATE_WORDS, shopping=shopping_list(rows),
+        printer_rows=printer_only_rows(event) if event else [],
         unprinted=kickoff_count(event) if event else 0,
         can_print=is_supply_admin(get_user_ctx()), page_token=secrets.token_hex(8))
 
@@ -102,3 +105,23 @@ def picking_reprint(work_item_id: int):
     db.session.commit()
     flash(f"Kickoff label for {work_item.public_id} queued.", "success")
     return _back(event_id)
+
+
+@inventory_bp.post("/picking/printers/<int:department_id>/print")
+@require_picking_reader
+def picking_printers_print(department_id: int):
+    """Queue a printer-only kickoff label. One page load queues at most one per department."""
+    event = db.session.get(EventCycle, request.form.get("event_id", type=int) or 0)
+    department = db.session.get(Department, department_id)
+    if event is None or department is None:
+        abort(404)
+    try:
+        job = print_printer_only(event, department, admin_actor(),
+                                 f"printers-{event.id}-{department.id}-{_page_token()}")
+    except InventoryError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return _back(event.id)
+    db.session.commit()
+    flash(f"Printer label {job.code} queued.", "success")
+    return _back(event.id)

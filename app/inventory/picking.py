@@ -16,9 +16,9 @@ from app import db
 from app.inventory.codes import normalize_code
 from app.inventory.ledger import InventoryError
 from app.models import (
-    Department, EventCycle, TechOpsLineDetail, TechOpsServiceType, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
-    InvUnit, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, WorkItem, WorkLine,
-    WorkPortfolio, WorkType,
+    Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
+    InvUnit, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, TechOpsLineDetail,
+    TechOpsServiceType, WorkItem, WorkLine, WorkPortfolio, WorkType,
 )
 from app.models.constants import (
     REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_DRAFT, WORK_ITEM_STATUS_FINALIZED,
@@ -36,6 +36,7 @@ PICK_PARTIAL = "PARTIAL"
 PICK_COMPLETE = "COMPLETE"
 
 REOPENED = "This order was reopened. Ask a Supply admin."
+RIDES_ON = "These printers ride on {public_id} now. Scan that label."
 PRINTER_SERVICE = "PRINTER"
 
 
@@ -123,7 +124,8 @@ def order_lines(work_item: WorkItem, pick: InvPick | None) -> list[PickLine]:
     printers = []
     if work_item.request_kind == REQUEST_KIND_PRIMARY:
         portfolio = db.session.get(WorkPortfolio, work_item.portfolio_id)
-        printers = _printer_work_lines(portfolio.event_cycle_id, portfolio.department_id)
+        if not _started(printer_only_pick(portfolio.event_cycle_id, portfolio.department_id)):
+            printers = _printer_work_lines(portfolio.event_cycle_id, portfolio.department_id)
     picked = _picked_by_line(pick)
     reserved = _reserved_by_line([line.id for line in supply + printers])
     out = [
@@ -195,6 +197,103 @@ def line_room(line: WorkLine) -> str | None:
                                                 portfolio.event_cycle_id)}
         return names.get(detail.space_id) or detail.space.name
     return (detail.location or "").strip() or None
+
+
+def pick_lines(pick: InvPick) -> list[PickLine]:
+    """Return a pick's lines: its order's lines, or the department's printers for a printer-only pick."""
+    if pick.work_item_id is not None:
+        return order_lines(pick.work_item, pick)
+    return printer_lines(pick.event_cycle_id, pick.department_id, pick)
+
+
+def printer_only_code(event: EventCycle, department: Department) -> str:
+    """Return what a printer-only kickoff label's QR holds, for example `SMF27-GUESTSVC-PRINTERS`."""
+    return normalize_code(f"{event.code}-{department.code}-PRINTERS")
+
+
+def printer_only_pick(event_cycle_id: int, department_id: int) -> InvPick | None:
+    return (db.session.query(InvPick)
+            .filter_by(event_cycle_id=event_cycle_id, department_id=department_id,
+                       work_item_id=None).first())
+
+
+def _started(pick: InvPick | None) -> bool:
+    # A tote alone counts as started: the printers must stay where that tote is.
+    return pick is not None and (_has_rows(InvPickTote, pick) or _has_rows(InvPickEntry, pick))
+
+
+def main_order(event_cycle_id: int, department_id: int) -> WorkItem | None:
+    """Return the department's finalized, not-closed main Supply order for the event."""
+    return (db.session.query(WorkItem)
+            .join(WorkPortfolio, WorkPortfolio.id == WorkItem.portfolio_id)
+            .join(WorkType, WorkType.id == WorkPortfolio.work_type_id)
+            .outerjoin(SupplyOrderDetail, SupplyOrderDetail.work_item_id == WorkItem.id)
+            .filter(WorkType.code == "SUPPLY",
+                    WorkPortfolio.event_cycle_id == event_cycle_id,
+                    WorkPortfolio.department_id == department_id,
+                    WorkItem.request_kind == REQUEST_KIND_PRIMARY,
+                    WorkItem.status == WORK_ITEM_STATUS_FINALIZED,
+                    SupplyOrderDetail.closed_at.is_(None))
+            .order_by(WorkItem.id).first())
+
+
+def printers_main_order(event_cycle_id: int, department_id: int) -> WorkItem | None:
+    """Return the main order the department's printers ride on, or None when they ride alone.
+
+    Printers ride alone with no open main order, and also once a printer-only pick
+    has a tote or an entry: they stay on it after a main order finalizes.
+    """
+    if _started(printer_only_pick(event_cycle_id, department_id)):
+        return None
+    return main_order(event_cycle_id, department_id)
+
+
+def printer_only_pick_for(event: EventCycle, department: Department) -> InvPick:
+    """Return the department's printer-only pick, creating it when it has none yet."""
+    pick = printer_only_pick(event.id, department.id)
+    if pick is not None:
+        return pick
+    pick = InvPick(event_cycle_id=event.id, department_id=department.id, work_item_id=None,
+                   code=printer_only_code(event, department))
+    db.session.add(pick)
+    db.session.flush()
+    return pick
+
+
+@dataclass(frozen=True)
+class PrinterOnlyRow:
+    """A department whose approved printers have no main order to ride on."""
+    department: Department
+    code: str
+    printers: int
+    pick: InvPick | None
+    state: str
+
+
+def printer_only_rows(event: EventCycle) -> list[PrinterOnlyRow]:
+    """Return the event's departments whose printers ride alone, by department name."""
+    dept_ids = {dept_id for (dept_id,) in (
+        db.session.query(WorkPortfolio.department_id)
+        .join(WorkItem, WorkItem.portfolio_id == WorkPortfolio.id)
+        .join(WorkLine, WorkLine.work_item_id == WorkItem.id)
+        .join(TechOpsLineDetail, TechOpsLineDetail.work_line_id == WorkLine.id)
+        .join(TechOpsServiceType, TechOpsServiceType.id == TechOpsLineDetail.service_type_id)
+        .filter(WorkPortfolio.event_cycle_id == event.id,
+                WorkLine.status == WORK_LINE_STATUS_APPROVED,
+                TechOpsServiceType.code == PRINTER_SERVICE).distinct())}
+    rows = []
+    for department in db.session.query(Department).filter(Department.id.in_(dept_ids)):
+        if printers_main_order(event.id, department.id) is not None:
+            continue
+        pick = printer_only_pick(event.id, department.id)
+        lines = printer_lines(event.id, department.id, pick)
+        if not lines:
+            continue
+        rows.append(PrinterOnlyRow(
+            department=department, code=printer_only_code(event, department),
+            printers=sum(line.needed for line in lines), pick=pick,
+            state=pick_state(pick, lines)))
+    return sorted(rows, key=lambda row: row.department.name.casefold())
 
 
 def _has_rows(model, pick: InvPick) -> bool:

@@ -21,8 +21,8 @@ from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
 from app.inventory.moves import NOTHING_ATTACHED, TWO_ASSETS, WHOLE_QUANTITY
 from app.inventory.pick_labels import finish_pick
 from app.inventory.picking import (
-    LINE_ASSET, LINE_AT_PICKUP, PickLine, mark_written, order_lines, pick_for, pick_state,
-    pickable_order,
+    LINE_ASSET, LINE_AT_PICKUP, RIDES_ON, PickLine, mark_written, pick_for, pick_lines,
+    pick_state, pickable_order, printers_main_order,
 )
 from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNUSED, resolve,
@@ -55,6 +55,10 @@ def _checked(pick: InvPick) -> InvPick:
     """Return the pick when its order can still be picked; refuse a reopened or closed order."""
     if pick.work_item_id is not None:
         pickable_order(pick.work_item.public_id)
+    else:
+        main = printers_main_order(pick.event_cycle_id, pick.department_id)
+        if main is not None:
+            raise InventoryError(RIDES_ON.format(public_id=main.public_id))
     return pick
 
 
@@ -68,7 +72,7 @@ def _order_from_code(code: str | None) -> InvPick | None:
 
 
 def _lines(pick: InvPick) -> list[PickLine]:
-    return order_lines(pick.work_item, pick) if pick.work_item_id is not None else []
+    return pick_lines(pick)
 
 
 def _picked_unit_ids(pick: InvPick) -> set[int]:

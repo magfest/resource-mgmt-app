@@ -97,8 +97,11 @@ def render_kickoff(code: str, fields: dict, dpi: int, width_in: float = 4.0,
     lines.append(sheet.rule(1.8))
     pickup = fields.get("pickup")
     lines.append(sheet.text(2.0, 0.26, f"Pickup {pickup}" if pickup else "Pickup time not set"))
-    lines.append(sheet.text(2.4, 0.26, f"{_plural(fields.get('line_count', 0), 'line')} · "
-                                       f"{_plural(fields.get('item_count', 0), 'item')}"))
+    if fields.get("printers_only"):
+        lines.append(sheet.text(2.4, 0.26, "Printers only"))
+    else:
+        lines.append(sheet.text(2.4, 0.26, f"{_plural(fields.get('line_count', 0), 'line')} · "
+                                           f"{_plural(fields.get('item_count', 0), 'item')}"))
     extras = []
     if fields.get("printer_count"):
         extras.append(_plural(fields["printer_count"], "printer"))

@@ -69,6 +69,34 @@
 <p class="muted">No finalized Supply orders for {{ event.code }}.</p>
 {% endif %}
 
+<h2>Printers with no order to ride on</h2>
+<p class="muted">Approved TechOps printers for a department with no finalized main Supply order.</p>
+{% if printer_rows %}
+<table class="pick-table">
+  <thead><tr><th>Department</th><th>Code</th><th>Printers</th><th>State</th><th></th></tr></thead>
+  <tbody>
+  {% for r in printer_rows %}
+    <tr>
+      <td>{{ r.department.name }}</td>
+      <td><code>{{ r.code }}</code></td>
+      <td>{{ r.printers }}</td>
+      <td>{{ state_words[r.state] }}</td>
+      <td>
+        <form method="post" action="{{ url_for('inventory.picking_printers_print', department_id=r.department.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="event_id" value="{{ event.id }}">
+          <input type="hidden" name="page_token" value="{{ page_token }}">
+          <button type="submit" class="btn btn-small">{{ 'Reprint label' if r.pick and r.pick.kickoff_printed_at else 'Print label' }}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Every department's printers ride on its main order.</p>
+{% endif %}
+
 <h2>Shopping list</h2>
 <p class="muted">What started orders still lack, in progress or partial.</p>
 {% if shopping %}

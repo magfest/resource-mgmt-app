@@ -12,7 +12,8 @@ from app import db
 from app.inventory.ledger import Actor, InventoryError
 from app.inventory.pick_zpl import can_encode
 from app.inventory.picking import (
-    LINE_AT_PICKUP, PickLine, line_room, open_orders, order_lines, pick_for, pick_state,
+    LINE_AT_PICKUP, RIDES_ON, PickLine, line_room, open_orders, order_lines, pick_for,
+    pick_lines, pick_state, printer_lines, printer_only_pick_for, printers_main_order,
 )
 from app.inventory.printing import is_sheet, printer_for, request_label
 from app.models import (
@@ -112,6 +113,32 @@ def reprint_kickoff(work_item: WorkItem, actor: Actor, client_request_id: str) -
     return _queue_kickoff(work_item, actor, printer, INV_JOB_SOURCE_SCAN, client_request_id)
 
 
+def print_printer_only(event: EventCycle, department: Department, actor: Actor,
+                       client_request_id: str) -> InvPrintJob:
+    """Queue a printer-only kickoff label, creating the department's printer-only pick.
+
+    Raises:
+        InventoryError: The printers ride on a main order, the department has no
+            approved printers, or no 4x6 printer is routed.
+    """
+    main = printers_main_order(event.id, department.id)
+    if main is not None:
+        raise InventoryError(RIDES_ON.format(public_id=main.public_id))
+    lines = printer_lines(event.id, department.id)
+    if not lines:
+        raise InventoryError(f"{department.name} has no approved printers.")
+    pick = printer_only_pick_for(event, department)
+    _require_code(pick.code)
+    printer = _sheet_printer(INV_JOB_PICK_ORDER)
+    fields = {"event": event.code, "department": department.name, "public_id": pick.code,
+              "pickup": None, "line_count": 0, "item_count": 0, "at_pickup_count": 0,
+              "printer_count": sum(line.needed for line in lines), "printers_only": True}
+    job = request_label(INV_JOB_PICK_ORDER, pick.code, fields, actor, INV_JOB_SOURCE_SCAN,
+                        client_request_id=client_request_id, printer=printer)
+    pick.kickoff_printed_at = pick.kickoff_printed_at or datetime.utcnow()
+    return job
+
+
 def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
@@ -168,7 +195,7 @@ def finish_pick(pick: InvPick, actor: Actor) -> dict:
                           INV_JOB_SOURCE_SCAN, client_request_id=f"tote-{tote.id}-{stamp}",
                           printer=printer)
             tote.label_printed_at, tote.label_rooms = now, rooms
-    lines = order_lines(pick.work_item, pick) if pick.work_item_id else []
+    lines = pick_lines(pick)
     state = pick_state(pick, lines)
     short = sum(1 for line in lines if line.short)
     message = f"Partial: {_plural(short, 'line')} short." if short else "Complete."
