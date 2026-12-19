@@ -169,6 +169,25 @@ def tote_fields(pick: InvPick, tote: InvPickTote) -> dict:
     }
 
 
+def queue_tote_label(pick: InvPick, tote: InvPickTote, actor: Actor, client_request_id: str,
+                     printer: InvPrinter | None = None,
+                     rooms: list[str] | None = None) -> InvPrintJob:
+    """Queue one tote label and record the rooms it prints.
+
+    Raises:
+        InventoryError: The tote's code cannot print, or no 4x6 printer is routed.
+    """
+    code = tote.container.label_code
+    _require_code(code)
+    printer = printer or _sheet_printer(INV_JOB_PICK_TOTE)
+    rooms = printer_rooms(tote) if rooms is None else rooms
+    job = request_label(INV_JOB_PICK_TOTE, code, tote_fields(pick, tote), actor,
+                        INV_JOB_SOURCE_SCAN, client_request_id=client_request_id,
+                        printer=printer)
+    tote.label_printed_at, tote.label_rooms = datetime.utcnow(), rooms
+    return job
+
+
 def finish_pick(pick: InvPick, actor: Actor) -> dict:
     """Record a finish and queue a label for each tote that needs one.
 
@@ -189,12 +208,7 @@ def finish_pick(pick: InvPick, actor: Actor) -> dict:
         printer = _sheet_printer(INV_JOB_PICK_TOTE)
         stamp = int(now.timestamp() * 1000)
         for tote, rooms in due:
-            code = tote.container.label_code
-            _require_code(code)
-            request_label(INV_JOB_PICK_TOTE, code, tote_fields(pick, tote), actor,
-                          INV_JOB_SOURCE_SCAN, client_request_id=f"tote-{tote.id}-{stamp}",
-                          printer=printer)
-            tote.label_printed_at, tote.label_rooms = now, rooms
+            queue_tote_label(pick, tote, actor, f"tote-{tote.id}-{stamp}", printer, rooms)
     lines = pick_lines(pick)
     state = pick_state(pick, lines)
     short = sum(1 for line in lines if line.short)

@@ -46,7 +46,7 @@
   <tbody>
   {% for r in rows %}
     <tr>
-      <td><code>{{ r.work_item.public_id }}</code></td>
+      <td>{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.work_item.public_id }}</code></a>{% else %}<code>{{ r.work_item.public_id }}</code>{% endif %}</td>
       <td>{{ r.department.name }}</td>
       <td>{{ r.pickup or 'Not set' }}</td>
       <td>{{ state_words[r.state] }}</td>
@@ -78,7 +78,7 @@
   {% for r in printer_rows %}
     <tr>
       <td>{{ r.department.name }}</td>
-      <td><code>{{ r.code }}</code></td>
+      <td>{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.code }}</code></a>{% else %}<code>{{ r.code }}</code>{% endif %}</td>
       <td>{{ r.printers }}</td>
       <td>{{ state_words[r.state] }}</td>
       <td>

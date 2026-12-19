@@ -1128,3 +1128,24 @@ class InvPickEntry(db.Model):
     tote = db.relationship("InvPickTote")
     item = db.relationship("SupplyItem")
     unit = db.relationship("InvUnit")
+
+
+class InvPickEvent(db.Model):
+    """One fix an operator made to a pick from the Picking page.
+
+    Fixes delete or rewrite entries and totes, so `summary` keeps the words of
+    what changed. Station scans and undo are not recorded here.
+    """
+    __tablename__ = "inv_pick_events"
+
+    id = _bigint_pk()
+    pick_id = db.Column(
+        _PICK_ID, db.ForeignKey("inv_picks.id", name="fk_inv_pick_events_pick_id"),
+        nullable=False, index=True)
+    # REDUCE, REMOVE_ENTRY, MOVE_ENTRY, REMOVE_TOTE or REPRINT_TOTE.
+    action = db.Column(db.String(16), nullable=False)
+    summary = db.Column(db.String(255), nullable=False)
+    performed_by_user_id = db.Column(db.String(64), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    pick = db.relationship("InvPick")

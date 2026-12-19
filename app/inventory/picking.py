@@ -405,6 +405,7 @@ class OrderRow:
     short_lines: int
     totes: tuple[str, ...]
     lines: tuple[PickLine, ...]
+    pick: InvPick | None = None
 
 
 def _tote_codes(pick_ids: list[int]) -> dict[int, list[str]]:
@@ -433,7 +434,7 @@ def pick_overview(event: EventCycle) -> list[OrderRow]:
             state=pick_state(order.pick, lines),
             short_lines=sum(1 for line in lines if line.short),
             totes=tuple(totes.get(order.pick.id, ())) if order.pick else (),
-            lines=tuple(lines)))
+            lines=tuple(lines), pick=order.pick))
     return out
 
 

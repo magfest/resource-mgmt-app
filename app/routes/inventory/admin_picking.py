@@ -7,20 +7,28 @@ from flask import abort, flash, redirect, request, url_for
 from app import db
 from app.inventory.demand import allocation_events, pick_event
 from app.inventory.item_rights import is_supply_admin
+from app.inventory.people import names_for
+from app.inventory.pick_fixes import (
+    entry_words, move_entry, pick_history, reduce_entry, remove_entry, remove_tote,
+    reprint_tote,
+)
 from app.inventory.ledger import InventoryError
 from app.inventory.pick_labels import (
     kickoff_count, print_kickoff_labels, print_printer_only, reprint_kickoff,
 )
 from app.inventory.picking import (
     PICK_COMPLETE, PICK_IN_PROGRESS, PICK_LABEL, PICK_NONE, PICK_PARTIAL, pick_overview,
-    pickable_order, printer_only_rows, shopping_list,
+    pick_lines, pick_state, pickable_order, printer_only_rows, shopping_list,
 )
-from app.models import Department, EventCycle, WorkItem
+from app.models import Department, EventCycle, InvPick, InvPickEntry, InvPickTote, WorkItem
 from app.routes import get_user_ctx
 
 from . import inventory_bp
 from .allocation_pages import _int
-from .helpers import admin_actor, render_inventory_page, require_picking_reader, require_supply_admin
+from .helpers import (
+    admin_actor, is_inventory_operator, render_inventory_page, require_inventory_operator,
+    require_picking_reader, require_supply_admin,
+)
 
 STATE_WORDS = {PICK_NONE: "No pick", PICK_LABEL: "Label printed",
                PICK_IN_PROGRESS: "In progress", PICK_PARTIAL: "Partial",
@@ -125,3 +133,95 @@ def picking_printers_print(department_id: int):
     db.session.commit()
     flash(f"Printer label {job.code} queued.", "success")
     return _back(event.id)
+
+
+def _pick_or_404(pick_id: int) -> InvPick:
+    pick = db.session.get(InvPick, pick_id)
+    if pick is None:
+        abort(404)
+    return pick
+
+
+@inventory_bp.get("/picking/pick/<int:pick_id>")
+@require_picking_reader
+def picking_pick(pick_id: int):
+    """One order's totes, entries and fix history. Only inventory operators see the fixes."""
+    pick = _pick_or_404(pick_id)
+    lines = pick_lines(pick)
+    totes = (db.session.query(InvPickTote).filter_by(pick_id=pick.id)
+             .order_by(InvPickTote.id).all())
+    entries = (db.session.query(InvPickEntry).filter_by(pick_id=pick.id)
+               .order_by(InvPickEntry.id).all())
+    by_tote = {tote.id: [] for tote in totes}
+    for entry in entries:
+        by_tote.setdefault(entry.tote_id, []).append(entry)
+    history = pick_history(pick)
+    return render_inventory_page(
+        "inventory/picking_pick.html", pick=pick, lines=lines, totes=totes,
+        by_tote=by_tote, words={entry.id: entry_words(entry) for entry in entries},
+        history=history, state=STATE_WORDS[pick_state(pick, lines)],
+        names=names_for(row.performed_by_user_id for row in history),
+        can_fix=is_inventory_operator(get_user_ctx()), page_token=secrets.token_hex(8))
+
+
+def _fixed(pick_id: int, fix):
+    """Run one fix, commit it, flash its words, and return to the order's page."""
+    try:
+        message = fix()
+    except InventoryError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return redirect(url_for("inventory.picking_pick", pick_id=pick_id))
+    db.session.commit()
+    flash(message, "success")
+    return redirect(url_for("inventory.picking_pick", pick_id=pick_id))
+
+
+def _entry_pick_id(entry_id: int) -> int:
+    entry = db.session.get(InvPickEntry, entry_id)
+    if entry is None:
+        abort(404)
+    return entry.pick_id
+
+
+def _tote_pick_id(tote_id: int) -> int:
+    tote = db.session.get(InvPickTote, tote_id)
+    if tote is None:
+        abort(404)
+    return tote.pick_id
+
+
+@inventory_bp.post("/picking/entry/<int:entry_id>/reduce")
+@require_inventory_operator
+def picking_entry_reduce(entry_id: int):
+    quantity = request.form.get("quantity", type=int)
+    return _fixed(_entry_pick_id(entry_id),
+                  lambda: reduce_entry(entry_id, quantity or 0, admin_actor()))
+
+
+@inventory_bp.post("/picking/entry/<int:entry_id>/remove")
+@require_inventory_operator
+def picking_entry_remove(entry_id: int):
+    return _fixed(_entry_pick_id(entry_id), lambda: remove_entry(entry_id, admin_actor()))
+
+
+@inventory_bp.post("/picking/entry/<int:entry_id>/move")
+@require_inventory_operator
+def picking_entry_move(entry_id: int):
+    tote_id = request.form.get("tote_id", type=int) or 0
+    return _fixed(_entry_pick_id(entry_id),
+                  lambda: move_entry(entry_id, tote_id, admin_actor()))
+
+
+@inventory_bp.post("/picking/tote/<int:tote_id>/remove")
+@require_inventory_operator
+def picking_tote_remove(tote_id: int):
+    return _fixed(_tote_pick_id(tote_id), lambda: remove_tote(tote_id, admin_actor()))
+
+
+@inventory_bp.post("/picking/tote/<int:tote_id>/reprint")
+@require_inventory_operator
+def picking_tote_reprint(tote_id: int):
+    """Queue one tote label. One page load queues at most one per tote."""
+    return _fixed(_tote_pick_id(tote_id), lambda: reprint_tote(
+        tote_id, admin_actor(), f"tote-fix-{tote_id}-{_page_token()}"))

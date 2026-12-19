@@ -223,7 +223,7 @@ from .inventory import (
     InvScanRequest, InvLabelSequence,
     InvPrinter, InvPrintRoute, InvPrintJob, InvItemTotal,
     InvGearKind, InvField, InvFieldChoice, InvUnitValue, InvModelDefault, InvTagLink,
-    InvAllocation, InvAllocationEvent, InvPick, InvPickTote, InvPickEntry,
+    InvAllocation, InvAllocationEvent, InvPick, InvPickTote, InvPickEntry, InvPickEvent,
 )
 
 # Re-export telemetry models
