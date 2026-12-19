@@ -1,0 +1,85 @@
+{% extends "layout/base.html" %}
+{% block title %}Picking - Inventory{% endblock %}
+{% block content %}
+<style nonce="{{ csp_nonce }}">
+  .count-tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+  .count-tile { flex: 1 1 120px; max-width: 100%; padding: 12px 16px; border: 1px solid #ddd; border-radius: 6px; }
+  .count-tile strong { display: block; font-size: 1.4em; }
+  .pick-table { width: 100%; }
+  .pick-table td { vertical-align: top; }
+</style>
+<h1>Picking</h1>
+{% if not events %}
+<p class="muted">No event has submitted requests yet.</p>
+{% else %}
+<form method="get" class="mb-16">
+  <label>Event
+    <select name="event">
+      {% for e in events %}<option value="{{ e.id }}"{% if e.id == event.id %} selected{% endif %}>{{ e.code }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="btn btn-small">Show</button>
+</form>
+
+<div class="count-tiles">
+  {% for word, n in counts %}<div class="count-tile">{{ word }}<strong>{{ n }}</strong></div>{% endfor %}
+</div>
+
+{% if can_print %}
+{% if unprinted %}
+<form method="post" action="{{ url_for('inventory.picking_print') }}" class="mb-16">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="event_id" value="{{ event.id }}">
+  <input type="hidden" name="count" value="{{ unprinted }}">
+  <button type="submit" class="btn btn-primary"
+          data-confirm="Print {{ unprinted }} kickoff label{{ '' if unprinted == 1 else 's' }} on the 4x6 printer?">Print {{ unprinted }} kickoff label{{ '' if unprinted == 1 else 's' }}</button>
+</form>
+{% else %}
+<p class="muted">Every finalized order has its kickoff label.</p>
+{% endif %}
+{% endif %}
+
+<h2>Orders</h2>
+{% if rows %}
+<table class="pick-table">
+  <thead><tr><th>Order</th><th>Department</th><th>Pickup</th><th>State</th><th>Short lines</th><th>Totes</th>{% if can_print %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><code>{{ r.work_item.public_id }}</code></td>
+      <td>{{ r.department.name }}</td>
+      <td>{{ r.pickup or 'Not set' }}</td>
+      <td>{{ state_words[r.state] }}</td>
+      <td>{{ r.short_lines if r.state != 'NO_PICK' else '' }}</td>
+      <td>{% for code in r.totes %}<code>{{ code }}</code>{{ ', ' if not loop.last }}{% endfor %}</td>
+      {% if can_print %}
+      <td>
+        <form method="post" action="{{ url_for('inventory.picking_reprint', work_item_id=r.work_item.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="page_token" value="{{ page_token }}">
+          <button type="submit" class="btn btn-small">Reprint label</button>
+        </form>
+      </td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No finalized Supply orders for {{ event.code }}.</p>
+{% endif %}
+
+<h2>Shopping list</h2>
+<p class="muted">What started orders still lack, in progress or partial.</p>
+{% if shopping %}
+<table>
+  <thead><tr><th>Item</th><th>Short</th></tr></thead>
+  <tbody>
+  {% for item, short in shopping %}<tr><td>{{ item.item_name }}</td><td>{{ short }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nothing is short.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

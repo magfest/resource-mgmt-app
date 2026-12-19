@@ -58,6 +58,7 @@ def item_state(item) -> dict:
         "barcode": item.barcode, "pack_size": item.pack_size,
         "needs_pre_allocation": item.needs_pre_allocation,
         "techops_service_type_id": item.techops_service_type_id,
+        "pick_at_pickup": item.pick_at_pickup,
     }
 
 
@@ -199,6 +200,8 @@ def save_item_about(item_id: int):
     item.is_serialized = tracked
     item.needs_pre_allocation = pre_allocation
     item.techops_service_type_id = service_id
+    if rights.can_set_tracked:
+        item.pick_at_pickup = form.get("pick_at_pickup") == "1"
     item.updated_by_user_id = get_user_ctx().user_id
 
     # Imported here so the image service loads only when the form is used.

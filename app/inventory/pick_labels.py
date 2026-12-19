@@ -12,7 +12,7 @@ from app import db
 from app.inventory.ledger import Actor, InventoryError
 from app.inventory.pick_zpl import can_encode
 from app.inventory.picking import (
-    LINE_AT_PICKUP, PickLine, order_lines, pick_for, pick_state, pickup_rank,
+    LINE_AT_PICKUP, PickLine, open_orders, order_lines, pick_for, pick_state,
 )
 from app.inventory.printing import is_sheet, printer_for, request_label
 from app.models import (
@@ -59,21 +59,8 @@ def kickoff_fields(work_item: WorkItem, lines: list[PickLine]) -> dict:
 
 def _unprinted_orders(event: EventCycle) -> list[WorkItem]:
     """Finalized, open Supply orders of the event with no kickoff label, in working order."""
-    rows = (db.session.query(WorkItem, SupplyOrderDetail, Department)
-            .join(WorkPortfolio, WorkPortfolio.id == WorkItem.portfolio_id)
-            .join(WorkType, WorkType.id == WorkPortfolio.work_type_id)
-            .join(Department, Department.id == WorkPortfolio.department_id)
-            .outerjoin(SupplyOrderDetail, SupplyOrderDetail.work_item_id == WorkItem.id)
-            .outerjoin(InvPick, InvPick.work_item_id == WorkItem.id)
-            .filter(WorkType.code == "SUPPLY",
-                    WorkPortfolio.event_cycle_id == event.id,
-                    WorkItem.status == WORK_ITEM_STATUS_FINALIZED,
-                    SupplyOrderDetail.closed_at.is_(None),
-                    InvPick.kickoff_printed_at.is_(None))
-            .all())
-    rows.sort(key=lambda row: (pickup_rank(row[1].pickup_time if row[1] else None),
-                               row[2].name, row[0].public_id))
-    return [row[0] for row in rows]
+    return [order.work_item for order in open_orders(event)
+            if order.pick is None or order.pick.kickoff_printed_at is None]
 
 
 def kickoff_count(event: EventCycle) -> int:

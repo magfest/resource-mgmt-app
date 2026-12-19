@@ -625,3 +625,14 @@ def test_a_stale_on_hand_form_cannot_erase_a_new_barcode(client, inv):
     db.session.refresh(inv.pens)
     assert inv.pens.barcode == "I-0001" and inv.pens.pack_size is None
     assert "barcode changed since this page loaded" in response.get_data(as_text=True)
+
+
+def test_inventory_admin_sets_pick_at_pickup(client, inv, supply_admin):
+    login(client, "test:invadmin")
+    assert "Pick at pickup" in client.get(f"/inv/admin/items/{inv.pens.id}").get_data(as_text=True)
+    _about(client, inv.pens, pick_at_pickup="1")
+    assert db.session.get(SupplyItem, inv.pens.id).pick_at_pickup is True
+    login(client, "test:supplyadmin")
+    _about(client, inv.pens)
+    assert db.session.get(SupplyItem, inv.pens.id).pick_at_pickup is True, \
+        "a Supply admin's save leaves the inventory setting alone"

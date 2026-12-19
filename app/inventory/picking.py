@@ -16,8 +16,9 @@ from app import db
 from app.inventory.codes import normalize_code
 from app.inventory.ledger import InventoryError
 from app.models import (
-    InvAllocation, InvPick, InvPickEntry, InvPickTote, InvUnit, SupplyItem,
-    SupplyOrderDetail, SupplyOrderLineDetail, WorkItem, WorkLine, WorkPortfolio, WorkType,
+    Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
+    InvUnit, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, WorkItem, WorkLine,
+    WorkPortfolio, WorkType,
 )
 from app.models.constants import WORK_ITEM_STATUS_FINALIZED
 
@@ -171,3 +172,90 @@ def pickup_rank(pickup_time: str | None) -> int:
     if pickup_time in PICKUP_TIME_OPTIONS and pickup_time != PICKUP_TIME_OTHER:
         return PICKUP_TIME_OPTIONS.index(pickup_time)
     return len(PICKUP_TIME_OPTIONS)
+
+
+@dataclass(frozen=True)
+class OpenOrder:
+    """A finalized, open Supply order of one event, with what the picking pages show of it."""
+    work_item: WorkItem
+    detail: SupplyOrderDetail | None
+    department: Department
+    pick: InvPick | None
+
+
+def open_orders(event: EventCycle) -> list[OpenOrder]:
+    """Return the event's finalized, not-closed Supply orders by pickup time, then department."""
+    rows = (db.session.query(WorkItem, SupplyOrderDetail, Department, InvPick)
+            .join(WorkPortfolio, WorkPortfolio.id == WorkItem.portfolio_id)
+            .join(WorkType, WorkType.id == WorkPortfolio.work_type_id)
+            .join(Department, Department.id == WorkPortfolio.department_id)
+            .outerjoin(SupplyOrderDetail, SupplyOrderDetail.work_item_id == WorkItem.id)
+            .outerjoin(InvPick, InvPick.work_item_id == WorkItem.id)
+            .filter(WorkType.code == "SUPPLY",
+                    WorkPortfolio.event_cycle_id == event.id,
+                    WorkItem.status == WORK_ITEM_STATUS_FINALIZED,
+                    SupplyOrderDetail.closed_at.is_(None))
+            .all())
+    rows.sort(key=lambda row: (pickup_rank(row[1].pickup_time if row[1] else None),
+                               row[2].name.casefold(), row[0].public_id))
+    return [OpenOrder(*row) for row in rows]
+
+
+@dataclass(frozen=True)
+class OrderRow:
+    """One order on the Picking page."""
+    work_item: WorkItem
+    department: Department
+    pickup: str | None
+    state: str
+    short_lines: int
+    totes: tuple[str, ...]
+    lines: tuple[PickLine, ...]
+
+
+def _tote_codes(pick_ids: list[int]) -> dict[int, list[str]]:
+    codes: dict[int, list[str]] = {}
+    if not pick_ids:
+        return codes
+    rows = (db.session.query(InvPickTote.pick_id, InvContainer.label_code)
+            .join(InvContainer, InvContainer.id == InvPickTote.container_id)
+            .filter(InvPickTote.pick_id.in_(pick_ids))
+            .order_by(InvPickTote.id).all())
+    for pick_id, code in rows:
+        codes.setdefault(pick_id, []).append(code)
+    return codes
+
+
+def pick_overview(event: EventCycle) -> list[OrderRow]:
+    """Return one row per open order of the event, in pickup order."""
+    orders = open_orders(event)
+    totes = _tote_codes([o.pick.id for o in orders if o.pick is not None])
+    out = []
+    for order in orders:
+        lines = order_lines(order.work_item, order.pick)
+        out.append(OrderRow(
+            work_item=order.work_item, department=order.department,
+            pickup=order.detail.pickup_time if order.detail else None,
+            state=pick_state(order.pick, lines),
+            short_lines=sum(1 for line in lines if line.short),
+            totes=tuple(totes.get(order.pick.id, ())) if order.pick else (),
+            lines=tuple(lines)))
+    return out
+
+
+def shopping_list(rows: list[OrderRow]) -> list[tuple[SupplyItem, int]]:
+    """Total what started orders still lack, per item, largest first, from pick_overview rows.
+
+    Only In progress and Partial orders count: an order no one has started is
+    not yet known to be short, and a complete one lacks nothing.
+    """
+    totals: dict[int, list] = {}
+    for row in rows:
+        if row.state not in (PICK_IN_PROGRESS, PICK_PARTIAL):
+            continue
+        for line in row.lines:
+            if line.short:
+                entry = totals.setdefault(line.item.id, [line.item, 0])
+                entry[1] += line.short
+    return sorted(((item, short) for item, short in totals.values()),
+                  key=lambda pair: (-pair[1], pair[0].item_name.casefold()))
