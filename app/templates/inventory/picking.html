@@ -7,6 +7,7 @@
   .count-tile strong { display: block; font-size: 1.4em; }
   .pick-table { width: 100%; }
   .pick-table td { vertical-align: top; }
+  .pick-flag { color: #b45309; }
 </style>
 <h1>Picking</h1>
 {% if not events %}
@@ -49,7 +50,7 @@
       <td>{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.work_item.public_id }}</code></a>{% else %}<code>{{ r.work_item.public_id }}</code>{% endif %}</td>
       <td>{{ r.department.name }}</td>
       <td>{{ r.pickup or 'Not set' }}</td>
-      <td>{{ state_words[r.state] }}</td>
+      <td>{{ state_words[r.state] }}{% if r.over_picked %}<br><strong class="pick-flag">Picked more than ordered</strong>{% endif %}</td>
       <td>{{ r.short_lines if r.state != 'NO_PICK' else '' }}</td>
       <td>{% for code in r.totes %}<code>{{ code }}</code>{{ ', ' if not loop.last }}{% endfor %}</td>
       {% if can_print %}
@@ -67,6 +68,36 @@
 </table>
 {% else %}
 <p class="muted">No finalized Supply orders for {{ event.code }}.</p>
+{% endif %}
+
+<h2>Pool check</h2>
+<p class="muted">Items taken at pickup: what open orders will collect against what is on hand.</p>
+{% if pool %}
+<table>
+  <thead><tr><th>Item</th><th>Waiting</th><th>On hand</th></tr></thead>
+  <tbody>
+  {% for p in pool %}
+    <tr><td>{{ p.name }}</td><td>{{ p.waiting }}</td><td>{{ '~' if p.approximate }}{{ p.on_hand }}{% if p.short %} <strong class="pick-flag">short {{ p.waiting - p.on_hand }}</strong>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No open order has an item taken at pickup.</p>
+{% endif %}
+
+<h2>Items with no barcode</h2>
+<p class="muted">Counted items are picked by barcode. Give each one a label on its item page before picking.</p>
+{% if no_barcode %}
+<table>
+  <thead><tr><th>Item</th><th>Orders</th></tr></thead>
+  <tbody>
+  {% for item, ids in no_barcode %}
+    <tr><td><a href="{{ url_for('inventory.item_page', item_id=item.id, tab='on_hand') }}">{{ item.item_name }}</a></td><td>{% for id in ids %}<code>{{ id }}</code>{{ ', ' if not loop.last }}{% endfor %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Every counted item on an open order has a barcode.</p>
 {% endif %}
 
 <h2>Printers with no order to ride on</h2>

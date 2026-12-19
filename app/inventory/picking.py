@@ -17,11 +17,11 @@ from app.inventory.codes import normalize_code
 from app.inventory.ledger import InventoryError
 from app.models import (
     Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
-    InvUnit, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, TechOpsLineDetail,
+    InvStock, InvUnit, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, TechOpsLineDetail,
     TechOpsServiceType, WorkItem, WorkLine, WorkPortfolio, WorkType,
 )
 from app.models.constants import (
-    REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_DRAFT, WORK_ITEM_STATUS_FINALIZED,
+    INV_CONDITION_IN_SERVICE, REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_DRAFT, WORK_ITEM_STATUS_FINALIZED,
     WORK_LINE_STATUS_APPROVED,
 )
 
@@ -406,6 +406,7 @@ class OrderRow:
     totes: tuple[str, ...]
     lines: tuple[PickLine, ...]
     pick: InvPick | None = None
+    over_picked: bool = False
 
 
 def _tote_codes(pick_ids: list[int]) -> dict[int, list[str]]:
@@ -421,10 +422,36 @@ def _tote_codes(pick_ids: list[int]) -> dict[int, list[str]]:
     return codes
 
 
+def _picked_lines(pick_ids: list[int]) -> dict[int, dict[int | None, int]]:
+    """Picked amount by work line, per pick, in one grouped query."""
+    out: dict[int, dict[int | None, int]] = {}
+    if not pick_ids:
+        return out
+    rows = (db.session.query(InvPickEntry.pick_id, InvPickEntry.work_line_id,
+                             func.sum(InvPickEntry.quantity))
+            .filter(InvPickEntry.pick_id.in_(pick_ids))
+            .group_by(InvPickEntry.pick_id, InvPickEntry.work_line_id).all())
+    for pick_id, line_id, quantity in rows:
+        out.setdefault(pick_id, {})[line_id] = int(quantity or 0)
+    return out
+
+
+def _over_picked(picked: dict[int | None, int], lines: list[PickLine]) -> bool:
+    """True when a line has more picked than it now asks for, or picked lines left the order.
+
+    Entries stay when an order is reopened and cut, so this is how the Picking
+    page shows what to take back out of the totes.
+    """
+    needed = {line.work_line_id: line.needed for line in lines}
+    return any(quantity > needed.get(line_id, 0) for line_id, quantity in picked.items())
+
+
 def pick_overview(event: EventCycle) -> list[OrderRow]:
     """Return one row per open order of the event, in pickup order."""
     orders = open_orders(event)
-    totes = _tote_codes([o.pick.id for o in orders if o.pick is not None])
+    pick_ids = [o.pick.id for o in orders if o.pick is not None]
+    totes = _tote_codes(pick_ids)
+    picked = _picked_lines(pick_ids)
     out = []
     for order in orders:
         lines = order_lines(order.work_item, order.pick)
@@ -434,8 +461,77 @@ def pick_overview(event: EventCycle) -> list[OrderRow]:
             state=pick_state(order.pick, lines),
             short_lines=sum(1 for line in lines if line.short),
             totes=tuple(totes.get(order.pick.id, ())) if order.pick else (),
-            lines=tuple(lines), pick=order.pick))
+            lines=tuple(lines), pick=order.pick,
+            over_picked=_over_picked(picked.get(order.pick.id, {}), lines)
+            if order.pick else False))
     return out
+
+
+@dataclass(frozen=True)
+class PoolRow:
+    """One at-pickup item: what open orders wait to collect against what is on hand."""
+    item: SupplyItem
+    waiting: int
+    on_hand: int
+    approximate: bool
+
+    @property
+    def name(self) -> str:
+        return self.item.item_name
+
+    @property
+    def short(self) -> bool:
+        return self.waiting > self.on_hand
+
+
+def pool_check(rows: list[OrderRow]) -> list[PoolRow]:
+    """Total each at-pickup item over every open order, by name, against what is on hand.
+
+    On hand is counted stock for a counted item, and in-service assets for an
+    asset item. Assets already in a tote or held for an order still count; the
+    pool is a rough check for the supply run, not a reservation.
+    """
+    waiting: dict[int, list] = {}
+    for row in rows:
+        for line in row.lines:
+            if line.kind == LINE_AT_PICKUP:
+                entry = waiting.setdefault(line.item.id, [line.item, 0])
+                entry[1] += line.needed
+    if not waiting:
+        return []
+    ids = list(waiting)
+    stock = dict(db.session.query(InvStock.item_id, func.sum(InvStock.quantity))
+                 .filter(InvStock.item_id.in_(ids), InvStock.quantity > 0)
+                 .group_by(InvStock.item_id).all())
+    rough = {item_id for (item_id,) in db.session.query(InvStock.item_id)
+             .filter(InvStock.item_id.in_(ids), InvStock.quantity > 0,
+                     InvStock.is_approximate.is_(True)).distinct()}
+    units = dict(db.session.query(InvUnit.item_id, func.count(InvUnit.id))
+                 .filter(InvUnit.item_id.in_(ids),
+                         InvUnit.condition == INV_CONDITION_IN_SERVICE)
+                 .group_by(InvUnit.item_id).all())
+    out = []
+    for item_id, (item, needed) in waiting.items():
+        on_hand = units.get(item_id, 0) if item.is_serialized else int(stock.get(item_id) or 0)
+        out.append(PoolRow(item=item, waiting=needed, on_hand=on_hand,
+                           approximate=not item.is_serialized and item_id in rough))
+    return sorted(out, key=lambda row: row.name.casefold())
+
+
+def no_barcode_items(rows: list[OrderRow]) -> list[tuple[SupplyItem, list[str]]]:
+    """List counted items on open orders that have no barcode, with the orders that need them.
+
+    Counted items are picked by barcode only, so each needs its I- label first.
+    Asset lines are picked by asset tag and at-pickup lines are not picked.
+    """
+    found: dict[int, tuple[SupplyItem, list[str]]] = {}
+    for row in rows:
+        for line in row.lines:
+            if line.kind == LINE_COUNTED and not line.item.barcode:
+                ids = found.setdefault(line.item.id, (line.item, []))[1]
+                if row.work_item.public_id not in ids:
+                    ids.append(row.work_item.public_id)
+    return sorted(found.values(), key=lambda pair: pair[0].item_name.casefold())
 
 
 def shopping_list(rows: list[OrderRow]) -> list[tuple[str, int]]:
