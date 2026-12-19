@@ -1,6 +1,8 @@
-"""Undo the last finished check or submitted count on a shift.
+"""Undo the last finished check, submitted count, or pick entry on a shift.
 
-Undo writes compensating rows and deletes nothing. The window is 30 seconds from
+Check and count undo write compensating rows and delete nothing. Pick undo
+deletes the entry, moves its asset back, and releases a reservation the pick
+made, each through the ledger or allocation rules. The window is 30 seconds from
 the finish and closes on any other write by the same shift, except a flag. The
 scanner also closes it on the next scan; the server sees only writes, so a scan
 that writes nothing leaves the server window open until the 30 seconds pass.
@@ -14,16 +16,18 @@ from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 
 from app import db
+from app.inventory.allocation import current_allocation, release
 from app.inventory.checks import unit_phrase
 from app.inventory.counts import not_undone
 from app.inventory.last_check import latest_check_rows
 from app.inventory.ledger import (
     NUMBER_KINDS, Actor, InventoryError, _active_numbers, _is_taken, _locked_stock,
-    reverse_movement,
+    move_unit, reverse_movement,
     set_condition,
 )
+from app.inventory.picking import mark_written
 from app.models import (
-    InvCheck, InvCount, InvMovement, InvPrepStatus, InvPrintJob, InvShift,
+    InvCheck, InvContainer, InvCount, InvMovement, InvPickEntry, InvPrepStatus, InvPrintJob, InvShift,
     InvUnit, InvUnitIdentifier,
 )
 from app.models.constants import (
@@ -67,12 +71,19 @@ def _newest_count(actor: Actor) -> InvCount | None:
             .order_by(InvCount.submitted_at.desc(), InvCount.id.desc()).first())
 
 
-def _other_write_since(actor: Actor, stamp: datetime, own_unit_id=None, own_count_id=None) -> bool:
+def _newest_pick(actor: Actor) -> InvPickEntry | None:
+    return (db.session.query(InvPickEntry).filter(_mine(InvPickEntry, actor))
+            .order_by(InvPickEntry.created_at.desc(), InvPickEntry.id.desc()).first())
+
+
+def _other_write_since(actor: Actor, stamp: datetime, own_unit_id=None, own_count_id=None,
+                       own_pick_id=None) -> bool:
     """True when this shift wrote anything but a flag after `stamp`.
 
     A movement on the check's own unit is its put-away, and a movement of the
     count's own is part of the count; neither ends the window. A print job on
     the check's own unit is the info label its finish queued; undo leaves it queued.
+    A picked asset's move into its tote is passed as `own_unit_id`.
     """
     moves = db.session.query(InvMovement.id).filter(_mine(InvMovement, actor),
                                                     InvMovement.created_at > stamp)
@@ -96,19 +107,31 @@ def _other_write_since(actor: Actor, stamp: datetime, own_unit_id=None, own_coun
     if own_unit_id is not None:
         jobs = jobs.filter(or_(InvPrintJob.unit_id.is_(None),
                                InvPrintJob.unit_id != own_unit_id))
-    return any(q.first() is not None for q in (moves, checks, counts, jobs))
+    picks = db.session.query(InvPickEntry.id).filter(_mine(InvPickEntry, actor),
+                                                     InvPickEntry.created_at > stamp)
+    if own_pick_id is not None:
+        picks = picks.filter(InvPickEntry.id != own_pick_id)
+    return any(q.first() is not None for q in (moves, checks, counts, jobs, picks))
 
 
 def undo_last(who, now: datetime | None = None) -> dict:
-    """Undo the newest finished check or submitted count of a shift or signed-in user.
+    """Undo the newest finished check, submitted count, or pick entry of a shift or user.
 
-    Accepts an InvShift or an Actor. Returns `{"undone": "check" | "count", "message"}`.
-    Raises InventoryError when nothing qualifies, the window has closed, or
-    something changed since; a refusal writes nothing.
+    Accepts an InvShift or an Actor. Returns `{"undone": "check" | "count" | "pick",
+    "message"}`. Raises InventoryError when nothing qualifies, the window has
+    closed, or something changed since; a refusal writes nothing.
     """
     actor = _actor(who)
     now = now or datetime.utcnow()
-    check, count = _newest_check(actor), _newest_count(actor)
+    check, count, pick = _newest_check(actor), _newest_count(actor), _newest_pick(actor)
+    if pick is not None and all(other is None or stamp < pick.created_at for other, stamp in (
+            (check, check and check.finished_at), (count, count and count.submitted_at))):
+        entry = (db.session.query(InvPickEntry).filter_by(id=pick.id)
+                 .with_for_update().populate_existing().one())
+        _require_window(now, entry.created_at,
+                        _other_write_since(actor, entry.created_at, own_unit_id=entry.unit_id,
+                                           own_pick_id=entry.id))
+        return _undo_pick(entry, actor)
     if check is None and count is None:
         raise InventoryError(NOTHING)
     use_check = count is None or (check is not None and check.finished_at >= count.submitted_at)
@@ -257,6 +280,41 @@ def _undo_check(check: InvCheck, actor: Actor) -> dict:
     text = " ".join(p for p in (f"Check of {unit_phrase(unit)} undone.",
                                 _stays_text(check, unit, actor)) if p)
     return {"undone": "check", "message": text}
+
+
+# ---- picks ----
+
+def _undo_pick(entry: InvPickEntry, actor: Actor) -> dict:
+    """Delete one pick entry; an asset goes back where it came from and loses a pick-made hold."""
+    pick = entry.pick
+    if entry.unit_id is None:
+        name = f"{entry.quantity} {entry.item.item_name}"
+        db.session.delete(entry)
+        mark_written(pick)
+        db.session.flush()
+        return {"undone": "pick", "message": f"Pick of {name} undone."}
+    unit = (db.session.query(InvUnit).filter_by(id=entry.unit_id)
+            .with_for_update().populate_existing().one())
+    tote = entry.tote.container
+    if unit.current_container_id != tote.id:
+        raise InventoryError(CHANGED)
+    if entry.allocation_created:
+        held = current_allocation(unit.id)
+        if held is not None and held.work_line_id != entry.work_line_id:
+            raise InventoryError(CHANGED)
+        if held is not None:
+            # An Actor built from a shift carries no user; the entry names the picker.
+            release(unit, actor.user_id or entry.performed_by_user_id)
+    name = unit_phrase(unit)
+    where = f"It stays in {tote.label_code}."
+    if entry.from_container_id is not None:
+        source = db.session.get(InvContainer, entry.from_container_id)
+        move_unit(unit, source, actor)
+        where = f"It is back in {source.label_code}."
+    db.session.delete(entry)
+    mark_written(pick)
+    db.session.flush()
+    return {"undone": "pick", "message": f"Pick of {name} undone. {where}"}
 
 
 # ---- counts ----

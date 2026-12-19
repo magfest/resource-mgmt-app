@@ -707,3 +707,98 @@ def test_undoing_a_pass_on_a_found_asset_restores_found(inv, tv_checklist, event
     assert t.tv.condition == "IN_SERVICE"
     undo_last(shift, now=_later(check, 5))
     assert t.tv.condition == "FOUND" and check.status == "VOIDED"
+
+
+# ---- picks ----
+
+def _picking(alloc, inv, shift, lines):
+    """A finalized order, its pick, and tote C-0050 active on it, picked by this shift."""
+    from app.inventory.pick_scan import pick_scan
+    from app.inventory.picking import pick_for
+    from tests.inventory.helpers import supply_order
+    order = supply_order(alloc, alloc.alpha, lines)
+    pick = pick_for(order)
+    tote = make_container(inv, "C-0050", kind="BIN")
+    actor = Actor(user_id="test:operator", shift_id=shift.id, device_id=shift.device_id)
+    pick_scan("C-0050", pick.code, None, actor)
+    db.session.flush()
+    return order, pick, tote, actor
+
+
+def _newest_entry():
+    from app.models import InvPickEntry
+    return InvPickEntry.query.order_by(InvPickEntry.id.desc()).first()
+
+
+def test_undo_removes_the_last_counted_entry(alloc, inv, shift):
+    from app.inventory.pick_scan import pick_counted
+    from app.models import InvPickEntry
+    order, pick, _, actor = _picking(alloc, inv, shift, [(inv.pens, 40)])
+    line_id = order.lines[0].id
+    pick_counted(pick.code, "C-0050", line_id, 15, actor)
+    pick_counted(pick.code, "C-0050", line_id, 5, actor)
+    answer = undo_last(shift, now=_newest_entry().created_at + timedelta(seconds=5))
+    assert answer == {"undone": "pick", "message": "Pick of 5 Blue Pen undone."}
+    assert [e.quantity for e in InvPickEntry.query.all()] == [15]
+
+
+def test_undo_returns_an_asset_and_releases_its_new_reservation(alloc, inv, shift):
+    from app.inventory.allocation import current_allocation
+    from app.inventory.pick_scan import pick_scan
+    from app.models import InvAllocationEvent, InvPickEntry
+    from tests.inventory.helpers import make_asset
+    _, pick, tote, actor = _picking(alloc, inv, shift, [(inv.laptop, 1)])
+    shelf = make_container(inv, "C-0001", kind="LOCATION")
+    laptop = make_asset(inv.laptop, "U-00001")
+    laptop.current_container_id = shelf.id
+    db.session.flush()
+    pick_scan("U-00001", pick.code, "C-0050", actor)
+    assert laptop.current_container_id == tote.id
+    answer = undo_last(shift, now=_newest_entry().created_at + timedelta(seconds=5))
+    assert answer["message"] == "Pick of U-00001 undone. It is back in C-0001."
+    assert laptop.current_container_id == shelf.id
+    assert current_allocation(laptop.id) is None and InvPickEntry.query.count() == 0
+    assert [e.action for e in InvAllocationEvent.query.order_by(InvAllocationEvent.id)] == [
+        "ALLOCATE", "RELEASE"]
+
+
+def test_undo_keeps_a_lead_made_reservation(alloc, inv, shift):
+    from app.inventory.allocation import current_allocation
+    from app.inventory.pick_scan import pick_scan
+    from tests.inventory.helpers import make_allocation, make_asset
+    order, pick, _, actor = _picking(alloc, inv, shift, [(alloc.tv, 1)])
+    shelf = make_container(inv, "C-0001", kind="LOCATION")
+    tv = make_asset(alloc.tv, "U-00001")
+    tv.current_container_id = shelf.id
+    make_allocation(tv, order.lines[0])
+    pick_scan("U-00001", pick.code, "C-0050", actor)
+    undo_last(shift, now=_newest_entry().created_at + timedelta(seconds=5))
+    row = current_allocation(tv.id)
+    assert row is not None and row.work_line_id == order.lines[0].id
+
+
+def test_undo_after_30_seconds_is_too_late(alloc, inv, shift):
+    from app.inventory.pick_scan import pick_counted
+    from app.models import InvPickEntry
+    order, pick, _, actor = _picking(alloc, inv, shift, [(inv.pens, 40)])
+    pick_counted(pick.code, "C-0050", order.lines[0].id, 15, actor)
+    with pytest.raises(InventoryError, match=TOO_LATE):
+        undo_last(shift, now=_newest_entry().created_at + UNDO_WINDOW + timedelta(seconds=1))
+    assert InvPickEntry.query.count() == 1
+
+
+def test_undo_takes_the_newer_of_a_count_and_a_pick(alloc, inv, shift):
+    from app.inventory.pick_scan import pick_counted
+    from app.models import InvPickEntry
+    bin_ = make_container(inv, "C-0002", kind="BIN")
+    add_stock(inv.pens, bin_, 5, ADMIN)
+    counter = Actor(shift_id=shift.id, device_id=shift.device_id)
+    count = start_count(bin_, counter)
+    submit_count(count, [CountLineIn(item_id=inv.pens.id, kept=7)], counter)
+    order, pick, _, actor = _picking(alloc, inv, shift, [(inv.pens, 40)])
+    pick_counted(pick.code, "C-0050", order.lines[0].id, 15, actor)
+    entry = _newest_entry()
+    entry.created_at = count.submitted_at + timedelta(seconds=2)
+    db.session.flush()
+    assert undo_last(shift, now=entry.created_at + timedelta(seconds=1))["undone"] == "pick"
+    assert stock_quantity(inv.pens, bin_) == 7 and InvPickEntry.query.count() == 0
