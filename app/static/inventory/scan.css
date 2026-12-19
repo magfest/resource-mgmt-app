@@ -98,6 +98,10 @@ body.not-saved-on { background: #f9c9c9; }
 .cnt-submit { display: block; width: 100%; min-height: 60px; font-size: 1.3rem; font-weight: 700; border: 0; border-radius: 10px; background: #1565c0; color: #fff; }
 .cnt-step { font-size: 1.6rem; font-weight: 700; margin: 12px 0; }
 .cnt-stale { color: #b71c1c; font-weight: 600; margin-bottom: 6px; }
+.pk-top { display: flex; justify-content: space-between; gap: 8px; }
+.pk-count { font-weight: 700; white-space: nowrap; }
+.pk-full .pk-count { color: #2e7d32; }
+.pk-pickup { color: #78909c; }
 /* Check. The unit name and number stay at the top; YES and NO sit side by side; Finish stays in reach. */
 .chk-head { position: sticky; top: 0; z-index: 5; padding: 6px 0; background: #fff; border-bottom: 2px solid #6a1b9a; }
 .chk-name { font-size: 1.3rem; font-weight: 700; }

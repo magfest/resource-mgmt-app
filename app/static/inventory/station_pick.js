@@ -1,0 +1,201 @@
+// Pick station: scan an order's kickoff label or one of its totes, then scan items and asset
+// tags into the active tote, then Finish picking. The page keeps only the open order's code
+// and the active tote's code; every answer redraws the order from the server, so a reload or
+// another scanner resumes where the pick stands. All server text goes in with textContent.
+(function (root) {
+  'use strict';
+
+  var MESSAGES = {
+    scanOrder: 'Scan an order label or a tote.',
+    scanNext: 'Scan the next order label or a tote.',
+    scanTote: 'Scan a tote.',
+    scanThings: 'Scan a tote, item or tag.',
+    failed: 'That scan failed. Scan it again.'
+  };
+
+  // Runs steps one at a time in call order, so a tap during a scan waits for it.
+  function createGate() {
+    var tail = null;
+    return {
+      run: function (fn) {
+        var result = (tail || Promise.resolve()).then(fn);
+        var mine = result.then(function () {}, function () {});
+        tail = mine;
+        mine.then(function () { if (tail === mine) { tail = null; } });
+        return result;
+      }
+    };
+  }
+
+  function lineCount(line) {
+    return line.kind === 'AT_PICKUP' ? 'at pickup' : line.picked + ' / ' + line.needed;
+  }
+
+  var pure = {MESSAGES: MESSAGES, createGate: createGate, lineCount: lineCount};
+  if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
+  if (typeof document === 'undefined') { return; }
+
+  var S = root.InvScan;
+  var cfg = document.currentScript.dataset;
+  var panel = document.getElementById('panel');
+  var field = document.getElementById('scan-input');
+
+  var order = null;     // the last order payload the server sent, drawn only
+  var pickCode = null;  // the open order's code, or null
+  var toteCode = null;  // the active tote's code, or null
+  var finished = false; // a Finish just closed the order
+  var gate = createGate();
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text != null) { node.textContent = text; }
+    return node;
+  }
+
+  function button(label, className, onClick) {
+    var b = el('button', className, label);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function refocus() { if (field) { field.focus(); } }
+
+  function fail(text) {
+    S.feedback('error');
+    S.showMessage(text, 'error');
+  }
+
+  function headNode() {
+    var head = el('div', 'cnt-head');
+    head.appendChild(el('div', 'cnt-title', order.public_id + ' \u00b7 ' + order.department));
+    head.appendChild(el('div', 'cnt-sub',
+      order.pickup ? 'Pickup ' + order.pickup : 'Pickup time not set'));
+    head.appendChild(el('div', 'cnt-sub',
+      toteCode ? 'Tote: ' + toteCode + ' (active)' : MESSAGES.scanTote));
+    return head;
+  }
+
+  function lineNode(line) {
+    var row = el('div', 'cnt-row pk-line');
+    if (line.kind === 'AT_PICKUP') { row.className += ' pk-pickup'; }
+    else if (line.picked >= line.needed) { row.className += ' pk-full'; }
+    var top = el('div', 'pk-top');
+    top.appendChild(el('span', 'cnt-name', line.words));
+    top.appendChild(el('span', 'pk-count', lineCount(line)));
+    row.appendChild(top);
+    if (line.take.length) { row.appendChild(el('div', 'cnt-note', 'take ' + line.take.join(', '))); }
+    return row;
+  }
+
+  function render() {
+    panel.textContent = '';
+    S.setFlagSubject(toteCode ? {code: toteCode, label: 'Tote ' + toteCode} : null);
+    var box = el('div', 'cnt');
+    if (!order) {
+      box.appendChild(el('div', 'cnt-step', finished ? MESSAGES.scanNext : MESSAGES.scanOrder));
+      panel.appendChild(box);
+      return;
+    }
+    box.appendChild(headNode());
+    order.lines.forEach(function (line) { box.appendChild(lineNode(line)); });
+    var foot = el('div', 'cnt-foot');
+    foot.appendChild(el('div', 'cnt-sub', toteCode ? MESSAGES.scanThings : MESSAGES.scanTote));
+    foot.appendChild(button('Finish picking', 'cnt-submit', finish));
+    box.appendChild(foot);
+    panel.appendChild(box);
+  }
+
+  // Keeps the order and tote the server answered with; a refusal keeps the page as it was.
+  function take(answer) {
+    order = answer.order;
+    pickCode = order ? order.public_id : null;
+    toteCode = answer.tote || null;
+    finished = false;
+  }
+
+  function offerUndo(name) {
+    S.offerUndo({kind: 'pick', name: name, onUndone: refresh});
+  }
+
+  // Undo changed the order on the server; the open order's own code redraws it.
+  function refresh() {
+    if (!pickCode) { return; }
+    gate.run(function () {
+      return S.write(cfg.scanUrl, {code: pickCode, pick_code: pickCode, tote_code: toteCode})
+        .then(function (answer) {
+          if (answer.need_name || answer.fatal || !answer.ok) { return; }
+          take(answer);
+          render();
+        });
+    }).catch(function () { fail(MESSAGES.failed); });
+  }
+
+  function askQuantity(prompt) {
+    S.numberPad({start: prompt.remaining, allowAbout: false,
+                 lines: [prompt.item, 'Needed ' + prompt.needed + ', picked ' + prompt.picked + '.',
+                         'How many went into ' + toteCode + '?']}, function (answer) {
+      if (!answer) { render(); refocus(); return; }
+      count(prompt.work_line_id, answer.quantity);
+    });
+  }
+
+  function count(workLineId, quantity) {
+    return gate.run(function () {
+      var body = {pick_code: pickCode, tote_code: toteCode, work_line_id: workLineId,
+                  quantity: quantity};
+      return S.write(cfg.countUrl, body).then(answered);
+    }).catch(function () { fail(MESSAGES.failed); });
+  }
+
+  function finish() {
+    return gate.run(function () {
+      if (!pickCode) { return null; }
+      return S.write(cfg.finishUrl, {pick_code: pickCode}).then(function (answer) {
+        if (answer.need_name || answer.fatal) { return; }
+        if (!answer.ok) { fail(answer.message); render(); return; }
+        order = null;
+        pickCode = null;
+        toteCode = null;
+        finished = true;
+        render();
+        S.feedback('ok');
+        S.showMessage(answer.message, 'ok');
+        refocus();
+      });
+    }).catch(function () { fail(MESSAGES.failed); });
+  }
+
+  // Only an answer that wrote something reports ok, so the shell's repeat guard skips a
+  // second trigger pull on the same tag but lets a prompt be asked again.
+  function answered(answer) {
+    if (answer.need_name || answer.fatal) { return {ok: false}; }
+    if (!answer.ok) { fail(answer.message); render(); refocus(); return {ok: false}; }
+    take(answer);
+    if (answer.prompt) {
+      S.showMessage('', 'info');
+      askQuantity(answer.prompt);
+      return {ok: false};
+    }
+    render();
+    S.feedback('ok');
+    S.showMessage(answer.message, 'info');
+    refocus();
+    if (answer.undo_name) { offerUndo(answer.undo_name); }
+    return {ok: !!(answer.undo_name || answer.added)};
+  }
+
+  function onScan(code) {
+    return gate.run(function () {
+      return S.write(cfg.scanUrl, {code: code, pick_code: pickCode, tote_code: toteCode})
+        .then(answered);
+    }).catch(function () {
+      fail(MESSAGES.failed);
+      return {ok: false};
+    });
+  }
+
+  S.start({station: 'PICK', onScan: onScan});
+  render();
+})(typeof window !== 'undefined' ? window : globalThis);

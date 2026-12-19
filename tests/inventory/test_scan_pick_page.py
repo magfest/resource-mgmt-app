@@ -1,0 +1,149 @@
+"""Pick scanner screen: the page route and the station script on a stub DOM under node."""
+import os
+import shutil
+import subprocess
+
+import pytest
+
+from app import db
+from app.inventory.shifts import start_shift
+from app.models import InvDevice
+from tests.inventory.helpers import enrolled_client, login
+
+STATIC = os.path.join(os.path.dirname(__file__), "..", "..", "app", "static", "inventory")
+SCRIPT = os.path.abspath(os.path.join(STATIC, "station_pick.js"))
+
+
+def test_pick_device_lands_on_the_pick_page(client, alloc):
+    enrolled_client(client, station_code="PICK")
+    assert "/scan/who" in client.get("/inv/scan/pick").headers["Location"]
+    start_shift(InvDevice.query.one(), "test:operator")
+    db.session.commit()
+    assert client.get("/inv/scan/").headers["Location"].endswith("/inv/scan/pick")
+    page = client.get("/inv/scan/pick")
+    assert page.status_code == 200 and b"station_pick.js" in page.data and b"nonce=" in page.data
+    for name in (b"data-scan-url", b"data-count-url", b"data-finish-url"):
+        assert name in page.data
+
+
+def test_another_station_is_sent_away(client, alloc):
+    enrolled_client(client, station_code="COUNT")
+    start_shift(InvDevice.query.one(), "test:operator")
+    db.session.commit()
+    response = client.get("/inv/scan/pick")
+    assert response.status_code == 302 and response.headers["Location"].endswith("/inv/scan/")
+
+
+def test_a_signed_in_operator_may_open_the_page(client, alloc):
+    login(client, "test:operator")
+    assert client.get("/inv/scan/pick").status_code == 200
+
+
+FLOW = r"""
+const assert = require('assert');
+const fs = require('fs');
+function Node(tag) {
+  this.tag = tag; this.children = []; this.className = ''; this.handlers = {}; this._text = '';
+}
+Node.prototype = {
+  get textContent() { return this._text; },
+  set textContent(v) { this._text = v; if (v === '') { this.children = []; } },
+  appendChild(c) { this.children.push(c); return c; },
+  insertBefore(c) { this.children.unshift(c); return c; },
+  get firstChild() { return this.children[0] || null; },
+  addEventListener(t, f) { this.handlers[t] = f; },
+  setAttribute() {}, focus() {}
+};
+function all(n, out) { out.push(n); n.children.forEach((c) => all(c, out)); return out; }
+function texts(n) { return all(n, []).map((x) => x._text); }
+function find(n, label) { return all(n, []).find((x) => x.tag === 'button' && x._text === label); }
+const panel = new Node('div');
+globalThis.document = {
+  currentScript: {dataset: {scanUrl: '/scan', countUrl: '/count', finishUrl: '/finish'}},
+  getElementById: (id) => id === 'panel' ? panel : new Node('input'),
+  createElement: (t) => new Node(t)
+};
+const writes = [];
+const undos = [];
+let held = false;
+let onScan;
+let padOpts = null;
+let padCb = null;
+globalThis.InvScan = {
+  start: (cfg) => { onScan = cfg.onScan; },
+  holdLeave: () => { held = true; }, onActivity: () => {},
+  offerUndo: (spec) => undos.push(spec),
+  setFlagSubject: () => {}, feedback() {}, showMessage() {},
+  numberPad: (opts, cb) => { padOpts = opts; padCb = cb; },
+  write: (path, body) => new Promise((resolve) => writes.push({path, body, resolve}))
+};
+const tick = () => new Promise((r) => setTimeout(r, 0));
+require(process.env.PICK_JS);
+
+const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup: null,
+  state: 'IN_PROGRESS', lines: [{words: 'Blue Pen', needed: 40, picked: 15, kind: 'COUNTED',
+  take: []}, {words: 'Whiteboard', needed: 1, picked: 0, kind: 'AT_PICKUP', take: []}]};
+
+(async () => {
+  let p = onScan('TST27-ALPHA-SUP-1');
+  await tick();
+  assert.deepEqual(writes[0].body, {code: 'TST27-ALPHA-SUP-1', pick_code: null, tote_code: null});
+  writes[0].resolve({ok: true, message: 'open', order: ORDER, tote: null});
+  await p;
+  assert.ok(texts(panel).includes('Scan a tote.'));
+  assert.ok(texts(panel).includes('15 / 40') && texts(panel).includes('at pickup'));
+
+  p = onScan('C-0050');
+  await tick();
+  assert.deepEqual(writes[1].body,
+    {code: 'C-0050', pick_code: 'TST27-ALPHA-SUP-1', tote_code: null});
+  writes[1].resolve({ok: true, message: 'added', order: ORDER, tote: 'C-0050', added: true});
+  assert.deepEqual(await p, {ok: true});
+  assert.ok(texts(panel).includes('Tote: C-0050 (active)'));
+
+  p = onScan('PEN-123');
+  await tick();
+  writes[2].resolve({ok: true, message: 'How many?', order: ORDER, tote: 'C-0050',
+    prompt: {work_line_id: 7, item: 'Blue Pen', needed: 40, picked: 15, remaining: 25}});
+  assert.deepEqual(await p, {ok: false});
+  assert.equal(padOpts.start, 25);
+  padCb({quantity: 25, entered: 25, packs: false, about: false});
+  await tick();
+  assert.equal(writes[3].path, '/count');
+  assert.deepEqual(writes[3].body, {pick_code: 'TST27-ALPHA-SUP-1', tote_code: 'C-0050',
+    work_line_id: 7, quantity: 25});
+  writes[3].resolve({ok: true, message: '25 in', order: ORDER, tote: 'C-0050',
+    undo_name: '25 Blue Pen'});
+  await tick();
+  assert.equal(undos.length, 1);
+  assert.equal(undos[0].kind, 'pick');
+  assert.equal(undos[0].name, '25 Blue Pen');
+
+  find(panel, 'Finish picking').handlers.click();
+  await tick();
+  assert.deepEqual(writes[4].body, {pick_code: 'TST27-ALPHA-SUP-1'});
+  writes[4].resolve({ok: true, message: 'Complete.', state: 'COMPLETE', order: ORDER, tote: null});
+  await tick();
+  assert.ok(texts(panel).includes('Scan the next order label or a tote.'));
+  p = onScan('C-0051');
+  await tick();
+  assert.deepEqual(writes[5].body, {code: 'C-0051', pick_code: null, tote_code: null});
+
+  assert.equal(held, false, 'nothing on the page is unsaved');
+  const source = fs.readFileSync(process.env.PICK_JS, 'utf8');
+  assert.ok(!/localStorage|sessionStorage|indexedDB/.test(source));
+  console.log('pick ok');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_station_script_keeps_only_codes_between_scans(tmp_path):
+    """Drives the page script on a stub DOM under node; no browser is involved."""
+    path = tmp_path / "pick_flow.js"
+    path.write_text(FLOW)
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True,
+                            env={**os.environ, "PICK_JS": SCRIPT})
+    assert result.returncode == 0, result.stderr
+    assert "pick ok" in result.stdout

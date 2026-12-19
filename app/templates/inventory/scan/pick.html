@@ -1,0 +1,8 @@
+{% extends "inventory/scan/layout.html" %}
+{% block content %}{% endblock %}
+{% block scripts %}
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='inventory/station_pick.js') }}"
+        data-scan-url="{{ url_for('inventory.scan_pick_scan') }}"
+        data-count-url="{{ url_for('inventory.scan_pick_count') }}"
+        data-finish-url="{{ url_for('inventory.scan_pick_finish') }}"></script>
+{% endblock %}

@@ -635,13 +635,15 @@
   // opts.lines are text lines above the readout; opts.actions are {label, onPick}
   // buttons drawn before Cancel.
   function drawNumberPad(opts, onDone) {
-    var digits = '';
+    // A start value fills the readout and the first digit replaces it, so OK alone accepts it.
+    var digits = opts.start ? String(opts.start) : '';
+    var replacing = !!opts.start;
     var packs = false;
     var about = false;
     clearPanel();
     var pad = el('div', 'pad');
     (opts.lines || []).forEach(function (line) { pad.appendChild(el('p', 'pad-line', line)); });
-    var readout = el('div', 'readout', '0');
+    var readout = el('div', 'readout', digits || '0');
     pad.appendChild(readout);
     function refresh() {
       var text = digits || '0';
@@ -656,11 +658,12 @@
       b.addEventListener('click', handler);
       keys.appendChild(b);
     }
+    function fresh() { if (replacing) { digits = ''; replacing = false; } }
     ['7', '8', '9', '4', '5', '6', '1', '2', '3'].forEach(function (d) {
-      key(d, function () { if (digits.length < 7) { digits += d; refresh(); } });
+      key(d, function () { fresh(); if (digits.length < 7) { digits += d; refresh(); } });
     });
-    key('Back', function () { digits = digits.slice(0, -1); refresh(); });
-    key('0', function () { if (digits && digits.length < 7) { digits += '0'; refresh(); } });
+    key('Back', function () { replacing = false; digits = digits.slice(0, -1); refresh(); });
+    key('0', function () { fresh(); if (digits && digits.length < 7) { digits += '0'; refresh(); } });
     key('OK', function () {
       if (!digits) { return; }
       var entered = parseInt(digits, 10);

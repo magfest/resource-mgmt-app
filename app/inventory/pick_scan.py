@@ -3,7 +3,8 @@
 The scanner page holds only the open order's code and the active tote's code,
 and sends both with each scan. Counted items never touch stock; an asset moves
 into its tote and is reserved to the line it fills. Every function returns the
-JSON answer without `ok`, refuses with InventoryError, and never commits.
+JSON answer without `ok`, refuses with InventoryError, and never commits. An answer that wrote a pick entry carries `undo_name`, the
+words the Undo button shows; one that added a tote carries `added`.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from app.inventory.demand import asset_warning
 from app.inventory.last_check import latest_check_rows
 from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
 from app.inventory.moves import NOTHING_ATTACHED, TWO_ASSETS, WHOLE_QUANTITY
+from app.inventory.pick_labels import finish_pick
 from app.inventory.picking import (
     LINE_ASSET, LINE_AT_PICKUP, PickLine, mark_written, order_lines, pick_for, pick_state,
     pickable_order,
@@ -170,7 +172,7 @@ def _tote_scan(container: InvContainer, pick: InvPick | None, actor: Actor) -> d
     except IntegrityError as exc:
         raise InventoryError(TOTE_RACE) from exc
     mark_written(pick)
-    return _answer(pick, code, f"Tote {code} added to {pick.code}.")
+    return _answer(pick, code, f"Tote {code} added to {pick.code}.", added=True)
 
 
 def _item_scan(item: SupplyItem, pick: InvPick | None, tote_code: str | None) -> dict:
@@ -225,7 +227,8 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     db.session.flush()
     code = tote.container.label_code
     return _answer(pick, code, f"{quantity} {line.words} into {code}. "
-                               f"{line.picked + quantity} of {line.needed}.")
+                               f"{line.picked + quantity} of {line.needed}.",
+                   undo_name=f"{quantity} {line.words}")
 
 
 def _failed_check(unit: InvUnit) -> bool:
@@ -314,7 +317,21 @@ def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
     db.session.flush()
     code = tote.container.label_code
     return _answer(pick, code, f"{unit_phrase(unit)} into {code}. "
-                               f"{line.words} {line.picked + 1} of {line.needed}.")
+                               f"{line.words} {line.picked + 1} of {line.needed}.",
+                   undo_name=unit_phrase(unit))
+
+
+def pick_finish(pick_code: str | None, actor: Actor) -> dict:
+    """Record Finish picking on the open order and queue the tote labels it needs.
+
+    Raises:
+        InventoryError: No order is open, the order was reopened, or no 4x6 printer is routed.
+    """
+    pick = _find_pick(pick_code)
+    if pick is None:
+        raise InventoryError(SCAN_ORDER_FIRST)
+    _checked(pick)
+    return {**finish_pick(pick, actor), "order": order_payload(pick), "tote": None}
 
 
 def pick_scan(code: str | None, pick_code: str | None, tote_code: str | None,
