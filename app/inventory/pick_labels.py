@@ -12,18 +12,18 @@ from app import db
 from app.inventory.ledger import Actor, InventoryError
 from app.inventory.pick_zpl import can_encode
 from app.inventory.picking import (
-    LINE_AT_PICKUP, PickLine, open_orders, order_lines, pick_for, pick_state,
+    LINE_AT_PICKUP, PickLine, line_room, open_orders, order_lines, pick_for, pick_state,
 )
 from app.inventory.printing import is_sheet, printer_for, request_label
 from app.models import (
-    Department, EventCycle, InvPick, InvPickTote, InvPrinter, InvPrintJob, SupplyOrderDetail,
-    WorkItem,
-    WorkPortfolio, WorkType,
+    Department, EventCycle, InvPick, InvPickEntry, InvPickTote, InvPrinter, InvPrintJob,
+    SupplyOrderDetail, TechOpsLineDetail, WorkItem, WorkLine, WorkPortfolio, WorkType,
 )
 from app.models.constants import (
     INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, WORK_ITEM_STATUS_FINALIZED,
 )
 
+NO_ROOM = "No room"
 PICK_NEEDS_SHEET = "Pick labels print on a 4x6 printer. Pick a 4x6 printer."
 NOT_PICKABLE = "Only a finalized order that is not closed can be picked."
 
@@ -44,7 +44,8 @@ def kickoff_fields(work_item: WorkItem, lines: list[PickLine]) -> dict:
     """Return what a kickoff label prints. Counts leave out lines picked at pickup."""
     portfolio = db.session.get(WorkPortfolio, work_item.portfolio_id)
     detail = db.session.get(SupplyOrderDetail, work_item.id)
-    to_pick = [line for line in lines if line.kind != LINE_AT_PICKUP]
+    supply = [line for line in lines if line.service_type_id is None]
+    to_pick = [line for line in supply if line.kind != LINE_AT_PICKUP]
     return {
         "event": portfolio.event_cycle.code,
         "department": portfolio.department.name,
@@ -52,8 +53,8 @@ def kickoff_fields(work_item: WorkItem, lines: list[PickLine]) -> dict:
         "pickup": detail.pickup_time if detail else None,
         "line_count": len(to_pick),
         "item_count": sum(line.needed for line in to_pick),
-        "at_pickup_count": len(lines) - len(to_pick),
-        "printer_count": 0,
+        "at_pickup_count": len(supply) - len(to_pick),
+        "printer_count": sum(line.needed for line in lines if line.service_type_id is not None),
     }
 
 
@@ -116,9 +117,17 @@ def _plural(count: int, word: str) -> str:
 
 
 def printer_rooms(tote: InvPickTote) -> list[str]:
-    """Return the rooms of the printers picked into this tote, in pick order."""
-    # Only Supply lines are picked into totes, and a Supply line carries no room.
-    return []
+    """Return the room of each printer picked into this tote, in pick order.
+
+    The room is read live from the TechOps line, so a room change after the
+    label printed makes Finish print the tote again.
+    """
+    lines = (db.session.query(WorkLine)
+             .join(InvPickEntry, InvPickEntry.work_line_id == WorkLine.id)
+             .join(TechOpsLineDetail, TechOpsLineDetail.work_line_id == WorkLine.id)
+             .filter(InvPickEntry.tote_id == tote.id)
+             .order_by(InvPickEntry.id).all())
+    return [line_room(line) or NO_ROOM for line in lines]
 
 
 def tote_fields(pick: InvPick, tote: InvPickTote) -> dict:

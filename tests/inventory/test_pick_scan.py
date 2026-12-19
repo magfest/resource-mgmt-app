@@ -39,7 +39,8 @@ def test_label_opens_order_and_changes_nothing(alloc, inv):
     answer = pick_scan(order.public_id.lower(), None, None, PICKER)
     assert answer["order"]["public_id"] == order.public_id
     assert answer["order"]["lines"] == [
-        {"words": "Blue Pen", "needed": 40, "picked": 0, "kind": "COUNTED", "take": []}]
+        {"words": "Blue Pen", "needed": 40, "picked": 0, "kind": "COUNTED", "techops": False,
+         "take": []}]
     assert answer["tote"] is None
     assert pick.last_write_at is None and InvPickTote.query.count() == 0
 

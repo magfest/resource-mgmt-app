@@ -94,7 +94,7 @@ def order_payload(pick: InvPick) -> dict:
         "pickup": detail.pickup_time if detail is not None else None,
         "state": pick_state(pick, lines),
         "lines": [{"words": line.words, "needed": line.needed, "picked": line.picked,
-                   "kind": line.kind,
+                   "kind": line.kind, "techops": line.service_type_id is not None,
                    "take": [unit_code(unit) for unit in _still_to_take(line, picked_ids)]}
                   for line in lines],
     }
@@ -179,7 +179,7 @@ def _item_scan(item: SupplyItem, pick: InvPick | None, tote_code: str | None) ->
     tote = _need_tote(pick, tote_code)
     if item.is_serialized:
         raise InventoryError(SCAN_ASSET_TAG)
-    matches = [line for line in _lines(pick) if line.item.id == item.id]
+    matches = [line for line in _lines(pick) if line.item is not None and line.item.id == item.id]
     if not matches:
         raise InventoryError(NOT_ON_ORDER)
     line = next((line for line in matches if line.short), matches[0])
@@ -259,7 +259,7 @@ def _unreserved_line(lines: list[PickLine], picked_ids: set[int]) -> PickLine:
     """Return the line an unreserved asset fills; a lead's reserved assets keep their slots."""
     for line in lines:
         if line.short - len(_still_to_take(line, picked_ids)) > 0:
-            if line.item.needs_pre_allocation:
+            if line.leads_reserve:
                 raise InventoryError(LEADS_RESERVE)
             return line
     for line in lines:
@@ -272,7 +272,7 @@ def _unreserved_line(lines: list[PickLine], picked_ids: set[int]) -> PickLine:
 def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
                actor: Actor) -> dict:
     tote = _need_tote(pick, tote_code)
-    matches = [line for line in _lines(pick) if line.item.id == unit.item_id]
+    matches = [line for line in _lines(pick) if line.fills(unit)]
     if matches and all(line.kind == LINE_AT_PICKUP for line in matches):
         raise _at_pickup(matches[0])
     line_ids = sorted(line.work_line_id for line in matches if line.kind == LINE_ASSET)

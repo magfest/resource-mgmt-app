@@ -75,7 +75,7 @@
 <table>
   <thead><tr><th>Item</th><th>Short</th></tr></thead>
   <tbody>
-  {% for item, short in shopping %}<tr><td>{{ item.item_name }}</td><td>{{ short }}</td></tr>{% endfor %}
+  {% for name, short in shopping %}<tr><td>{{ name }}</td><td>{{ short }}</td></tr>{% endfor %}
   </tbody>
 </table>
 {% else %}

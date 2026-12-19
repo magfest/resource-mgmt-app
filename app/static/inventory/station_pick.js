@@ -99,7 +99,15 @@
       return;
     }
     box.appendChild(headNode());
-    order.lines.forEach(function (line) { box.appendChild(lineNode(line)); });
+    var techops = false;
+    order.lines.forEach(function (line) {
+      // TechOps printers ride on the main order; they come last, under their own heading.
+      if (line.techops && !techops) {
+        box.appendChild(el('div', 'cnt-section', 'From TechOps request'));
+        techops = true;
+      }
+      box.appendChild(lineNode(line));
+    });
     var foot = el('div', 'cnt-foot');
     foot.appendChild(el('div', 'cnt-sub', toteCode ? MESSAGES.scanThings : MESSAGES.scanTote));
     foot.appendChild(button('Finish picking', 'cnt-submit', finish));

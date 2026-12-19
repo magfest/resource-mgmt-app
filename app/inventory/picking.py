@@ -16,11 +16,14 @@ from app import db
 from app.inventory.codes import normalize_code
 from app.inventory.ledger import InventoryError
 from app.models import (
-    Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
+    Department, EventCycle, TechOpsLineDetail, TechOpsServiceType, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
     InvUnit, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, WorkItem, WorkLine,
     WorkPortfolio, WorkType,
 )
-from app.models.constants import WORK_ITEM_STATUS_FINALIZED
+from app.models.constants import (
+    REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_DRAFT, WORK_ITEM_STATUS_FINALIZED,
+    WORK_LINE_STATUS_APPROVED,
+)
 
 LINE_COUNTED = "COUNTED"
 LINE_ASSET = "ASSET"
@@ -33,18 +36,42 @@ PICK_PARTIAL = "PARTIAL"
 PICK_COMPLETE = "COMPLETE"
 
 REOPENED = "This order was reopened. Ask a Supply admin."
+PRINTER_SERVICE = "PRINTER"
 
 
 @dataclass(frozen=True)
 class PickLine:
-    """One line of an order as a picker sees it. `reserved` holds the units leads reserved."""
+    """One line of an order as a picker sees it. `reserved` holds the units leads reserved.
+
+    A TechOps printer line has no Supply item: `item` is None, and `service_type_id`
+    names the service any filling asset's item must be linked to, as allocation does.
+    """
     work_line_id: int
-    item: SupplyItem
+    item: SupplyItem | None
     words: str
     needed: int
     picked: int
     kind: str
     reserved: tuple[InvUnit, ...]
+    service_type_id: int | None = None
+    service_name: str | None = None
+    room: str | None = None
+
+    @property
+    def what(self) -> str:
+        """The item or service name, for totals across orders."""
+        return self.item.item_name if self.item is not None else self.service_name
+
+    @property
+    def leads_reserve(self) -> bool:
+        # Only items with Needs pre-allocation can fill a TechOps service, so a
+        # printer line always waits for a lead's reservation.
+        return self.item is None or self.item.needs_pre_allocation
+
+    def fills(self, unit: InvUnit) -> bool:
+        if self.service_type_id is not None:
+            return unit.item.techops_service_type_id == self.service_type_id
+        return self.item.id == unit.item_id
 
     @property
     def short(self) -> int:
@@ -82,24 +109,92 @@ def _reserved_by_line(line_ids: list[int]) -> dict[int, list[InvUnit]]:
 
 
 def order_lines(work_item: WorkItem, pick: InvPick | None) -> list[PickLine]:
-    """Return the order's live Supply lines with an approved quantity, in line order."""
-    lines = (db.session.query(WorkLine)
-             .join(SupplyOrderLineDetail, SupplyOrderLineDetail.work_line_id == WorkLine.id)
-             .options(joinedload(WorkLine.supply_detail).joinedload(SupplyOrderLineDetail.item))
-             .filter(WorkLine.work_item_id == work_item.id,
-                     SupplyOrderLineDetail.removed_at.is_(None),
-                     SupplyOrderLineDetail.quantity_approved > 0)
-             .order_by(WorkLine.line_number).all())
+    """Return the order's live Supply lines with an approved quantity, in line order.
+
+    A main order adds the department's approved TechOps printer lines after them.
+    """
+    supply = (db.session.query(WorkLine)
+              .join(SupplyOrderLineDetail, SupplyOrderLineDetail.work_line_id == WorkLine.id)
+              .options(joinedload(WorkLine.supply_detail).joinedload(SupplyOrderLineDetail.item))
+              .filter(WorkLine.work_item_id == work_item.id,
+                      SupplyOrderLineDetail.removed_at.is_(None),
+                      SupplyOrderLineDetail.quantity_approved > 0)
+              .order_by(WorkLine.line_number).all())
+    printers = []
+    if work_item.request_kind == REQUEST_KIND_PRIMARY:
+        portfolio = db.session.get(WorkPortfolio, work_item.portfolio_id)
+        printers = _printer_work_lines(portfolio.event_cycle_id, portfolio.department_id)
     picked = _picked_by_line(pick)
-    reserved = _reserved_by_line([line.id for line in lines])
-    return [
+    reserved = _reserved_by_line([line.id for line in supply + printers])
+    out = [
         PickLine(work_line_id=line.id, item=line.supply_detail.item,
                  words=line.supply_detail.item.item_name,
                  needed=line.supply_detail.quantity_approved,
                  picked=picked.get(line.id, 0), kind=_kind(line.supply_detail.item),
                  reserved=tuple(reserved.get(line.id, ())))
-        for line in lines
+        for line in supply
     ]
+    return out + _printer_pick_lines(printers, picked, reserved)
+
+
+def _printer_work_lines(event_cycle_id: int, department_id: int) -> list[WorkLine]:
+    """The department's approved TechOps printer lines for the event, oldest first."""
+    return (db.session.query(WorkLine)
+            .join(WorkItem, WorkItem.id == WorkLine.work_item_id)
+            .join(WorkPortfolio, WorkPortfolio.id == WorkItem.portfolio_id)
+            .join(TechOpsLineDetail, TechOpsLineDetail.work_line_id == WorkLine.id)
+            .join(TechOpsServiceType, TechOpsServiceType.id == TechOpsLineDetail.service_type_id)
+            .options(joinedload(WorkLine.techops_detail))
+            .filter(WorkPortfolio.event_cycle_id == event_cycle_id,
+                    WorkPortfolio.department_id == department_id,
+                    WorkPortfolio.is_archived.is_(False),
+                    WorkItem.is_archived.is_(False),
+                    WorkItem.status != WORK_ITEM_STATUS_DRAFT,
+                    WorkLine.status == WORK_LINE_STATUS_APPROVED,
+                    TechOpsServiceType.code == PRINTER_SERVICE)
+            .order_by(WorkItem.id, WorkLine.line_number).all())
+
+
+def _printer_pick_lines(lines: list[WorkLine], picked: dict[int, int],
+                        reserved: dict[int, list[InvUnit]]) -> list[PickLine]:
+    out = []
+    for line in lines:
+        detail = line.techops_detail
+        room = line_room(line)
+        name = detail.service_type.name
+        out.append(PickLine(
+            work_line_id=line.id, item=None, words=f"{name} · {room}" if room else name,
+            needed=detail.quantity or 1, picked=picked.get(line.id, 0), kind=LINE_ASSET,
+            reserved=tuple(reserved.get(line.id, ())), service_type_id=detail.service_type_id,
+            service_name=name, room=room))
+    return out
+
+
+def printer_lines(event_cycle_id: int, department_id: int,
+                  pick: InvPick | None = None) -> list[PickLine]:
+    """Return a department's approved TechOps printer lines as pick lines, read live."""
+    lines = _printer_work_lines(event_cycle_id, department_id)
+    return _printer_pick_lines(lines, _picked_by_line(pick),
+                               _reserved_by_line([line.id for line in lines]))
+
+
+def line_room(line: WorkLine) -> str | None:
+    """Name the room a TechOps line is installed in: the event's name for it, else its own.
+
+    A line with no room falls back to the department's own location text.
+    """
+    detail = line.techops_detail
+    if detail is None:
+        return None
+    if detail.space_id is not None:
+        # Imported here: app/inventory/* must not import app.routes.* at module level.
+        from app.routes.spaces.queries import spaces_for_department
+        portfolio = line.work_item.portfolio
+        names = {e["space"].id: e["display_name"]
+                 for e in spaces_for_department(portfolio.department_id,
+                                                portfolio.event_cycle_id)}
+        return names.get(detail.space_id) or detail.space.name
+    return (detail.location or "").strip() or None
 
 
 def _has_rows(model, pick: InvPick) -> bool:
@@ -243,19 +338,17 @@ def pick_overview(event: EventCycle) -> list[OrderRow]:
     return out
 
 
-def shopping_list(rows: list[OrderRow]) -> list[tuple[SupplyItem, int]]:
+def shopping_list(rows: list[OrderRow]) -> list[tuple[str, int]]:
     """Total what started orders still lack, per item, largest first, from pick_overview rows.
 
     Only In progress and Partial orders count: an order no one has started is
     not yet known to be short, and a complete one lacks nothing.
     """
-    totals: dict[int, list] = {}
+    totals: dict[str, int] = {}
     for row in rows:
         if row.state not in (PICK_IN_PROGRESS, PICK_PARTIAL):
             continue
         for line in row.lines:
             if line.short:
-                entry = totals.setdefault(line.item.id, [line.item, 0])
-                entry[1] += line.short
-    return sorted(((item, short) for item, short in totals.values()),
-                  key=lambda pair: (-pair[1], pair[0].item_name.casefold()))
+                totals[line.what] = totals.get(line.what, 0) + line.short
+    return sorted(totals.items(), key=lambda pair: (-pair[1], pair[0].casefold()))

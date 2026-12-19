@@ -82,7 +82,9 @@ require(process.env.PICK_JS);
 
 const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup: null,
   state: 'IN_PROGRESS', lines: [{words: 'Blue Pen', needed: 40, picked: 15, kind: 'COUNTED',
-  take: []}, {words: 'Whiteboard', needed: 1, picked: 0, kind: 'AT_PICKUP', take: []}]};
+  take: []}, {words: 'Whiteboard', needed: 1, picked: 0, kind: 'AT_PICKUP', take: []},
+  {words: 'Printer · Room 301', needed: 1, picked: 0, kind: 'ASSET', take: ['U-00412'],
+  techops: true}]};
 
 (async () => {
   let p = onScan('TST27-ALPHA-SUP-1');
@@ -92,6 +94,10 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   await p;
   assert.ok(texts(panel).includes('Scan a tote.'));
   assert.ok(texts(panel).includes('15 / 40') && texts(panel).includes('at pickup'));
+  const shown = texts(panel);
+  assert.ok(shown.indexOf('From TechOps request') === shown.indexOf('Printer · Room 301') - 3,
+    'the heading sits just above the printer row');
+  assert.ok(shown.includes('take U-00412'));
 
   p = onScan('C-0050');
   await tick();

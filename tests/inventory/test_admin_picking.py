@@ -80,5 +80,5 @@ def test_shopping_list_includes_in_progress_and_partial_only(alloc, inv, sheet_r
     overview = pick_overview(alloc.event)
     assert sorted(row.state for row in overview) == [
         "COMPLETE", PICK_IN_PROGRESS, "NO_PICK", PICK_PARTIAL]
-    assert [(item.item_name, short) for item, short in shopping_list(overview)] == [
+    assert shopping_list(overview) == [
         ("Blue Pen", 31), ("Laptop", 2)]
