@@ -17,7 +17,7 @@ from app.inventory.pick_labels import (
     kickoff_count, print_kickoff_labels, print_printer_only, reprint_kickoff,
 )
 from app.inventory.picking import (
-    PICK_COMPLETE, PICK_IN_PROGRESS, PICK_LABEL, PICK_NONE, PICK_PARTIAL, pick_overview,
+    PICK_STATE_WORDS, pick_overview,
     no_barcode_items, pick_lines, pick_state, pickable_order, pool_check, printer_only_rows,
     shopping_list,
 )
@@ -31,9 +31,7 @@ from .helpers import (
     require_picking_reader, require_supply_admin,
 )
 
-STATE_WORDS = {PICK_NONE: "No pick", PICK_LABEL: "Label printed",
-               PICK_IN_PROGRESS: "In progress", PICK_PARTIAL: "Partial",
-               PICK_COMPLETE: "Complete"}
+STATE_WORDS = PICK_STATE_WORDS
 COUNT_CHANGED = "The number changed. Check it and press again."
 _TOKEN_MAX = 32
 
@@ -114,6 +112,11 @@ def picking_reprint(work_item_id: int):
         return _back(event_id)
     db.session.commit()
     flash(f"Kickoff label for {work_item.public_id} queued.", "success")
+    if request.form.get("from_order"):
+        portfolio = work_item.portfolio
+        return redirect(url_for("work.supply_order_detail",
+                                event=portfolio.event_cycle.code,
+                                dept=portfolio.department.code, public_id=work_item.public_id))
     return _back(event_id)
 
 

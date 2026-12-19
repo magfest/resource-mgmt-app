@@ -35,6 +35,10 @@ PICK_IN_PROGRESS = "IN_PROGRESS"
 PICK_PARTIAL = "PARTIAL"
 PICK_COMPLETE = "COMPLETE"
 
+PICK_STATE_WORDS = {PICK_NONE: "No pick", PICK_LABEL: "Label printed",
+                    PICK_IN_PROGRESS: "In progress", PICK_PARTIAL: "Partial",
+                    PICK_COMPLETE: "Complete"}
+
 REOPENED = "This order was reopened. Ask a Supply admin."
 RIDES_ON = "These printers ride on {public_id} now. Scan that label."
 PRINTER_SERVICE = "PRINTER"

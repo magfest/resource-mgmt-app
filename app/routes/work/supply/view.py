@@ -7,6 +7,8 @@ log macro (SUBMIT-event snapshots render a cost via format_currency); the
 audit section only renders when can_view_audit is true, so requesters
 never see it.
 """
+import secrets
+
 from flask import abort, redirect, render_template, url_for
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -24,6 +26,9 @@ from app.models import (
     WORK_ITEM_STATUS_FINALIZED,
     WORK_ITEM_STATUS_SUBMITTED,
 )
+from app.inventory.picking import PICK_STATE_WORDS, order_lines, pick_state, printer_lines
+from app.models import InvPick
+from app.models.constants import REQUEST_KIND_PRIMARY
 from app.routes import get_user_ctx
 from .. import work_bp
 from ..helpers import (
@@ -161,6 +166,18 @@ def supply_order_detail(event: str, dept: str, public_id: str):
         if label:
             quantity_labels[line.line_number] = label
 
+    # A main order shows the department's approved TechOps printers, which
+    # ride with its pickup.
+    techops_printers = []
+    if work_item.request_kind == REQUEST_KIND_PRIMARY:
+        techops_printers = printer_lines(ctx.event_cycle.id, ctx.department.id)
+    pickable = (work_item.status == WORK_ITEM_STATUS_FINALIZED
+                and not is_order_closed(work_item))
+    pick_state_word = None
+    if is_supply_admin and pickable:
+        pick = InvPick.query.filter_by(work_item_id=work_item.id).first()
+        pick_state_word = PICK_STATE_WORDS[pick_state(pick, order_lines(work_item, pick))]
+
     # The department reads why an admin changed or added a line.
     admin_change_notes, admin_add_notes = admin_line_notes(lines)
 
@@ -202,6 +219,11 @@ def supply_order_detail(event: str, dept: str, public_id: str):
         # Only a closed order differs from the stored status; others show as before.
         display_status="CLOSED" if is_order_closed(work_item) else work_item.status,
         can_admin_edit_lines=can_admin_edit_lines,
+        techops_printers=techops_printers,
+        pick_state_word=pick_state_word,
+        can_reprint_kickoff=is_supply_admin and pickable,
+        # One page load queues at most one kickoff label; see inventory.picking_reprint.
+        page_token=secrets.token_hex(8),
         kickback_editable_line_numbers=kickback_editable_line_numbers,
         submit_errors=submit_errors,
         friendly_status=friendly_status,
