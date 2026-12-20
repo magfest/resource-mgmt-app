@@ -42,6 +42,9 @@ LEADS_RESERVE = "Ask a lead to reserve these first."
 UNKNOWN_SCAN = "Not an order, tote, item or asset tag."
 TWO_ITEMS = "Two items share that barcode. Ask a Supply admin."
 TOTE_RACE = "Someone added that tote just now. Scan it again."
+# Counts over 5 open the pad empty, so the picker types what they counted; small counts keep
+# the one-tap OK, which is where the speed is.
+PREFILL_UP_TO = 5
 
 
 def _find_pick(code: str | None) -> InvPick | None:
@@ -196,10 +199,11 @@ def _item_scan(item: SupplyItem, pick: InvPick | None, tote_code: str | None) ->
     if not line.short:
         raise _full(line)
     code = tote.container.label_code
-    return _answer(pick, code, f"How many {line.words} went into {code}?",
+    return _answer(pick, code, f"How many {line.words} with {code}?",
                    prompt={"work_line_id": line.work_line_id, "item": line.words,
                            "needed": line.needed, "picked": line.picked,
-                           "remaining": line.short})
+                           "remaining": line.short,
+                           "start": line.short if line.short <= PREFILL_UP_TO else None})
 
 
 def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: int,
@@ -226,7 +230,7 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     if not line.short:
         raise _full(line)
     if quantity > line.short:
-        raise InventoryError(f"Only {line.short} left to pick for {line.words}.")
+        raise InventoryError(over_remaining(line.short))
     db.session.add(InvPickEntry(
         pick_id=pick.id, tote_id=tote.id, work_line_id=line.work_line_id,
         item_id=line.item.id, quantity=quantity, performed_by_user_id=actor.user_id,
@@ -237,6 +241,11 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     return _answer(pick, code, f"{quantity} {line.words} into {code}. "
                                f"{line.picked + quantity} of {line.needed}.",
                    undo_name=f"{quantity} {line.words}")
+
+
+def over_remaining(left: int) -> str:
+    """Refuse a count above what is left. The station builds the same words before sending."""
+    return f"Only {left} left. If you put in more, take the extras out."
 
 
 def _failed_check(unit: InvUnit) -> bool:

@@ -10,7 +10,8 @@
     scanNext: 'Scan the next order label or a tote.',
     scanTote: 'Scan a tote.',
     scanThings: 'Scan a tote, item or tag.',
-    failed: 'That scan failed. Scan it again.'
+    failed: 'That scan failed. Scan it again.',
+    padOpen: 'Press OK or Cancel first.'
   };
 
   // Runs steps one at a time in call order, so a tap during a scan waits for it.
@@ -42,8 +43,19 @@
     return parts.join(' \u00b7 ');
   }
 
+  function padLines(prompt, toteCode) {
+    return [prompt.item,
+            'Needed ' + prompt.needed + ', picked ' + prompt.picked + ', ' + prompt.remaining + ' left.',
+            'How many with ' + toteCode + '?'];
+  }
+
+  // Matches over_remaining in pick_scan.py, which refuses the same count on the server.
+  function overText(left) {
+    return 'Only ' + left + ' left. If you put in more, take the extras out.';
+  }
+
   var pure = {MESSAGES: MESSAGES, createGate: createGate, lineCount: lineCount,
-              takeText: takeText};
+              takeText: takeText, padLines: padLines, overText: overText};
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
   if (typeof document === 'undefined') { return; }
 
@@ -56,6 +68,7 @@
   var pickCode = null;  // the open order's code, or null
   var toteCode = null;  // the active tote's code, or null
   var finished = false; // a Finish just closed the order
+  var padOpen = false;  // the quantity pad is drawn; a scan now would throw it away
   var gate = createGate();
 
   function el(tag, className, text) {
@@ -148,18 +161,24 @@
         .then(function (answer) {
           if (answer.need_name || answer.fatal || !answer.ok) { return; }
           take(answer);
-          render();
+          if (!padOpen) { render(); }
         });
     }).catch(function () { fail(MESSAGES.failed); });
   }
 
   function askQuantity(prompt) {
-    S.numberPad({start: prompt.remaining, allowAbout: false,
-                 lines: [prompt.item, 'Needed ' + prompt.needed + ', picked ' + prompt.picked + '.',
-                         'How many went into ' + toteCode + '?']}, function (answer) {
-      if (!answer) { render(); refocus(); return; }
-      count(prompt.work_line_id, answer.quantity);
-    });
+    padOpen = true;
+    S.numberPad({start: prompt.start, allowAbout: false, lines: padLines(prompt, toteCode)},
+      function (answer) {
+        // Too many keeps the pad up, so the picker fixes the number without rescanning.
+        if (answer && answer.quantity > prompt.remaining) {
+          fail(overText(prompt.remaining));
+          return;
+        }
+        padOpen = false;
+        if (!answer) { render(); refocus(); return; }
+        count(prompt.work_line_id, answer.quantity);
+      });
   }
 
   function count(workLineId, quantity) {
@@ -208,6 +227,10 @@
   }
 
   function onScan(code) {
+    if (padOpen) {
+      fail(MESSAGES.padOpen);
+      return Promise.resolve({ok: false});
+    }
     return gate.run(function () {
       return S.write(cfg.scanUrl, {code: code, pick_code: pickCode, tote_code: toteCode})
         .then(answered);

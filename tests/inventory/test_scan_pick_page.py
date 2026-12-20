@@ -69,11 +69,12 @@ let held = false;
 let onScan;
 let padOpts = null;
 let padCb = null;
+let lastMsg = '';
 globalThis.InvScan = {
   start: (cfg) => { onScan = cfg.onScan; },
   holdLeave: () => { held = true; }, onActivity: () => {},
   offerUndo: (spec) => undos.push(spec),
-  setFlagSubject: () => {}, feedback() {}, showMessage() {},
+  setFlagSubject: () => {}, feedback() {}, showMessage(text) { lastMsg = text; },
   numberPad: (opts, cb) => { padOpts = opts; padCb = cb; },
   write: (path, body) => new Promise((resolve) => writes.push({path, body, resolve}))
 };
@@ -112,7 +113,17 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   writes[2].resolve({ok: true, message: 'How many?', order: ORDER, tote: 'C-0050',
     prompt: {work_line_id: 7, item: 'Blue Pen', needed: 40, picked: 15, remaining: 25}});
   assert.deepEqual(await p, {ok: false});
-  assert.equal(padOpts.start, 25);
+  assert.equal(padOpts.start, null, 'a count over 5 opens empty');
+  assert.deepEqual(padOpts.lines, ['Blue Pen', 'Needed 40, picked 15, 25 left.', 'How many with C-0050?']);
+  const before = writes.length;
+  assert.deepEqual(await onScan('PEN-999'), {ok: false});
+  assert.equal(writes.length, before, 'a scan while the pad is open posts nothing');
+  assert.equal(lastMsg, 'Press OK or Cancel first.');
+  padCb({quantity: 30, entered: 30, packs: false, about: false});
+  await tick();
+  assert.equal(writes.length, before, 'too many posts nothing');
+  assert.equal(lastMsg, 'Only 25 left. If you put in more, take the extras out.');
+  assert.deepEqual(await onScan('PEN-999'), {ok: false}, 'the pad is still open');
   padCb({quantity: 25, entered: 25, packs: false, about: false});
   await tick();
   assert.equal(writes[3].path, '/count');
@@ -166,6 +177,9 @@ assert.equal(pick.takeText({take: [], untagged: 1}), '1 untagged unit: tag it fi
 assert.equal(pick.takeText({take: ['U-1'], untagged: 2}),
   'take U-1 \u00b7 2 untagged units: tag them first');
 assert.equal(pick.takeText({take: [], untagged: 0}), '');
+assert.deepEqual(pick.padLines({item: 'Gloves', needed: 246, picked: 150, remaining: 96}, 'C-0050'),
+  ['Gloves', 'Needed 246, picked 150, 96 left.', 'How many with C-0050?']);
+assert.equal(pick.overText(36), 'Only 36 left. If you put in more, take the extras out.');
 console.log('pure ok');
 """
 

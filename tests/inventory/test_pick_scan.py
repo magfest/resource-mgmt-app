@@ -107,9 +107,22 @@ def test_counted_prompt_offers_remaining(alloc, inv):
     line_id = _lines(order)[0].id
     answer = pick_scan("PEN-123", pick.code, code, PICKER)
     assert answer["prompt"] == {"work_line_id": line_id, "item": "Blue Pen",
-                                "needed": 40, "picked": 0, "remaining": 40}
+                                "needed": 40, "picked": 0, "remaining": 40, "start": None}
     pick_counted(pick.code, code, line_id, 15, PICKER)
     assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["remaining"] == 25
+
+
+def test_counted_prompt_prefills_only_small_counts(alloc, inv):
+    inv.pens.barcode = "PEN-123"
+    order, pick, tote = _open(alloc, inv, [(inv.pens, 19)])
+    code = _active(pick, tote)
+    line_id = _lines(order)[0].id
+    pick_counted(pick.code, code, line_id, 3, PICKER)
+    assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["start"] is None
+    pick_counted(pick.code, code, line_id, 11, PICKER)
+    assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["start"] == 5
+    pick_counted(pick.code, code, line_id, 2, PICKER)
+    assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["start"] == 3
 
 
 def test_counted_over_remaining_is_refused(alloc, inv):
@@ -117,7 +130,8 @@ def test_counted_over_remaining_is_refused(alloc, inv):
     code = _active(pick, tote)
     line_id = _lines(order)[0].id
     pick_counted(pick.code, code, line_id, 30, PICKER)
-    with pytest.raises(InventoryError, match="10"):
+    with pytest.raises(InventoryError,
+                       match=r"^Only 10 left\. If you put in more, take the extras out\.$"):
         pick_counted(pick.code, code, line_id, 11, PICKER)
     with pytest.raises(InventoryError, match="whole number"):
         pick_counted(pick.code, code, line_id, 0, PICKER)
