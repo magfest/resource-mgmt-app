@@ -21,8 +21,8 @@ from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
 from app.inventory.moves import NOTHING_ATTACHED, TWO_ASSETS, WHOLE_QUANTITY
 from app.inventory.pick_labels import finish_pick
 from app.inventory.picking import (
-    LINE_ASSET, LINE_PLACEHOLDER, NOT_PICKED_KINDS, RIDES_ON, PickLine, mark_written, pick_for,
-    pick_lines, pick_state, pickable_order, printers_main_order,
+    LINE_ASSET, LINE_PLACEHOLDER, NOT_PICKED_KINDS, PICK_IN_PROGRESS, RIDES_ON, PickLine,
+    mark_written, pick_for, pick_lines, pick_state, pickable_order, printers_main_order,
 )
 from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNUSED, resolve,
@@ -35,11 +35,10 @@ from app.models.constants import INV_CONDITION_IN_SERVICE, INV_PREP_FAILED_CHECK
 
 SCAN_ORDER_FIRST = "Scan an order first."
 SCAN_ORDER_OR_TOTE = "Scan an order or tote first."
-SCAN_TOTE_FIRST = "Scan a tote first."
 SCAN_ASSET_TAG = "Scan the asset tag."
-NOT_ON_ORDER = "Not on this order."
 LEADS_RESERVE = "Ask a lead to reserve these first."
 UNKNOWN_SCAN = "Not an order, tote, item or asset tag."
+MAKER_BARCODE = "That's the maker's barcode. Scan the I- label."
 TWO_ITEMS = "Two items share that barcode. Ask a Supply admin."
 TOTE_RACE = "Someone added that tote just now. Scan it again."
 # Counts over 5 open the pad empty, so the picker types what they counted; small counts keep
@@ -123,13 +122,35 @@ def _active_tote(pick: InvPick, tote_code: str | None) -> InvPickTote | None:
             .first())
 
 
+def _not_on(pick: InvPick) -> InventoryError:
+    return InventoryError(f"Not on {pick.code}.")
+
+
+def _looks_like_upc(code: str | None) -> bool:
+    """True for a bare UPC, EAN or GTIN: 8, 12, 13 or 14 digits."""
+    code = (code or "").strip()
+    return code.isdigit() and len(code) in (8, 12, 13, 14)
+
+
+def _still_open(pick: InvPick) -> bool:
+    """True while someone has picked into the order and not finished it since."""
+    return pick_state(pick, _lines(pick)) == PICK_IN_PROGRESS
+
+
+def _switched(new: InvPick, old: InvPick | None, tote_part: str) -> str:
+    """Name the order left open when a scan moves the page to another order."""
+    if old is None or old.id == new.id or not _still_open(old):
+        return f"{new.code} open. {tote_part}"
+    return f"Switched to {new.code}. {tote_part} {old.code} is still open."
+
+
 def _need_tote(pick: InvPick | None, tote_code: str | None) -> InvPickTote:
     if pick is None:
         raise InventoryError(SCAN_ORDER_OR_TOTE)
     _checked(pick)
     tote = _active_tote(pick, tote_code)
     if tote is None:
-        raise InventoryError(SCAN_TOTE_FIRST)
+        raise InventoryError(f"{pick.code} is open. Scan a tote for it.")
     return tote
 
 
@@ -143,13 +164,19 @@ def _at_pickup(line: PickLine) -> InventoryError:
     return InventoryError(f"{line.words} is taken at pickup.")
 
 
+def _only_tote(pick: InvPick) -> InvPickTote | None:
+    totes = db.session.query(InvPickTote).filter_by(pick_id=pick.id).limit(2).all()
+    return totes[0] if len(totes) == 1 else None
+
+
 def _opened(pick: InvPick, pick_code: str | None, tote_code: str | None) -> dict:
-    # Scanning the open order's own label again keeps its active tote.
-    tote = _active_tote(pick, tote_code) if _find_pick(pick_code) is pick else None
+    # The open order's own label keeps its active tote; any other order with one tote gets it.
+    previous = _find_pick(pick_code)
+    tote = _active_tote(pick, tote_code) if previous is pick else _only_tote(pick)
     if tote is None:
-        return _answer(pick, None, f"{pick.code} open. Scan a tote.")
+        return _answer(pick, None, _switched(pick, previous, "Scan a tote."))
     code = tote.container.label_code
-    return _answer(pick, code, f"{pick.code} open. Tote {code} active.")
+    return _answer(pick, code, _switched(pick, previous, f"Tote {code} active."))
 
 
 def _tote_scan(container: InvContainer, pick: InvPick | None, actor: Actor) -> dict:
@@ -170,7 +197,11 @@ def _tote_scan(container: InvContainer, pick: InvPick | None, actor: Actor) -> d
     row = (db.session.query(InvPickTote)
            .filter_by(event_cycle_id=pick.event_cycle_id, container_id=container.id).first())
     if row is not None and row.pick_id != pick.id:
-        raise InventoryError(f"{code} is on order {row.pick.code}. Use another tote.")
+        owner = _checked(row.pick)
+        message = f"Switched to {owner.code}. Tote {code} active."
+        if _still_open(pick):
+            message += f" {pick.code} is still open."
+        return _answer(owner, code, message)
     _checked(pick)
     if row is not None:
         return _answer(pick, code, f"Tote {code} active.")
@@ -192,7 +223,7 @@ def _item_scan(item: SupplyItem, pick: InvPick | None, tote_code: str | None) ->
         raise InventoryError(SCAN_ASSET_TAG)
     matches = [line for line in _lines(pick) if line.item is not None and line.item.id == item.id]
     if not matches:
-        raise InventoryError(NOT_ON_ORDER)
+        raise _not_on(pick)
     line = next((line for line in matches if line.short), matches[0])
     if line.kind in NOT_PICKED_KINDS:
         raise _at_pickup(line)
@@ -222,7 +253,7 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     line_lock_query(work_line_id).one_or_none()
     line = next((line for line in _lines(pick) if line.work_line_id == work_line_id), None)
     if line is None:
-        raise InventoryError(NOT_ON_ORDER)
+        raise _not_on(pick)
     if line.kind in NOT_PICKED_KINDS:
         raise _at_pickup(line)
     if line.kind == LINE_ASSET:
@@ -238,7 +269,7 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     mark_written(pick)
     db.session.flush()
     code = tote.container.label_code
-    return _answer(pick, code, f"{quantity} {line.words} into {code}. "
+    return _answer(pick, code, f"{quantity} {line.words} with {code}. "
                                f"{line.picked + quantity} of {line.needed}.",
                    undo_name=f"{quantity} {line.words}")
 
@@ -294,7 +325,7 @@ def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
         raise _at_pickup(matches[0])
     line_ids = sorted(line.work_line_id for line in matches if line.kind == LINE_ASSET)
     if not line_ids:
-        raise InventoryError(NOT_ON_ORDER)
+        raise _not_on(pick)
     # Lines first, in id order, then the unit: the order the allocation rules lock in.
     for line_id in line_ids:
         line_lock_query(line_id).one_or_none()
@@ -333,7 +364,7 @@ def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
     mark_written(pick)
     db.session.flush()
     code = tote.container.label_code
-    return _answer(pick, code, f"{unit_phrase(unit)} into {code}. "
+    return _answer(pick, code, f"{unit_phrase(unit)} with {code}. "
                                f"{line.words} {line.picked + 1} of {line.needed}.",
                    undo_name=unit_phrase(unit))
 
@@ -379,4 +410,6 @@ def pick_scan(code: str | None, pick_code: str | None, tote_code: str | None,
         raise InventoryError(TWO_ITEMS)
     if resolution.kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)
+    if _looks_like_upc(code):
+        raise InventoryError(MAKER_BARCODE)
     raise InventoryError(UNKNOWN_SCAN)
