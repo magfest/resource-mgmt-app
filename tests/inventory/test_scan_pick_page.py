@@ -153,3 +153,24 @@ def test_station_script_keeps_only_codes_between_scans(tmp_path):
                             env={**os.environ, "PICK_JS": SCRIPT})
     assert result.returncode == 0, result.stderr
     assert "pick ok" in result.stdout
+
+
+PURE = r"""
+const assert = require('assert');
+const pick = require(process.env.PICK_JS);
+assert.equal(pick.lineCount({kind: 'PLACEHOLDER', picked: 0, needed: 2}), 'not picked');
+assert.equal(pick.lineCount({kind: 'AT_PICKUP', picked: 0, needed: 2}), 'at pickup');
+assert.equal(pick.lineCount({kind: 'COUNTED', picked: 3, needed: 5}), '3 / 5');
+console.log('pure ok');
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_station_helpers(tmp_path):
+    """Runs the station's pure helpers under node, with no DOM."""
+    path = tmp_path / "pick_pure.js"
+    path.write_text(PURE)
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True,
+                            env={**os.environ, "PICK_JS": SCRIPT})
+    assert result.returncode == 0, result.stderr
+    assert "pure ok" in result.stdout

@@ -20,7 +20,7 @@
   <thead><tr><th>What</th><th>Picked</th></tr></thead>
   <tbody>
   {% for line in lines %}
-    <tr><td>{{ line.words }}</td><td>{% if line.kind == 'AT_PICKUP' %}at pickup{% else %}{{ line.picked }} / {{ line.needed }}{% endif %}</td></tr>
+    <tr><td>{{ line.words }}</td><td>{% if line.kind == 'AT_PICKUP' %}at pickup{% elif line.kind == 'PLACEHOLDER' %}not picked{% else %}{{ line.picked }} / {{ line.needed }}{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

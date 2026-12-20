@@ -28,7 +28,9 @@
   }
 
   function lineCount(line) {
-    return line.kind === 'AT_PICKUP' ? 'at pickup' : line.picked + ' / ' + line.needed;
+    if (line.kind === 'AT_PICKUP') { return 'at pickup'; }
+    if (line.kind === 'PLACEHOLDER') { return 'not picked'; }
+    return line.picked + ' / ' + line.needed;
   }
 
   var pure = {MESSAGES: MESSAGES, createGate: createGate, lineCount: lineCount};
@@ -79,7 +81,7 @@
 
   function lineNode(line) {
     var row = el('div', 'cnt-row pk-line');
-    if (line.kind === 'AT_PICKUP') { row.className += ' pk-pickup'; }
+    if (line.kind === 'AT_PICKUP' || line.kind === 'PLACEHOLDER') { row.className += ' pk-pickup'; }
     else if (line.picked >= line.needed) { row.className += ' pk-full'; }
     var top = el('div', 'pk-top');
     top.appendChild(el('span', 'cnt-name', line.words));

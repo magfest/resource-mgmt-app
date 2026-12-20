@@ -21,8 +21,8 @@ from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
 from app.inventory.moves import NOTHING_ATTACHED, TWO_ASSETS, WHOLE_QUANTITY
 from app.inventory.pick_labels import finish_pick
 from app.inventory.picking import (
-    LINE_ASSET, LINE_AT_PICKUP, RIDES_ON, PickLine, mark_written, pick_for, pick_lines,
-    pick_state, pickable_order, printers_main_order,
+    LINE_ASSET, LINE_PLACEHOLDER, NOT_PICKED_KINDS, RIDES_ON, PickLine, mark_written, pick_for,
+    pick_lines, pick_state, pickable_order, printers_main_order,
 )
 from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNUSED, resolve,
@@ -133,6 +133,8 @@ def _full(line: PickLine) -> InventoryError:
 
 
 def _at_pickup(line: PickLine) -> InventoryError:
+    if line.kind == LINE_PLACEHOLDER:
+        return InventoryError(f"{line.words} is not picked here.")
     return InventoryError(f"{line.words} is taken at pickup.")
 
 
@@ -187,7 +189,7 @@ def _item_scan(item: SupplyItem, pick: InvPick | None, tote_code: str | None) ->
     if not matches:
         raise InventoryError(NOT_ON_ORDER)
     line = next((line for line in matches if line.short), matches[0])
-    if line.kind == LINE_AT_PICKUP:
+    if line.kind in NOT_PICKED_KINDS:
         raise _at_pickup(line)
     if not line.short:
         raise _full(line)
@@ -215,7 +217,7 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     line = next((line for line in _lines(pick) if line.work_line_id == work_line_id), None)
     if line is None:
         raise InventoryError(NOT_ON_ORDER)
-    if line.kind == LINE_AT_PICKUP:
+    if line.kind in NOT_PICKED_KINDS:
         raise _at_pickup(line)
     if line.kind == LINE_ASSET:
         raise InventoryError(SCAN_ASSET_TAG)
@@ -277,7 +279,7 @@ def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
                actor: Actor) -> dict:
     tote = _need_tote(pick, tote_code)
     matches = [line for line in _lines(pick) if line.fills(unit)]
-    if matches and all(line.kind == LINE_AT_PICKUP for line in matches):
+    if matches and all(line.kind in NOT_PICKED_KINDS for line in matches):
         raise _at_pickup(matches[0])
     line_ids = sorted(line.work_line_id for line in matches if line.kind == LINE_ASSET)
     if not line_ids:

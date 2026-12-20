@@ -12,8 +12,8 @@ from app import db
 from app.inventory.ledger import Actor, InventoryError
 from app.inventory.pick_zpl import can_encode
 from app.inventory.picking import (
-    LINE_AT_PICKUP, RIDES_ON, PickLine, line_room, open_orders, order_lines, pick_for,
-    pick_lines, pick_state, printer_lines, printer_only_pick_for, printers_main_order,
+    LINE_AT_PICKUP, NOT_PICKED_KINDS, RIDES_ON, PickLine, line_room, open_orders, order_lines,
+    pick_for, pick_lines, pick_state, printer_lines, printer_only_pick_for, printers_main_order,
 )
 from app.inventory.printing import is_sheet, printer_for, request_label
 from app.models import (
@@ -42,11 +42,11 @@ def _require_code(code: str) -> None:
 
 
 def kickoff_fields(work_item: WorkItem, lines: list[PickLine]) -> dict:
-    """Return what a kickoff label prints. Counts leave out lines picked at pickup."""
+    """Return what a kickoff label prints. Counts leave out at-pickup and placeholder lines."""
     portfolio = db.session.get(WorkPortfolio, work_item.portfolio_id)
     detail = db.session.get(SupplyOrderDetail, work_item.id)
     supply = [line for line in lines if line.service_type_id is None]
-    to_pick = [line for line in supply if line.kind != LINE_AT_PICKUP]
+    to_pick = [line for line in supply if line.kind not in NOT_PICKED_KINDS]
     return {
         "event": portfolio.event_cycle.code,
         "department": portfolio.department.name,
@@ -54,7 +54,7 @@ def kickoff_fields(work_item: WorkItem, lines: list[PickLine]) -> dict:
         "pickup": detail.pickup_time if detail else None,
         "line_count": len(to_pick),
         "item_count": sum(line.needed for line in to_pick),
-        "at_pickup_count": len(supply) - len(to_pick),
+        "at_pickup_count": sum(1 for line in supply if line.kind == LINE_AT_PICKUP),
         "printer_count": sum(line.needed for line in lines if line.service_type_id is not None),
     }
 

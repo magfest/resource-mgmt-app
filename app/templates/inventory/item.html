@@ -85,6 +85,8 @@
     <label><input type="checkbox" name="is_popular" value="1" {% if item.is_popular %}checked{% endif %}> Popular (show first)</label>
     <label><input type="checkbox" name="is_limited" value="1" {% if item.is_limited %}checked{% endif %}> Limited availability</label>
     <label><input type="checkbox" name="is_expendable" value="1" {% if item.is_expendable %}checked{% endif %}> Expendable</label>
+    <label><input type="checkbox" name="is_placeholder" value="1" {% if item.is_placeholder %}checked{% endif %}> Placeholder</label>
+    <p class="hint">Rental orders and department-owned gear. Their lines show on a pick but are never short.</p>
     <label>Sort order <input type="number" name="sort_order" value="{{ item.sort_order if item.sort_order is not none else '' }}"></label>
     <label>Internal type <input type="text" name="internal_type" maxlength="32" value="{{ item.internal_type or '' }}"></label>
     <button type="submit" class="btn btn-primary">Save</button>

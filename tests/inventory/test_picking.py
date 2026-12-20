@@ -6,7 +6,7 @@ import pytest
 from app import db
 from app.inventory.ledger import InventoryError
 from app.inventory.picking import (
-    LINE_ASSET, LINE_AT_PICKUP, LINE_COUNTED, PICK_COMPLETE, PICK_IN_PROGRESS, PICK_LABEL,
+    LINE_ASSET, LINE_AT_PICKUP, LINE_COUNTED, LINE_PLACEHOLDER, PICK_COMPLETE, PICK_IN_PROGRESS, PICK_LABEL,
     PICK_NONE, PICK_PARTIAL, mark_written, order_lines, pick_for, pick_state, pickable_order,
     pickup_rank,
 )
@@ -55,6 +55,28 @@ def test_line_kinds_and_at_pickup_is_never_short(alloc, inv):
     assert kinds == {inv.pens.id: (LINE_AT_PICKUP, 0), alloc.tv.id: (LINE_ASSET, 2)}
     inv.pens.pick_at_pickup = False
     assert order_lines(order, None)[0].kind == LINE_COUNTED
+
+
+def test_placeholder_line_is_never_short(alloc, inv):
+    alloc.tv.is_placeholder = True
+    alloc.tv.pick_at_pickup = True
+    order = supply_order(alloc, alloc.alpha, [(alloc.tv, 3), (inv.pens, 40)])
+    pick = pick_for(order)
+    _entry(pick, _tote(inv, pick), _line_for(order, inv.pens), 40)
+    pick.finished_at = T0 + timedelta(seconds=1)
+    lines = order_lines(order, pick)
+    placeholder = next(line for line in lines if line.item.id == alloc.tv.id)
+    assert (placeholder.kind, placeholder.short) == (LINE_PLACEHOLDER, 0)
+    assert pick_state(pick, lines) == PICK_COMPLETE
+
+
+def test_placeholder_with_entries_is_never_short(alloc, inv):
+    order = supply_order(alloc, alloc.alpha, [(inv.pens, 40)])
+    pick = pick_for(order)
+    _entry(pick, _tote(inv, pick), _line_for(order, inv.pens), 1)
+    inv.pens.is_placeholder = True
+    line = order_lines(order, pick)[0]
+    assert (line.kind, line.picked, line.short) == (LINE_PLACEHOLDER, 1, 0)
 
 
 def test_reserved_units_ride_on_their_line(alloc, inv):

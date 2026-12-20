@@ -45,6 +45,16 @@ def test_label_opens_order_and_changes_nothing(alloc, inv):
     assert pick.last_write_at is None and InvPickTote.query.count() == 0
 
 
+def test_placeholder_item_scan_is_refused(alloc, inv):
+    inv.pens.is_placeholder = True
+    order, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
+    code = _active(pick, tote)
+    inv.pens.barcode = "I-0042"
+    db.session.flush()
+    with pytest.raises(InventoryError, match="Blue Pen is not picked here."):
+        pick_scan("I-0042", pick.code, code, PICKER)
+
+
 def test_tote_on_no_order_needs_an_order_first(alloc, inv):
     _open(alloc, inv, [(inv.pens, 40)])
     with pytest.raises(InventoryError, match="Scan an order first"):

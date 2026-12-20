@@ -269,6 +269,17 @@ def test_supply_admin_saves_ordering_fields(client, inv, supply_admin):
     assert resp.headers["Location"].endswith(f"/inv/admin/items/{inv.pens.id}?tab=ordering")
 
 
+def test_supply_admin_marks_an_item_placeholder(client, inv, supply_admin):
+    login(client, "test:supplyadmin")
+    assert "Placeholder" in client.get(
+        f"/inv/admin/items/{inv.pens.id}?tab=ordering").get_data(as_text=True)
+    client.post(f"/inv/admin/items/{inv.pens.id}/ordering", data={"is_placeholder": "1"})
+    assert db.session.get(SupplyItem, inv.pens.id).is_placeholder is True
+    row = (ConfigAuditEvent.query.filter_by(entity_type="supply_item", entity_id=inv.pens.id)
+           .order_by(ConfigAuditEvent.id.desc()).first())
+    assert "is_placeholder" in row.changes_json
+
+
 def test_ordering_rejects_a_bad_unit_cost_and_saves_nothing(client, inv, supply_admin):
     login(client, "test:supplyadmin")
     resp = client.post(f"/inv/admin/items/{inv.pens.id}/ordering",

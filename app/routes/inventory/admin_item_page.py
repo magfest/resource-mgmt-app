@@ -59,6 +59,7 @@ def item_state(item) -> dict:
         "needs_pre_allocation": item.needs_pre_allocation,
         "techops_service_type_id": item.techops_service_type_id,
         "pick_at_pickup": item.pick_at_pickup,
+        "is_placeholder": item.is_placeholder,
     }
 
 
@@ -264,6 +265,7 @@ def save_item_ordering(item_id: int):
     item.is_popular = bool(form.get("is_popular"))
     item.is_limited = bool(form.get("is_limited"))
     item.is_expendable = bool(form.get("is_expendable"))
+    item.is_placeholder = form.get("is_placeholder") == "1"
     item.sort_order = safe_int_or_none(form.get("sort_order"))
     item.internal_type = form.get("internal_type", "").strip() or None
     item.updated_by_user_id = get_user_ctx().user_id

@@ -28,6 +28,9 @@ from app.models.constants import (
 LINE_COUNTED = "COUNTED"
 LINE_ASSET = "ASSET"
 LINE_AT_PICKUP = "AT_PICKUP"
+LINE_PLACEHOLDER = "PLACEHOLDER"
+# Lines a picker never fills: shown on the pick, never short.
+NOT_PICKED_KINDS = (LINE_AT_PICKUP, LINE_PLACEHOLDER)
 
 PICK_NONE = "NO_PICK"
 PICK_LABEL = "LABEL_PRINTED"
@@ -80,13 +83,15 @@ class PickLine:
 
     @property
     def short(self) -> int:
-        """How many are still to pick. An at-pickup line is never short."""
-        if self.kind == LINE_AT_PICKUP:
+        """How many are still to pick. An at-pickup or placeholder line is never short."""
+        if self.kind in NOT_PICKED_KINDS:
             return 0
         return max(self.needed - self.picked, 0)
 
 
 def _kind(item: SupplyItem) -> str:
+    if item.is_placeholder:
+        return LINE_PLACEHOLDER
     if item.pick_at_pickup:
         return LINE_AT_PICKUP
     return LINE_ASSET if item.is_serialized else LINE_COUNTED
