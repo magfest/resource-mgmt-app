@@ -13,6 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from app import db
+from app.inventory.checks import unit_code
 from app.inventory.codes import normalize_code
 from app.inventory.ledger import InventoryError
 from app.models import (
@@ -37,9 +38,12 @@ PICK_LABEL = "LABEL_PRINTED"
 PICK_IN_PROGRESS = "IN_PROGRESS"
 PICK_PARTIAL = "PARTIAL"
 PICK_COMPLETE = "COMPLETE"
+# Finished, and every line still short waits only on reserved assets with no number or tag.
+PICK_NEEDS_TAGGING = "NEEDS_TAGGING"
 
 PICK_STATE_WORDS = {PICK_NONE: "No pick", PICK_LABEL: "Label printed",
                     PICK_IN_PROGRESS: "In progress", PICK_PARTIAL: "Partial",
+                    PICK_NEEDS_TAGGING: "Needs tagging",
                     PICK_COMPLETE: "Complete"}
 
 REOPENED = "This order was reopened. Ask a Supply admin."
@@ -75,6 +79,11 @@ class PickLine:
         # Only items with Needs pre-allocation can fill a TechOps service, so a
         # printer line always waits for a lead's reservation.
         return self.item is None or self.item.needs_pre_allocation
+
+    @property
+    def untagged(self) -> int:
+        """Reserved units with no number or tag; no scan can pick them until someone tags them."""
+        return sum(1 for unit in self.reserved if unit_code(unit) is None)
 
     def fills(self, unit: InvUnit) -> bool:
         if self.service_type_id is not None:
@@ -322,7 +331,11 @@ def pick_state(pick: InvPick | None, lines: list[PickLine]) -> str:
     if pick.finished_at is None or (
             pick.last_write_at is not None and pick.last_write_at > pick.finished_at):
         return PICK_IN_PROGRESS
-    return PICK_PARTIAL if any(line.short for line in lines) else PICK_COMPLETE
+    short = [line for line in lines if line.short]
+    if not short:
+        return PICK_COMPLETE
+    return PICK_NEEDS_TAGGING if all(line.short <= line.untagged for line in short) \
+        else PICK_PARTIAL
 
 
 def pickable_order(code: str | None) -> WorkItem | None:

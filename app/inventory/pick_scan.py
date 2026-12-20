@@ -99,7 +99,9 @@ def order_payload(pick: InvPick) -> dict:
         "state": pick_state(pick, lines),
         "lines": [{"words": line.words, "needed": line.needed, "picked": line.picked,
                    "kind": line.kind, "techops": line.service_type_id is not None,
-                   "take": [unit_code(unit) for unit in _still_to_take(line, picked_ids)]}
+                   "take": [code for code in (unit_code(unit) for unit in
+                                              _still_to_take(line, picked_ids)) if code],
+                   "untagged": line.untagged}
                   for line in lines],
     }
 

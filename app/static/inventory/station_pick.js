@@ -33,7 +33,17 @@
     return line.picked + ' / ' + line.needed;
   }
 
-  var pure = {MESSAGES: MESSAGES, createGate: createGate, lineCount: lineCount};
+  // Reserved assets to take, then any reserved asset that has no number to scan yet.
+  function takeText(line) {
+    var parts = [];
+    if (line.take && line.take.length) { parts.push('take ' + line.take.join(', ')); }
+    if (line.untagged === 1) { parts.push('1 untagged unit: tag it first'); }
+    if (line.untagged > 1) { parts.push(line.untagged + ' untagged units: tag them first'); }
+    return parts.join(' \u00b7 ');
+  }
+
+  var pure = {MESSAGES: MESSAGES, createGate: createGate, lineCount: lineCount,
+              takeText: takeText};
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
   if (typeof document === 'undefined') { return; }
 
@@ -87,7 +97,8 @@
     top.appendChild(el('span', 'cnt-name', line.words));
     top.appendChild(el('span', 'pk-count', lineCount(line)));
     row.appendChild(top);
-    if (line.take.length) { row.appendChild(el('div', 'cnt-note', 'take ' + line.take.join(', '))); }
+    var take = takeText(line);
+    if (take) { row.appendChild(el('div', 'cnt-note', take)); }
     return row;
   }
 

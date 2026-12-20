@@ -161,6 +161,11 @@ const pick = require(process.env.PICK_JS);
 assert.equal(pick.lineCount({kind: 'PLACEHOLDER', picked: 0, needed: 2}), 'not picked');
 assert.equal(pick.lineCount({kind: 'AT_PICKUP', picked: 0, needed: 2}), 'at pickup');
 assert.equal(pick.lineCount({kind: 'COUNTED', picked: 3, needed: 5}), '3 / 5');
+assert.equal(pick.takeText({take: ['U-00412'], untagged: 0}), 'take U-00412');
+assert.equal(pick.takeText({take: [], untagged: 1}), '1 untagged unit: tag it first');
+assert.equal(pick.takeText({take: ['U-1'], untagged: 2}),
+  'take U-1 \u00b7 2 untagged units: tag them first');
+assert.equal(pick.takeText({take: [], untagged: 0}), '');
 console.log('pure ok');
 """
 

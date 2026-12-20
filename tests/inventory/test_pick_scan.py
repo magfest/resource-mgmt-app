@@ -40,7 +40,7 @@ def test_label_opens_order_and_changes_nothing(alloc, inv):
     assert answer["order"]["public_id"] == order.public_id
     assert answer["order"]["lines"] == [
         {"words": "Blue Pen", "needed": 40, "picked": 0, "kind": "COUNTED", "techops": False,
-         "take": []}]
+         "take": [], "untagged": 0}]
     assert answer["tote"] is None
     assert pick.last_write_at is None and InvPickTote.query.count() == 0
 
@@ -255,6 +255,15 @@ def test_stock_counts_never_change(alloc, inv):
     assert stock_quantity(inv.pens, tote) == 0
     assert InvMovement.query.count() == moves_before
     assert InvPickEntry.query.one().from_container_id is None
+
+
+def test_payload_counts_untagged_units(alloc, inv):
+    from app.inventory.ledger import add_unit
+    order, pick, _ = _open(alloc, inv, [(alloc.tv, 1)])
+    unit = add_unit(alloc.tv, None, Actor(user_id="test:invadmin"), [], name="Spare TV")
+    make_allocation(unit, _lines(order)[0])
+    line = order_payload(pick)["lines"][0]
+    assert (line["take"], line["untagged"]) == ([], 1)
 
 
 def test_order_payload_lists_reserved_codes_still_to_take(alloc, inv):

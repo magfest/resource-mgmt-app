@@ -6,7 +6,7 @@ import pytest
 from app import db
 from app.inventory.ledger import InventoryError
 from app.inventory.picking import (
-    LINE_ASSET, LINE_AT_PICKUP, LINE_COUNTED, LINE_PLACEHOLDER, PICK_COMPLETE, PICK_IN_PROGRESS, PICK_LABEL,
+    LINE_ASSET, LINE_AT_PICKUP, LINE_COUNTED, LINE_PLACEHOLDER, PICK_COMPLETE, PICK_NEEDS_TAGGING, PICK_IN_PROGRESS, PICK_LABEL,
     PICK_NONE, PICK_PARTIAL, mark_written, order_lines, pick_for, pick_state, pickable_order,
     pickup_rank,
 )
@@ -84,6 +84,34 @@ def test_reserved_units_ride_on_their_line(alloc, inv):
     unit = make_asset(alloc.tv, "U-0001")
     make_allocation(unit, _line_for(order, alloc.tv))
     assert order_lines(order, None)[0].reserved == (unit,)
+
+
+def _untagged(item):
+    from app.inventory.ledger import Actor, add_unit
+    unit = add_unit(item, None, Actor(user_id="test:invadmin"), [], name="Spare unit")
+    unit.condition = "IN_SERVICE"
+    db.session.flush()
+    return unit
+
+
+def test_untagged_reservation_reads_needs_tagging(alloc, inv):
+    order = supply_order(alloc, alloc.alpha, [(alloc.tv, 1)])
+    make_allocation(_untagged(alloc.tv), _line_for(order, alloc.tv))
+    pick = pick_for(order)
+    _tote(inv, pick)
+    pick.finished_at = datetime.utcnow() + timedelta(seconds=1)
+    lines = order_lines(order, pick)
+    assert lines[0].untagged == 1
+    assert pick_state(pick, lines) == PICK_NEEDS_TAGGING
+
+
+def test_tagged_shortfall_still_reads_partial(alloc, inv):
+    order = supply_order(alloc, alloc.alpha, [(alloc.tv, 2)])
+    make_allocation(_untagged(alloc.tv), _line_for(order, alloc.tv))
+    pick = pick_for(order)
+    _tote(inv, pick)
+    pick.finished_at = datetime.utcnow() + timedelta(seconds=1)
+    assert pick_state(pick, order_lines(order, pick)) == PICK_PARTIAL
 
 
 def test_state_moves_label_to_in_progress_to_partial_to_complete(alloc, inv):
