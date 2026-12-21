@@ -103,7 +103,7 @@ def order_payload(pick: InvPick) -> dict:
                    "kind": line.kind, "techops": line.service_type_id is not None,
                    "take": [code for code in (unit_code(unit) for unit in
                                               _still_to_take(line, picked_ids)) if code],
-                   "untagged": line.untagged}
+                   "untagged": line.untagged, "category": line.category}
                   for line in lines],
     }
 

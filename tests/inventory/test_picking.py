@@ -10,7 +10,7 @@ from app.inventory.picking import (
     PICK_NONE, PICK_PARTIAL, mark_written, order_lines, pick_for, pick_state, pickable_order,
     pickup_rank,
 )
-from app.models import InvPickEntry, InvPickTote, SupplyOrderDetail
+from app.models import InvPickEntry, InvPickTote, SupplyCategory, SupplyItem, SupplyOrderDetail
 from tests.inventory.helpers import make_allocation, make_asset, make_container, supply_order
 
 T0 = datetime(2027, 2, 1, 12, 0)
@@ -55,6 +55,21 @@ def test_line_kinds_and_at_pickup_is_never_short(alloc, inv):
     assert kinds == {inv.pens.id: (LINE_AT_PICKUP, 0), alloc.tv.id: (LINE_ASSET, 2)}
     inv.pens.pick_at_pickup = False
     assert order_lines(order, None)[0].kind == LINE_COUNTED
+
+
+def test_lines_sort_by_category_then_line_number(alloc, inv):
+    paper = SupplyCategory(code="PAPER", name="Paper", is_active=True, sort_order=2)
+    cleaning = SupplyCategory(code="CLEANING", name="Cleaning", is_active=True, sort_order=1)
+    db.session.add_all([paper, cleaning])
+    db.session.flush()
+    copy_paper = SupplyItem(category_id=paper.id, item_name="Copy Paper", unit="ream")
+    wipes = SupplyItem(category_id=cleaning.id, item_name="Wipes", unit="tub")
+    db.session.add_all([copy_paper, wipes])
+    db.session.flush()
+    order = supply_order(alloc, alloc.alpha, [(copy_paper, 2), (wipes, 3), (inv.pens, 40)])
+    lines = order_lines(order, None)
+    assert [line.words for line in lines] == ["Wipes", "Copy Paper", "Blue Pen"]
+    assert [line.category for line in lines] == ["Cleaning", "Paper", "General"]
 
 
 def test_placeholder_line_is_never_short(alloc, inv):

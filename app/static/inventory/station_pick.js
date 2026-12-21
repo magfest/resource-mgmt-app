@@ -125,12 +125,14 @@
       return;
     }
     box.appendChild(headNode());
-    var techops = false;
+    // The server sends Supply lines in category order and TechOps printers last,
+    // so a heading draws whenever the group changes.
+    var group = null;
     order.lines.forEach(function (line) {
-      // TechOps printers ride on the main order; they come last, under their own heading.
-      if (line.techops && !techops) {
-        box.appendChild(el('div', 'cnt-section', 'From TechOps request'));
-        techops = true;
+      var next = line.techops ? 'From TechOps request' : (line.category || 'Other');
+      if (next !== group) {
+        box.appendChild(el('div', 'cnt-section', next));
+        group = next;
       }
       box.appendChild(lineNode(line));
     });

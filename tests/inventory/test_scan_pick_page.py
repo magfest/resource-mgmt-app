@@ -82,10 +82,12 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 require(process.env.PICK_JS);
 
 const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup: null,
-  state: 'IN_PROGRESS', lines: [{words: 'Blue Pen', needed: 40, picked: 15, kind: 'COUNTED',
-  take: []}, {words: 'Whiteboard', needed: 1, picked: 0, kind: 'AT_PICKUP', take: []},
-  {words: 'Printer · Room 301', needed: 1, picked: 0, kind: 'ASSET', take: ['U-00412'],
-  techops: true}]};
+  state: 'IN_PROGRESS', lines: [{words: 'Wipes', needed: 3, picked: 0, kind: 'COUNTED',
+  take: [], category: 'Cleaning'}, {words: 'Mop', needed: 1, picked: 0, kind: 'COUNTED',
+  take: [], category: 'Cleaning'}, {words: 'Blue Pen', needed: 40, picked: 15, kind: 'COUNTED',
+  take: [], category: 'Paper'}, {words: 'Whiteboard', needed: 1, picked: 0, kind: 'AT_PICKUP',
+  take: [], category: 'Paper'}, {words: 'Printer · Room 301', needed: 1, picked: 0,
+  kind: 'ASSET', take: ['U-00412'], techops: true, category: null}]};
 
 (async () => {
   let p = onScan('TST27-ALPHA-SUP-1');
@@ -99,6 +101,12 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   assert.ok(shown.indexOf('From TechOps request') === shown.indexOf('Printer · Room 301') - 3,
     'the heading sits just above the printer row');
   assert.ok(shown.includes('take U-00412'));
+  const heads = all(panel, []).filter((x) => x.className === 'cnt-section').map((x) => x._text);
+  assert.deepEqual(heads, ['Cleaning', 'Paper', 'From TechOps request'],
+    'each category heading draws once, before its lines');
+  assert.ok(shown.indexOf('Cleaning') < shown.indexOf('Wipes')
+    && shown.indexOf('Mop') < shown.indexOf('Paper')
+    && shown.indexOf('Paper') < shown.indexOf('Blue Pen'));
 
   p = onScan('C-0050');
   await tick();

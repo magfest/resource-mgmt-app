@@ -64,7 +64,7 @@ def test_reserved_printer_is_picked_and_an_unreserved_one_waits(alloc, inv):
     answer = pick_scan("U-00001", pick.code, "C-0050", PICKER)
     assert answer["order"]["lines"][1] == {
         "words": "Printer · Room 301", "needed": 1, "picked": 1, "kind": LINE_ASSET,
-        "take": [], "untagged": 0, "techops": True}
+        "take": [], "untagged": 0, "techops": True, "category": None}
 
 
 def test_an_unreserved_printer_line_asks_for_a_lead(alloc, inv):

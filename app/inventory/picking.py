@@ -18,7 +18,7 @@ from app.inventory.codes import normalize_code
 from app.inventory.ledger import InventoryError
 from app.models import (
     Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
-    InvStock, InvUnit, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, TechOpsLineDetail,
+    InvStock, InvUnit, SupplyCategory, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, TechOpsLineDetail,
     TechOpsServiceType, WorkItem, WorkLine, WorkPortfolio, WorkType,
 )
 from app.models.constants import (
@@ -68,6 +68,7 @@ class PickLine:
     service_type_id: int | None = None
     service_name: str | None = None
     room: str | None = None
+    category: str | None = None
 
     @property
     def what(self) -> str:
@@ -128,17 +129,23 @@ def _reserved_by_line(line_ids: list[int]) -> dict[int, list[InvUnit]]:
 
 
 def order_lines(work_item: WorkItem, pick: InvPick | None) -> list[PickLine]:
-    """Return the order's live Supply lines with an approved quantity, in line order.
+    """Return the order's live Supply lines with an approved quantity.
 
-    A main order adds the department's approved TechOps printer lines after them.
+    Lines follow the Supply category order, the order the shelves are walked in,
+    then line number. A main order adds the department's approved TechOps
+    printer lines after them.
     """
     supply = (db.session.query(WorkLine)
               .join(SupplyOrderLineDetail, SupplyOrderLineDetail.work_line_id == WorkLine.id)
-              .options(joinedload(WorkLine.supply_detail).joinedload(SupplyOrderLineDetail.item))
+              .join(SupplyItem, SupplyItem.id == SupplyOrderLineDetail.item_id)
+              .join(SupplyCategory, SupplyCategory.id == SupplyItem.category_id)
+              .options(joinedload(WorkLine.supply_detail).joinedload(SupplyOrderLineDetail.item)
+                       .joinedload(SupplyItem.category))
               .filter(WorkLine.work_item_id == work_item.id,
                       SupplyOrderLineDetail.removed_at.is_(None),
                       SupplyOrderLineDetail.quantity_approved > 0)
-              .order_by(WorkLine.line_number).all())
+              .order_by(func.coalesce(SupplyCategory.sort_order, 1000000), SupplyCategory.name,
+                        WorkLine.line_number).all())
     printers = []
     if work_item.request_kind == REQUEST_KIND_PRIMARY:
         portfolio = db.session.get(WorkPortfolio, work_item.portfolio_id)
@@ -151,7 +158,8 @@ def order_lines(work_item: WorkItem, pick: InvPick | None) -> list[PickLine]:
                  words=line.supply_detail.item.item_name,
                  needed=line.supply_detail.quantity_approved,
                  picked=picked.get(line.id, 0), kind=_kind(line.supply_detail.item),
-                 reserved=tuple(reserved.get(line.id, ())))
+                 reserved=tuple(reserved.get(line.id, ())),
+                 category=line.supply_detail.item.category.name)
         for line in supply
     ]
     return out + _printer_pick_lines(printers, picked, reserved)
