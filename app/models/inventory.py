@@ -254,6 +254,21 @@ class InvDevice(db.Model):
     pin_failures = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     pin_locked_until = db.Column(db.DateTime, nullable=True)
 
+    # The Pick station's open order on this scanner. The same person gets it back after
+    # a timeout or a switch; anyone else is only told which order is open.
+    pick_id = db.Column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        db.ForeignKey("inv_picks.id", name="fk_inv_devices_pick_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    pick_tote_id = db.Column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        db.ForeignKey("inv_pick_totes.id", name="fk_inv_devices_pick_tote_id",
+                      ondelete="SET NULL"),
+        nullable=True,
+    )
+    pick_user_id = db.Column(db.String(64), nullable=True)
+
     home_container = db.relationship("InvContainer")
 
 

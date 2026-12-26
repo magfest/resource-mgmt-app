@@ -7,7 +7,7 @@ is HTTP 200 with `ok: false`.
 from flask import g, jsonify
 
 from app.inventory.ledger import InventoryError
-from app.inventory.pick_scan import pick_counted, pick_finish, pick_scan
+from app.inventory.pick_scan import pick_counted, pick_finish, pick_resume, pick_scan
 from app.models.constants import INV_STATION_PICK
 
 from . import inventory_bp
@@ -66,3 +66,12 @@ def scan_pick_finish():
                            confirm_empty=data.get("confirm_empty") is True)
 
     return jsonify(run_once(data.get("client_request_id"), finish))
+
+
+@inventory_bp.post("/scan/api/pick/resume")
+@api
+def scan_pick_resume():
+    """Give this scanner's open order back to the person who was picking it."""
+    _pick_device()
+    data = _json_body()
+    return jsonify(run_once(data.get("client_request_id"), lambda: pick_resume(scan_actor())))

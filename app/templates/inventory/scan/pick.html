@@ -4,5 +4,6 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='inventory/station_pick.js') }}"
         data-scan-url="{{ url_for('inventory.scan_pick_scan') }}"
         data-count-url="{{ url_for('inventory.scan_pick_count') }}"
-        data-finish-url="{{ url_for('inventory.scan_pick_finish') }}"></script>
+        data-finish-url="{{ url_for('inventory.scan_pick_finish') }}"
+        data-resume-url="{{ url_for('inventory.scan_pick_resume') }}"></script>
 {% endblock %}

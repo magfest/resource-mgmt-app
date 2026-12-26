@@ -21,14 +21,15 @@ from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
 from app.inventory.moves import NOTHING_ATTACHED, TWO_ASSETS, WHOLE_QUANTITY
 from app.inventory.pick_labels import finish_pick
 from app.inventory.picking import (
-    LINE_ASSET, LINE_PLACEHOLDER, NOT_PICKED_KINDS, PICK_IN_PROGRESS, RIDES_ON, PickLine,
+    LINE_ASSET, LINE_PLACEHOLDER, NOT_PICKED_KINDS, PICK_COMPLETE, PICK_IN_PROGRESS,
+    PICK_NEEDS_TAGGING, PICK_PARTIAL, RIDES_ON, PickLine,
     mark_written, pick_for, pick_lines, pick_state, pickable_order, printers_main_order,
 )
 from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNUSED, resolve,
 )
 from app.models import (
-    InvContainer, InvPick, InvPickEntry, InvPickTote, InvUnit, SupplyItem, SupplyOrderDetail,
+    InvContainer, InvDevice, InvPick, InvPickEntry, InvPickTote, InvUnit, SupplyItem, SupplyOrderDetail,
     WorkLine,
 )
 from app.models.constants import INV_CONDITION_IN_SERVICE, INV_PREP_FAILED_CHECK
@@ -247,6 +248,7 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     """
     pick = _find_pick(pick_code)
     tote = _need_tote(pick, tote_code)
+    remember_open(actor, pick, tote_code)
     if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
         raise InventoryError(WHOLE_QUANTITY)
     # The line lock keeps two scanners from each taking the same remainder.
@@ -381,7 +383,10 @@ def pick_finish(pick_code: str | None, actor: Actor, confirm_empty: bool = False
     if pick is None:
         raise InventoryError(SCAN_ORDER_FIRST)
     _checked(pick)
-    return {**finish_pick(pick, actor, confirm_empty), "order": order_payload(pick), "tote": None}
+    answer = finish_pick(pick, actor, confirm_empty)
+    if "confirm" not in answer:
+        remember_open(actor, None, None)
+    return {**answer, "order": order_payload(pick), "tote": None}
 
 
 def pick_scan(code: str | None, pick_code: str | None, tote_code: str | None,
@@ -395,6 +400,14 @@ def pick_scan(code: str | None, pick_code: str | None, tote_code: str | None,
     Raises:
         InventoryError: The scan is refused; nothing was written.
     """
+    answer = _scan(code, pick_code, tote_code, actor)
+    opened = answer["order"]
+    remember_open(actor, _find_pick(opened["public_id"]) if opened else None, answer["tote"])
+    return answer
+
+
+def _scan(code: str | None, pick_code: str | None, tote_code: str | None,
+          actor: Actor) -> dict:
     opened = _order_from_code(code)
     if opened is not None:
         return _opened(opened, pick_code, tote_code)
@@ -415,3 +428,52 @@ def pick_scan(code: str | None, pick_code: str | None, tote_code: str | None,
     if _looks_like_upc(code):
         raise InventoryError(MAKER_BARCODE)
     raise InventoryError(UNKNOWN_SCAN)
+
+
+def _device(actor: Actor) -> InvDevice | None:
+    return db.session.get(InvDevice, actor.device_id) if actor.device_id is not None else None
+
+
+def remember_open(actor: Actor, pick: InvPick | None, tote_code: str | None) -> None:
+    """Record the scanner's open order and active tote, and who is picking it."""
+    device = _device(actor)
+    if device is None:
+        return
+    tote = _active_tote(pick, tote_code) if pick is not None else None
+    device.pick_id = pick.id if pick is not None else None
+    device.pick_tote_id = tote.id if tote is not None else None
+    device.pick_user_id = actor.user_id if pick is not None else None
+
+
+def pick_resume(actor: Actor) -> dict:
+    """Return the scanner's open order to the person who left it, after a timeout or a switch.
+
+    Anyone else is told which order is open but not given it; scanning its tote
+    opens it the usual way. A finished, reopened, closed or deleted order is
+    forgotten.
+    """
+    nothing = {"order": None, "tote": None, "message": None}
+    device = _device(actor)
+    pick = db.session.get(InvPick, device.pick_id) if device and device.pick_id else None
+    if pick is None:
+        if device is not None:
+            remember_open(actor, None, None)
+        return nothing
+    try:
+        _checked(pick)
+    except InventoryError:
+        remember_open(actor, None, None)
+        return nothing
+    if pick_state(pick, _lines(pick)) in (PICK_PARTIAL, PICK_COMPLETE, PICK_NEEDS_TAGGING):
+        remember_open(actor, None, None)
+        return nothing
+    if device.pick_user_id != actor.user_id:
+        return {**nothing, "message": f"{pick.code} is open. Scan its tote to continue."}
+    # Looked up by id and owner, so a tote removed from the order never comes back,
+    # even where SQLite does not apply ON DELETE SET NULL.
+    tote = db.session.get(InvPickTote, device.pick_tote_id) if device.pick_tote_id else None
+    if tote is None or tote.pick_id != pick.id:
+        device.pick_tote_id = None
+        return _answer(pick, None, f"Back on {pick.code}. Scan a tote.")
+    code = tote.container.label_code
+    return _answer(pick, code, f"Back on {pick.code}. Tote {code} active.")

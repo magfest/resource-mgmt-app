@@ -281,6 +281,19 @@
     });
   }
 
+  // The server remembers this scanner's open order, so a timeout or a switch back to the
+  // same person picks up where they left off. Runs in the gate, ahead of any first scan.
+  function resume() {
+    return gate.run(function () {
+      return S.write(cfg.resumeUrl, {}).then(function (answer) {
+        if (answer.need_name || answer.fatal || !answer.ok) { return; }
+        if (answer.order) { take(answer); render(); }
+        if (answer.message) { S.showMessage(answer.message, 'info'); }
+      });
+    }).catch(function () {});
+  }
+
   S.start({station: 'PICK', onScan: onScan});
   render();
+  resume();
 })(typeof window !== 'undefined' ? window : globalThis);

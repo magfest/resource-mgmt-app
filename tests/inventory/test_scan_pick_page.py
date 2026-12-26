@@ -69,7 +69,8 @@ function texts(n) { return all(n, []).map((x) => x._text); }
 function find(n, label) { return all(n, []).find((x) => x.tag === 'button' && x._text === label); }
 const panel = new Node('div');
 globalThis.document = {
-  currentScript: {dataset: {scanUrl: '/scan', countUrl: '/count', finishUrl: '/finish'}},
+  currentScript: {dataset: {scanUrl: '/scan', countUrl: '/count', finishUrl: '/finish',
+                            resumeUrl: '/resume'}},
   getElementById: (id) => id === 'panel' ? panel : new Node('input'),
   createElement: (t) => new Node(t)
 };
@@ -100,6 +101,11 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   kind: 'ASSET', take: ['U-00412'], techops: true, category: null}]};
 
 (async () => {
+  await tick();
+  const boot = writes.shift();
+  assert.equal(boot.path, '/resume', 'start-up asks for the open order once');
+  boot.resolve({ok: true, order: null, tote: null, message: null});
+  await tick();
   let p = onScan('TST27-ALPHA-SUP-1');
   await tick();
   assert.deepEqual(writes[0].body, {code: 'TST27-ALPHA-SUP-1', pick_code: null, tote_code: null});
@@ -206,6 +212,40 @@ def test_station_script_keeps_only_codes_between_scans(tmp_path):
                             env={**os.environ, "PICK_JS": SCRIPT})
     assert result.returncode == 0, result.stderr
     assert "pick ok" in result.stdout
+
+
+RESUME_TAIL = r"""
+const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup: null,
+  state: 'IN_PROGRESS', lines: [{words: 'Blue Pen', needed: 40, picked: 15, kind: 'COUNTED',
+  take: [], category: 'Paper'}]};
+(async () => {
+  await tick();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, '/resume');
+  writes[0].resolve({ok: true, order: ORDER, tote: 'C-0050',
+    message: 'Back on TST27-ALPHA-SUP-1. Tote C-0050 active.'});
+  await tick();
+  assert.ok(texts(panel).includes('Tote: C-0050 (active)') && texts(panel).includes('Blue Pen'));
+  assert.equal(lastMsg, 'Back on TST27-ALPHA-SUP-1. Tote C-0050 active.');
+  const p = onScan('PEN-123');
+  await tick();
+  assert.deepEqual(writes[1].body,
+    {code: 'PEN-123', pick_code: 'TST27-ALPHA-SUP-1', tote_code: 'C-0050'});
+  console.log('resume ok');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_start_up_draws_the_resumed_order(tmp_path):
+    """Runs the page script's start-up against a stub that answers resume with an order."""
+    path = tmp_path / "pick_resume.js"
+    path.write_text(FLOW.split("const ORDER")[0] + RESUME_TAIL)
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True,
+                            env={**os.environ, "PICK_JS": SCRIPT})
+    assert result.returncode == 0, result.stderr
+    assert "resume ok" in result.stdout
 
 
 PURE = r"""
