@@ -126,11 +126,6 @@ def scan_undo():
     return jsonify(run_once(data.get("client_request_id"), undo))
 
 
-def _first_word(name: str) -> str:
-    words = name.split()
-    return words[0] if words else name
-
-
 def _given(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
@@ -176,8 +171,8 @@ def scan_sign_in():
         clear_pin_failures(device)
         return jsonify(ok=True, already=True, name=name)
     if current is not None and data.get("switch") is not True:
-        return jsonify(ok=False, switch_to=name, switch_first=_first_word(name),
-                       current_first=_first_word(shift_person(current)),
+        # Full names: two volunteers often share a first name.
+        return jsonify(ok=False, switch_to=name, current_name=shift_person(current),
                        message=f"This is {name}'s card.")
     start_shift(device, user.id)
     clear_pin_failures(device)

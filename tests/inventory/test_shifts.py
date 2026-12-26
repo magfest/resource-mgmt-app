@@ -212,7 +212,7 @@ def test_card_mid_shift_asks_before_switching(client, inv):
     start_shift(device, "test:invadmin"); db.session.commit()
     r = client.post(SIGN_IN, json={"card": card}).get_json()
     assert r == {"ok": False, "message": "This is Operator's card.", "switch_to": "Operator",
-                 "switch_first": "Operator", "current_first": "Invadmin"}
+                 "current_name": "Invadmin"}
     assert current_shift(device).user_id == "test:invadmin"
     r = client.post(SIGN_IN, json={"card": card, "switch": True}).get_json()
     assert r["ok"] and current_shift(device).user_id == "test:operator"

@@ -52,8 +52,8 @@
   function switchPromptText(answer, byPin) {
     return {
       text: byPin ? 'Switch to ' + answer.switch_to + '?' : 'This is ' + answer.switch_to + "'s card.",
-      go: 'Switch to ' + answer.switch_first,
-      keep: 'Keep ' + answer.current_first + ' signed in'
+      go: 'Switch to ' + answer.switch_to,
+      keep: 'Keep ' + answer.current_name + ' signed in'
     };
   }
 

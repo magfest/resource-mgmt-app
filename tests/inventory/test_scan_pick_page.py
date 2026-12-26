@@ -26,6 +26,16 @@ def test_pick_device_lands_on_the_pick_page(client, alloc):
         assert name in page.data
 
 
+def test_undo_sits_directly_under_the_message(client, alloc):
+    start_shift(enrolled_client(client, station_code="PICK"), "test:operator")
+    db.session.commit()
+    page = client.get("/inv/scan/pick").data.decode()
+    msg, undo = page.index('id="msg"'), page.index('id="undo-slot"')
+    assert msg < undo < page.index('id="not-saved"') < page.index('id="panel"')
+    between = page[page.index("</p>", msg) + len("</p>"):page.rindex("<", 0, undo)]
+    assert between.strip() == "", "nothing sits between the message and Undo"
+
+
 def test_another_station_is_sent_away(client, alloc):
     enrolled_client(client, station_code="COUNT")
     start_shift(InvDevice.query.one(), "test:operator")
@@ -205,9 +215,9 @@ assert.equal(pick.lineCount({kind: 'PLACEHOLDER', picked: 0, needed: 2}), 'not p
 assert.equal(pick.lineCount({kind: 'AT_PICKUP', picked: 0, needed: 2}), 'at pickup');
 assert.equal(pick.lineCount({kind: 'COUNTED', picked: 3, needed: 5}), '3 / 5');
 assert.equal(pick.takeText({take: ['U-00412'], untagged: 0}), 'take U-00412');
-assert.equal(pick.takeText({take: [], untagged: 1}), '1 untagged unit: tag it first');
+assert.equal(pick.takeText({take: [], untagged: 1}), '1 untagged asset: tag it first');
 assert.equal(pick.takeText({take: ['U-1'], untagged: 2}),
-  'take U-1 \u00b7 2 untagged units: tag them first');
+  'take U-1 \u00b7 2 untagged assets: tag them first');
 assert.equal(pick.takeText({take: [], untagged: 0}), '');
 assert.deepEqual(pick.padLines({item: 'Gloves', needed: 246, picked: 150, remaining: 96}, 'C-0050'),
   ['Gloves', 'Needed 246, picked 150, 96 left.', 'How many with C-0050?']);

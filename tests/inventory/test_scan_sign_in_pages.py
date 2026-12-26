@@ -104,7 +104,7 @@ def test_a_switch_by_pin_replaces_the_shift(client, inv):
     device = enrolled_client(client, station_code="COUNT")
     start_shift(device, "test:operator"); db.session.commit()
     asked = client.post("/inv/scan/api/sign-in", json={"pin": pin}).get_json()
-    assert asked["switch_to"] == "Invadmin" and asked["current_first"] == "Operator"
+    assert asked["switch_to"] == "Invadmin" and asked["current_name"] == "Operator"
     assert client.post("/inv/scan/api/sign-in",
                        json={"pin": pin, "switch": True}).get_json()["ok"] is True
     db.session.rollback()
@@ -123,12 +123,13 @@ assert.strictEqual(isCardCode('OP-ABCDEFGHIJKL'), false);     // I and L are not
 assert.strictEqual(isCardCode('XOP-ABCDEFGHJKMN'), false);
 assert.strictEqual(isCardCode('FEST10001'), false);
 assert.strictEqual(isCardCode(null), false);
-const ask = {switch_to: 'Sam Rivera', switch_first: 'Sam', current_first: 'Alex',
-             message: "This is Sam Rivera's card."};
+// Two people with one first name: the buttons must tell them apart.
+const ask = {switch_to: 'Sam Ortiz', current_name: 'Sam Lee',
+             message: "This is Sam Ortiz's card."};
 assert.deepStrictEqual(switchPromptText(ask, false), {
-  text: "This is Sam Rivera's card.", go: 'Switch to Sam', keep: 'Keep Alex signed in'});
+  text: "This is Sam Ortiz's card.", go: 'Switch to Sam Ortiz', keep: 'Keep Sam Lee signed in'});
 assert.deepStrictEqual(switchPromptText(ask, true), {
-  text: 'Switch to Sam Rivera?', go: 'Switch to Sam', keep: 'Keep Alex signed in'});
+  text: 'Switch to Sam Ortiz?', go: 'Switch to Sam Ortiz', keep: 'Keep Sam Lee signed in'});
 assert.strictEqual(MESSAGES.signedInAlready, 'You are signed in already.');
 assert.strictEqual(MESSAGES.scanCard, 'Scan your sign-in card, or type your PIN.');
 console.log('sign-in ok');
