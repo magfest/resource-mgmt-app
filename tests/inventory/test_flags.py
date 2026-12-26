@@ -78,6 +78,14 @@ def test_flag_needs_exactly_one_subject_and_a_known_reason(inv):
 def test_reason_words_cover_every_reason_and_match_look_up():
     assert set(FLAG_WORDS) == set(INV_FLAG_REASONS)
     assert FLAG_WORDS["UNKNOWN_ITEM"] == "Item not in the system"
+    assert FLAG_WORDS["SHELF_SHORT"] == "Shelf empty or short"
+
+
+def test_shelf_short_reason_is_accepted_at_every_station(inv):
+    shelf = make_container(inv, "L-0001", kind="LOCATION")
+    tote = make_container(inv, "C-0050", kind="BIN")
+    assert raise_flag(ACTOR, "LOOKUP", "SHELF_SHORT", container=shelf).note is None
+    assert raise_flag(ACTOR, "PICK", "SHELF_SHORT", container=tote).reason == "SHELF_SHORT"
 
 
 def test_an_item_an_unused_label_and_an_unknown_code_point_to_the_container(client, inv, device):
@@ -225,9 +233,10 @@ function make(opts) {
 }
 (async () => {
   // A reason list in the agreed order and words.
-  assert.deepStrictEqual(F.REASONS.map(r => r.code), ['WRONG_DATA', 'DAMAGED', 'UNKNOWN_ITEM', 'OTHER']);
+  assert.deepStrictEqual(F.REASONS.map(r => r.code),
+    ['WRONG_DATA', 'DAMAGED', 'SHELF_SHORT', 'UNKNOWN_ITEM', 'OTHER']);
   assert.deepStrictEqual(F.REASONS.map(r => r.label),
-    ['Wrong details', 'Damaged', 'Item not in the system', 'Other']);
+    ['Wrong details', 'Damaged', 'Shelf empty or short', 'Item not in the system', 'Other']);
 
   // With a subject the flow offers it; with none it asks for a scan.
   let t = make();
@@ -402,6 +411,7 @@ def test_the_screen_reasons_match_the_server_words(tmp_path):
     result = _node(tmp_path, script, "reasons.js", FLAG_JS=os.path.join(STATIC, "scan_flag.js"))
     reasons = json.loads(result.stdout)
     assert {r["code"]: r["label"] for r in reasons} == FLAG_WORDS
+    assert [r["code"] for r in reasons] == list(INV_FLAG_REASONS)
 
 
 def test_every_station_page_has_the_flag_button_and_the_flow_script(client, inv):

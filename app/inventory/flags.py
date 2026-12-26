@@ -16,6 +16,7 @@ from app.models.constants import INV_FLAG_REASONS
 
 # Look up cards and the scanner flag screen both read these words.
 FLAG_WORDS = {"WRONG_DATA": "Wrong details", "DAMAGED": "Damaged",
+              "SHELF_SHORT": "Shelf empty or short",
               "UNKNOWN_ITEM": "Item not in the system", "OTHER": "Other"}
 
 NOT_FLAGGABLE = "Flag the container it is in instead. Scan the container label."
