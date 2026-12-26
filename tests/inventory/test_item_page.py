@@ -6,7 +6,10 @@ import pytest
 from app import db
 from app.models import ConfigAuditEvent, InvLabelSequence, InvUnit, SupplyItem
 from app.inventory.ledger import Actor, add_stock
-from tests.inventory.helpers import login, make_allocation, make_asset, make_container, supply_line
+from app.models.constants import INV_JOB_ITEM
+from tests.inventory.helpers import (
+    login, make_allocation, make_asset, make_container, route_printer, supply_line, supply_order,
+)
 
 
 def _has_tab(page, label):
@@ -647,3 +650,39 @@ def test_inventory_admin_sets_pick_at_pickup(client, inv, supply_admin):
     _about(client, inv.pens)
     assert db.session.get(SupplyItem, inv.pens.id).pick_at_pickup is True, \
         "a Supply admin's save leaves the inventory setting alone"
+
+
+def test_item_label_page_offers_no_sheet_printer(client, inv, sheet_route):
+    route_printer(INV_JOB_ITEM)
+    db.session.commit()
+    login(client, "test:invadmin")
+    html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
+    assert "4 per sheet" not in html
+    assert "Send to Item printer" in html
+
+
+def test_item_label_page_has_a_back_link(client, inv):
+    login(client, "test:invadmin")
+    html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
+    assert f'href="/inv/admin/items/{inv.pens.id}?tab=on_hand"' in html
+    assert "Next item" not in html
+
+
+def test_item_label_page_from_picking_links_the_next_item(client, alloc, inv):
+    stamps = SupplyItem(category_id=inv.category.id, item_name="Stamp", unit="each")
+    db.session.add(stamps)
+    db.session.flush()
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
+    db.session.commit()
+    event = alloc.event.id
+    login(client, "test:invadmin")
+    picking = client.get(f"/inv/picking?event={event}").get_data(as_text=True)
+    first = f"/inv/admin/items/{inv.pens.id}?tab=on_hand&amp;picking={event}"
+    assert first in picking
+    item = client.get(f"/inv/admin/items/{inv.pens.id}?tab=on_hand&picking={event}")
+    assert f'name="picking" value="{event}"' in item.get_data(as_text=True)
+
+    html = client.post(LABEL.format(inv.pens.id), data={"picking": event}).get_data(as_text=True)
+    assert f'href="/inv/admin/items/{stamps.id}?tab=on_hand&amp;picking={event}">Next item' in html
+    html = client.post(LABEL.format(stamps.id), data={"picking": event}).get_data(as_text=True)
+    assert f'href="/inv/picking?event={event}#no-barcode">Back to Picking' in html

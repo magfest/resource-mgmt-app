@@ -221,6 +221,7 @@
   {% if item.barcode or is_inv_admin %}
   <form method="post" action="{{ url_for('inventory.print_item_label', item_id=item.id) }}" class="mb-16">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if picking %}<input type="hidden" name="picking" value="{{ picking }}">{% endif %}
     <button type="submit" class="btn">Print label</button>
     {% if not item.barcode %}<span class="muted small">Gives this item the next I- number.</span>{% endif %}
   </form>

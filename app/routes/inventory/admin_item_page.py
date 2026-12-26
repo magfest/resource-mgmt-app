@@ -10,16 +10,19 @@ from app import db
 from app.inventory.allocation import active_allocation_count
 from app.inventory.checks import unit_code
 from app.inventory.codes import normalize_code
+from app.inventory.item_numbers import give_item_number
 from app.inventory.item_rights import item_rights
-from app.inventory.labels import PREFIX_ITEM, allocate
-from app.inventory.printing import fields_for_item, label_spec, local_stamp
+from app.inventory.ledger import InventoryError
+from app.inventory.picking import no_barcode_items, pick_overview
+from app.inventory.printing import fields_for_item, label_spec, local_stamp, printer_for
 from app.inventory.zpl import can_print_code
 from app.inventory.stock_report import supplies_on_hand
 from app.inventory.unit_fields import active_fields, display_value
 from app.models import (
-    CONFIG_AUDIT_UPDATE, InvCheckItem, InvGearKind, InvModelDefault, InvStock, InvUnit,
-    SupplyCategory, SupplyItem, TechOpsServiceType,
+    CONFIG_AUDIT_UPDATE, EventCycle, InvCheckItem, InvGearKind, InvModelDefault, InvStock,
+    InvUnit, SupplyCategory, SupplyItem, TechOpsServiceType,
 )
+from app.models.constants import INV_JOB_ITEM
 from app.routes import get_user_ctx
 
 from . import inventory_bp
@@ -117,6 +120,7 @@ def item_page(item_id: int):
     return render_inventory_page(
         "inventory/item.html", item=item, rights=rights, tabs=tabs, **extra,
         status_line=_status_line(item, rights), active_tab=request.args.get("tab"),
+        picking=request.args.get("picking", type=int),
         categories=(db.session.query(SupplyCategory).filter_by(is_active=True)
                     .order_by(SupplyCategory.name).all()
                     if rights.can_edit_shared else []))
@@ -334,29 +338,47 @@ def save_item_on_hand(item_id: int):
 def print_item_label(item_id: int):
     """Show a count-only item's label, giving it the next I- number when it has no barcode.
 
-    The barcode is never replaced; a shelf label must keep scanning. The row lock makes
-    two admins pressing at once share one number.
+    Opened from the Picking page (`picking` holds the event id), it also links the next
+    item on that page's no-barcode list.
     """
-    item = (db.session.query(SupplyItem).filter_by(id=item_id)
-            .with_for_update().populate_existing().first())
+    item = db.session.get(SupplyItem, item_id)
     if item is None or item.is_serialized:
         abort(404)
-    back = redirect(url_for("inventory.item_page", item_id=item.id, tab="on_hand"))
+    event_id = request.form.get("picking", type=int)
+    item_url = url_for("inventory.item_page", item_id=item.id, tab="on_hand", picking=event_id)
     if not item.barcode:
         if not is_inventory_admin(get_user_ctx()):
             flash("Only an inventory admin can give an item a barcode.", "error")
-            return back
-        # Imported here: app.routes.admin.helpers is circular at module level.
-        from app.routes.admin.helpers import log_config_change, track_changes
-        old_state = item_state(item)
-        item.barcode = allocate(PREFIX_ITEM, 1)[0]
-        item.updated_by_user_id = get_user_ctx().user_id
-        log_config_change("supply_item", item.id, CONFIG_AUDIT_UPDATE,
-                          track_changes(old_state, item_state(item)))
+            return redirect(item_url)
+        give_item_number(item, get_user_ctx())
         db.session.commit()
     elif not can_print_code(item.barcode):
         flash("This item's barcode is too long or holds characters a barcode cannot print.",
               "error")
-        return back
-    return _batch_page([label_spec(item.barcode, fields_for_item(item), None)], 300)
+        return redirect(item_url)
+    next_url, next_label = _next_from_picking(item, event_id)
+    return _batch_page([label_spec(item.barcode, fields_for_item(item), None)], 300,
+                       sheets=False, back_url=item_url, next_url=next_url,
+                       next_label=next_label, printer_name=_item_printer_name())
+
+
+def _item_printer_name() -> str | None:
+    try:
+        return printer_for(INV_JOB_ITEM).name
+    except InventoryError:
+        return None
+
+
+def _next_from_picking(item: SupplyItem, event_id: int | None) -> tuple[str | None, str]:
+    """Return the link to the next item on the Picking page's no-barcode list, or back to it."""
+    event = db.session.get(EventCycle, event_id) if event_id else None
+    if event is None:
+        return None, ""
+    rows = no_barcode_items(pick_overview(event))
+    ids = [row.item.id for row in rows]
+    if item.id in ids and ids.index(item.id) + 1 < len(ids):
+        following = ids[ids.index(item.id) + 1]
+        return url_for("inventory.item_page", item_id=following, tab="on_hand",
+                       picking=event.id), "Next item"
+    return url_for("inventory.picking", event=event.id, _anchor="no-barcode"), "Back to Picking"
 

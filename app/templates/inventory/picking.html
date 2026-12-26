@@ -115,14 +115,23 @@
 <p class="muted">No open order has an item taken at pickup.</p>
 {% endif %}
 
-<h2>Items with no barcode</h2>
-<p class="muted">Counted items are picked by barcode. Give each one a label on its item page before picking.</p>
+<h2 id="no-barcode">Items with no barcode</h2>
+<p class="muted">Counted items are picked by barcode. Each one needs its label printed before picking.</p>
 {% if no_barcode %}
+{% if is_inv_admin and event %}
+<form method="post" action="{{ url_for('inventory.picking_item_labels') }}" class="mb-16">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="event" value="{{ event.id }}">
+  <input type="hidden" name="expected" value="{{ no_barcode|length }}">
+  <input type="hidden" name="page_token" value="{{ page_token }}">
+  <button type="submit" class="btn">Print labels for all {{ no_barcode|length }}</button>
+</form>
+{% endif %}
 <table>
   <thead><tr><th>Item</th><th>Orders</th></tr></thead>
   <tbody>
-  {% for item, ids in no_barcode %}
-    <tr><td><a href="{{ url_for('inventory.item_page', item_id=item.id, tab='on_hand') }}">{{ item.item_name }}</a></td><td>{% for id in ids %}<code>{{ id }}</code>{{ ', ' if not loop.last }}{% endfor %}</td></tr>
+  {% for row in no_barcode %}
+    <tr><td><a href="{{ url_for('inventory.item_page', item_id=row.item.id, tab='on_hand', picking=event.id if event else None) }}">{{ row.item.item_name }}</a>{% if row.numbered %} <span class="muted small">Label not printed</span>{% endif %}</td><td>{% for id in row.orders %}<code>{{ id }}</code>{{ ', ' if not loop.last }}{% endfor %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

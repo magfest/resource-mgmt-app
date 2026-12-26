@@ -17,6 +17,17 @@ def station_polling(printer):
     return device
 
 
+def route_printer(job_type, name="Item printer"):
+    """An active 2 x 1 printer that takes one job type."""
+    from app.models import InvPrinter, InvPrintRoute
+    printer = InvPrinter(name=name, dpi=300, width_in=2, height_in=1, device_name=name)
+    db.session.add(printer)
+    db.session.flush()
+    db.session.add(InvPrintRoute(job_type=job_type, printer_id=printer.id))
+    db.session.flush()
+    return printer
+
+
 def login(client, user_id):
     with client.session_transaction() as sess:
         sess["active_user_id"] = user_id

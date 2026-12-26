@@ -6,6 +6,7 @@ from flask import abort, flash, redirect, request, url_for
 
 from app import db
 from app.inventory.demand import allocation_events, pick_event
+from app.inventory.item_numbers import give_item_number
 from app.inventory.item_rights import is_supply_admin
 from app.inventory.people import names_for
 from app.inventory.pick_fixes import (
@@ -21,16 +22,20 @@ from app.inventory.picking import (
     no_barcode_items, pick_lines, pick_state, pickable_order, pool_check, printer_only_rows,
     shopping_lists,
 )
-from app.inventory.printing import missing_routes
-from app.models import Department, EventCycle, InvPick, InvPickEntry, InvPickTote, WorkItem
-from app.models.constants import INV_JOB_ITEM, INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE
+from app.inventory.printing import missing_routes, print_item
+from app.models import (
+    Department, EventCycle, InvPick, InvPickEntry, InvPickTote, InvPrintJob, WorkItem,
+)
+from app.models.constants import (
+    INV_JOB_CLAIMED, INV_JOB_ITEM, INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE, INV_JOB_QUEUED,
+)
 from app.routes import get_user_ctx
 
 from . import inventory_bp
 from .allocation_pages import _int
 from .helpers import (
-    admin_actor, is_inventory_operator, render_inventory_page, require_inventory_operator,
-    require_picking_reader, require_supply_admin,
+    admin_actor, is_inventory_operator, render_inventory_page, require_inventory_admin,
+    require_inventory_operator, require_picking_reader, require_supply_admin,
 )
 
 STATE_WORDS = PICK_STATE_WORDS
@@ -95,6 +100,42 @@ def picking_print():
     db.session.commit()
     flash(f"{queued} kickoff label{'' if queued == 1 else 's'} queued.", "success")
     return _back(event.id)
+
+
+@inventory_bp.post("/picking/item-labels")
+@require_inventory_admin
+def picking_item_labels():
+    """Number and queue a label for every item on the no-barcode list the page showed.
+
+    An item whose label is already waiting at the printer is skipped, so a second
+    press does not print it twice.
+    """
+    event = db.session.get(EventCycle, request.form.get("event", type=int) or 0)
+    if event is None:
+        abort(404)
+    back = redirect(url_for("inventory.picking", event=event.id, _anchor="no-barcode"))
+    rows = no_barcode_items(pick_overview(event))
+    if request.form.get("expected", type=int) != len(rows):
+        flash(COUNT_CHANGED, "error")
+        return back
+    token, actor, queued = _page_token(), admin_actor(), 0
+    try:
+        for row in rows:
+            give_item_number(row.item, get_user_ctx())
+            waiting = db.session.query(InvPrintJob.id).filter(
+                InvPrintJob.job_type == INV_JOB_ITEM, InvPrintJob.code == row.item.barcode,
+                InvPrintJob.status.in_((INV_JOB_QUEUED, INV_JOB_CLAIMED))).first()
+            if waiting is None:
+                print_item(row.item, actor, client_request_id=f"{token}-{row.item.id}")
+                queued += 1
+    except InventoryError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return back
+    db.session.commit()
+    flash(f"{queued} item label{'' if queued == 1 else 's'} queued. "
+          "Each item leaves this list once its label prints.", "success")
+    return back
 
 
 @inventory_bp.post("/picking/<int:work_item_id>/reprint")

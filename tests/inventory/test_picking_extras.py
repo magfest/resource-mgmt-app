@@ -3,10 +3,13 @@ from app import db
 from app.inventory.ledger import Actor
 from app.inventory.pick_scan import pick_counted, pick_scan
 from app.inventory.picking import (
-    no_barcode_items, pick_for, pick_overview, pool_check,
+    NoBarcodeRow, no_barcode_items, pick_for, pick_overview, pool_check,
 )
-from app.models import InvStock, SupplyItem, SupplyOrderLineDetail
-from tests.inventory.helpers import login, make_asset, make_container, supply_order
+from app.models import InvPrintJob, InvStock, SupplyItem, SupplyOrderLineDetail
+from app.models.constants import INV_JOB_ITEM
+from tests.inventory.helpers import (
+    login, make_asset, make_container, route_printer, supply_order,
+)
 
 PICKER = Actor(user_id="test:operator")
 
@@ -42,8 +45,37 @@ def test_items_with_no_barcode_on_open_orders(alloc, inv):
     second = supply_order(alloc, alloc.beta, [(inv.pens, 5), (inv.laptop, 1)])
     supply_order(alloc, alloc.beta, [(_item(inv, "Draft Only"), 1)], status="SUBMITTED",
                  kind="SUPPLEMENTARY")
-    assert [(item.item_name, ids) for item, ids in no_barcode_items(pick_overview(alloc.event))] \
-        == [("Blue Pen", [first.public_id, second.public_id])]
+    assert no_barcode_items(pick_overview(alloc.event)) == [
+        NoBarcodeRow(inv.pens, (first.public_id, second.public_id), False),
+        NoBarcodeRow(stamps, (first.public_id,), True)]
+
+
+def _job(item, status):
+    printer = route_printer(INV_JOB_ITEM)
+    db.session.add(InvPrintJob(printer_id=printer.id, job_type=INV_JOB_ITEM, code=item.barcode,
+                               fields={}, status=status, source="SCAN"))
+    db.session.flush()
+
+
+def test_numbered_item_without_a_sent_label_stays_listed(alloc, inv):
+    inv.pens.barcode = "I-0001"
+    supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
+    _job(inv.pens, "QUEUED")
+    assert [(r.item.item_name, r.numbered) for r in no_barcode_items(
+        pick_overview(alloc.event))] == [("Blue Pen", True)]
+
+
+def test_item_leaves_the_list_once_its_label_is_sent(alloc, inv):
+    inv.pens.barcode = "I-0001"
+    supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
+    _job(inv.pens, "SENT")
+    assert no_barcode_items(pick_overview(alloc.event)) == []
+
+
+def test_a_maker_barcode_is_never_listed(alloc, inv):
+    inv.pens.barcode = "012345678905"
+    supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
+    assert no_barcode_items(pick_overview(alloc.event)) == []
 
 
 def test_picked_more_than_ordered(alloc, inv):

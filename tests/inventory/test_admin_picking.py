@@ -6,9 +6,11 @@ from app.inventory.picking import (
     PICK_IN_PROGRESS, PICK_PARTIAL, ShoppingRow, pick_for, pick_overview, shopping_lists,
 )
 from app.inventory.pick_labels import finish_pick
-from app.models import InvPrintJob, InvStock
+from app.models import InvPrintJob, InvStock, SupplyItem
+from app.models.constants import INV_JOB_ITEM
 from tests.inventory.helpers import (
-    login, make_allocation, make_asset, make_container, supply_order, techops_line,
+    login, make_allocation, make_asset, make_container, route_printer, supply_order,
+    techops_line,
 )
 from tests.inventory.test_deployment_report import make_room
 
@@ -164,7 +166,8 @@ def test_page_puts_shopping_above_no_barcode(client, alloc, inv):
     login(client, "test:operator")
     page = client.get(PAGE).get_data(as_text=True)
     order = [page.index(h) for h in ("<h2>Orders</h2>", "<h2>Shopping list</h2>",
-                                     "<h2>Pool check</h2>", "<h2>Items with no barcode</h2>",
+                                     "<h2>Pool check</h2>",
+                                     '<h2 id="no-barcode">Items with no barcode</h2>',
                                      "<h2>Printers with no order to ride on</h2>")]
     assert order == sorted(order)
     for text in ("Buy", "Started orders need more than the warehouse holds.", "about 7",
@@ -201,3 +204,68 @@ def test_missing_printer_tells_a_supply_admin_who_to_ask(client, alloc, inv, she
     assert "No printer is set for item labels." in page
     assert "Ask an inventory admin to set them on Printers." in page
     assert "/inv/admin/printers" not in page
+
+
+ITEM_LABELS = "/inv/picking/item-labels"
+
+
+def _stamps(inv, barcode=None):
+    stamps = SupplyItem(category_id=inv.category.id, item_name="Stamp", unit="each",
+                        barcode=barcode)
+    db.session.add(stamps)
+    db.session.flush()
+    return stamps
+
+
+def _item_jobs():
+    return sorted((j.code, j.status) for j in InvPrintJob.query.filter_by(job_type=INV_JOB_ITEM))
+
+
+def test_bulk_print_numbers_and_queues_every_item(client, alloc, inv):
+    route_printer(INV_JOB_ITEM)
+    stamps = _stamps(inv, barcode="I-0005")
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
+    db.session.commit()
+    login(client, "test:invadmin")
+    page = client.get(PAGE).get_data(as_text=True)
+    assert "Print labels for all 2" in page and "Label not printed" in page
+    response = client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 2,
+                                              "page_token": "abc123"})
+    assert response.headers["Location"].endswith("#no-barcode")
+    assert db.session.get(SupplyItem, inv.pens.id).barcode == "I-0001"
+    assert _item_jobs() == [("I-0001", "QUEUED"), ("I-0005", "QUEUED")]
+    page = client.get(response.headers["Location"]).get_data(as_text=True)
+    assert "2 item labels queued. Each item leaves this list once its label prints." in page
+
+
+def test_bulk_print_skips_items_already_queued(client, alloc, inv):
+    printer = route_printer(INV_JOB_ITEM)
+    stamps = _stamps(inv, barcode="I-0005")
+    inv.pens.barcode = "I-0006"
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
+    db.session.add(InvPrintJob(printer_id=printer.id, job_type=INV_JOB_ITEM, code="I-0005",
+                               fields={}, status="CLAIMED", source="SCAN"))
+    db.session.commit()
+    login(client, "test:invadmin")
+    client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 2, "page_token": "t1"})
+    assert _item_jobs() == [("I-0005", "CLAIMED"), ("I-0006", "QUEUED")]
+
+
+def test_bulk_print_refuses_a_changed_count(client, alloc, inv):
+    route_printer(INV_JOB_ITEM)
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    db.session.commit()
+    login(client, "test:invadmin")
+    response = client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 3,
+                                              "page_token": "t1"}, follow_redirects=True)
+    assert CHANGED in response.get_data(as_text=True)
+    assert db.session.get(SupplyItem, inv.pens.id).barcode is None and _item_jobs() == []
+
+
+def test_bulk_print_needs_an_inventory_admin(client, alloc, inv):
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    db.session.commit()
+    login(client, "test:supplyadmin")
+    assert "Print labels for all" not in client.get(PAGE).get_data(as_text=True)
+    assert client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 1,
+                                          "page_token": "t1"}).status_code == 403

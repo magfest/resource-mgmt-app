@@ -15,14 +15,16 @@ from sqlalchemy.orm import joinedload
 from app import db
 from app.inventory.checks import unit_code
 from app.inventory.codes import normalize_code
+from app.inventory.labels import PREFIX_ITEM
 from app.inventory.ledger import InventoryError
 from app.models import (
     Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
-    InvStock, InvUnit, SupplyCategory, SupplyItem, SupplyOrderDetail, SupplyOrderLineDetail, TechOpsLineDetail,
+    InvPrintJob, InvStock, InvUnit, SupplyCategory, SupplyItem, SupplyOrderDetail,
+    SupplyOrderLineDetail, TechOpsLineDetail,
     TechOpsServiceType, WorkItem, WorkLine, WorkPortfolio, WorkType,
 )
 from app.models.constants import (
-    INV_CONDITION_IN_SERVICE, REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_AWAITING_DISPATCH,
+    INV_CONDITION_IN_SERVICE, INV_JOB_ITEM, INV_JOB_SENT, REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_AWAITING_DISPATCH,
     WORK_ITEM_STATUS_DRAFT, WORK_ITEM_STATUS_FINALIZED, WORK_ITEM_STATUS_NEEDS_INFO,
     WORK_ITEM_STATUS_SUBMITTED, WORK_ITEM_STATUS_UNAPPROVED, WORK_LINE_STATUS_APPROVED,
 )
@@ -577,20 +579,40 @@ def pool_check(rows: list[OrderRow]) -> list[PoolRow]:
     return sorted(out, key=lambda row: row.name.casefold())
 
 
-def no_barcode_items(rows: list[OrderRow]) -> list[tuple[SupplyItem, list[str]]]:
-    """List counted items on open orders that have no barcode, with the orders that need them.
+@dataclass(frozen=True)
+class NoBarcodeRow:
+    """A counted item that cannot be picked yet; `numbered` means it has an I- number."""
+    item: SupplyItem
+    orders: tuple[str, ...]
+    numbered: bool
 
-    Counted items are picked by barcode only, so each needs its I- label first.
-    Asset lines are picked by asset tag and at-pickup lines are not picked.
+
+def no_barcode_items(rows: list[OrderRow]) -> list[NoBarcodeRow]:
+    """List counted items on open orders that have no barcode label yet, with their orders.
+
+    Counted items are picked by barcode only, so each needs its I- label first. An I-
+    number counts as labeled only once an item label for it was sent to a printer; a
+    downloaded .zpl file leaves no record. A maker barcode is printed on the box.
     """
     found: dict[int, tuple[SupplyItem, list[str]]] = {}
     for row in rows:
         for line in row.lines:
-            if line.kind == LINE_COUNTED and not line.item.barcode:
+            barcode = line.item.barcode
+            if line.kind == LINE_COUNTED and (not barcode or _is_item_number(barcode)):
                 ids = found.setdefault(line.item.id, (line.item, []))[1]
                 if row.work_item.public_id not in ids:
                     ids.append(row.work_item.public_id)
-    return sorted(found.values(), key=lambda pair: pair[0].item_name.casefold())
+    numbers = {item.barcode for item, _ in found.values() if item.barcode}
+    sent = {code for (code,) in db.session.query(InvPrintJob.code).filter(
+        InvPrintJob.job_type == INV_JOB_ITEM, InvPrintJob.status == INV_JOB_SENT,
+        InvPrintJob.code.in_(numbers))} if numbers else set()
+    return [NoBarcodeRow(item, tuple(ids), bool(item.barcode))
+            for item, ids in sorted(found.values(), key=lambda pair: pair[0].item_name.casefold())
+            if item.barcode not in sent]
+
+
+def _is_item_number(code: str) -> bool:
+    return code.upper().startswith(f"{PREFIX_ITEM}-")
 
 
 # Orders whose shortfall is known: someone has started picking them.
