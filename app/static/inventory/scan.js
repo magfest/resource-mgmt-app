@@ -647,8 +647,17 @@
     var runStart = '';
     var burstAt = null;
     if (opts.noScans) {
-      input.addEventListener('input', function () {
+      input.addEventListener('input', function (e) {
         var now = Date.now();
+        // The wedge types characters. A suggestion, autocorrect, paste or Backspace is
+        // the person's own edit, and it ends any run.
+        if ((e && e.inputType && e.inputType !== 'insertText')
+            || input.value.length <= last.length) {
+          gaps.length = 0;
+          lastAt = null;
+          last = input.value;
+          return;
+        }
         var gap = lastAt === null ? Infinity : now - lastAt;
         lastAt = now;
         if (gap >= BURST_GAP_MS) { runStart = last; }
@@ -944,11 +953,14 @@
 
   // A sign-in can leave one notice for the station, such as a held flag going out. It shows
   // once; dropping it from the address keeps a reload from showing it again.
+  var startNoticeText = '';
+
   function showNotice() {
     var query = root.location && root.location.search;
     var match = query ? /[?&]notice=([^&]*)/.exec(query) : null;
     if (!match) { return; }
     var text = decodeURIComponent(match[1].replace(/\+/g, ' '));
+    startNoticeText = text;
     if (text) { showMessage(text, 'info'); }
     if (root.history && root.history.replaceState) {
       root.history.replaceState(null, '', root.location.pathname);
@@ -1042,6 +1054,8 @@
     start: start, write: write, read: read, feedback: feedback, showMessage: showMessage,
     showPanel: showPanel, choose: choose, numberPad: numberPad, askText: askText, esc: esc,
     messages: MESSAGES, signIn: signIn, printerWaiting: printerWaiting, requestId: requestId, holdLeave: holdLeave, onActivity: onActivity, offerUndo: offerUndo, setFlagSubject: setFlagSubject,
-    currentMessage: function () { return msg.textContent; }
+    currentMessage: function () { return msg.textContent; },
+    // A station whose start-up writes its own message leads it with this, so the notice stays.
+    startNotice: function () { return startNoticeText; }
   };
 })(typeof window !== 'undefined' ? window : globalThis);

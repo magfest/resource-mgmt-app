@@ -619,8 +619,11 @@ def no_barcode_items(rows: list[OrderRow]) -> list[NoBarcodeRow]:
     found: dict[int, tuple[SupplyItem, list[str]]] = {}
     for row in rows:
         for line in row.lines:
+            # A TechOps printer line riding on the order has no Supply item.
+            if line.kind != LINE_COUNTED:
+                continue
             barcode = line.item.barcode
-            if line.kind == LINE_COUNTED and (not barcode or _is_item_number(barcode)):
+            if not barcode or _is_item_number(barcode):
                 ids = found.setdefault(line.item.id, (line.item, []))[1]
                 if row.work_item.public_id not in ids:
                     ids.append(row.work_item.public_id)

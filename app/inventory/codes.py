@@ -37,6 +37,11 @@ def is_card_code(raw: str | None) -> bool:
     return _CARD_PATTERN.fullmatch(normalize_code(raw)) is not None
 
 
+def contains_card_code(text: str) -> bool:
+    """Return True when free text holds a sign-in card code anywhere, in any case."""
+    return _CARD_PATTERN.search(text.upper()) is not None
+
+
 def normalize_mac(raw: str | None) -> str | None:
     """Return a MAC as 12 uppercase hex digits, or None when it is not one."""
     digits = _MAC_SEPARATORS.sub("", normalize_code(raw))

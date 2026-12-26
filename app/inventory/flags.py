@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from app import db
-from app.inventory.codes import is_card_code
+from app.inventory.codes import contains_card_code
 from app.inventory.ledger import Actor, InventoryError
 from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CONTAINER, KIND_UNIT, Resolution, resolve,
@@ -34,13 +34,14 @@ def clean_note(text) -> str | None:
     """Normalize line endings, trim, and cap at the column length. Blank becomes None.
 
     Raises:
-        InventoryError: The note is not text, or a word in it is a sign-in card code.
+        InventoryError: The note is not text, or it holds a sign-in card code.
     """
     if text is None:
         return None
     if not isinstance(text, str):
         raise InventoryError("A note is text.")
-    if any(is_card_code(word) for word in text.split()):
+    # A scan can land glued to typed text, so the code is searched for, not matched per word.
+    if contains_card_code(text):
         raise InventoryError(CARD_IN_NOTE)
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     return text[:NOTE_LENGTH].strip() or None

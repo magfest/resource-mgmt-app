@@ -86,6 +86,7 @@ globalThis.InvScan = {
   holdLeave: () => { held = true; }, onActivity: () => {},
   offerUndo: (spec) => undos.push(spec),
   setFlagSubject: () => {}, feedback() {}, showMessage(text) { lastMsg = text; },
+  startNotice: () => globalThis.NOTICE || '',
   numberPad: (opts, cb) => { padOpts = opts; padCb = cb; },
   write: (path, body) => new Promise((resolve) => writes.push({path, body, resolve}))
 };
@@ -275,3 +276,20 @@ def test_station_helpers(tmp_path):
                             env={**os.environ, "PICK_JS": SCRIPT})
     assert result.returncode == 0, result.stderr
     assert "pure ok" in result.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_resume_keeps_the_sign_in_notice(tmp_path):
+    """A flag notice shown at start-up stays when the resumed order's message arrives."""
+    path = tmp_path / "pick_resume_notice.js"
+    tail = RESUME_TAIL.replace(
+        "assert.equal(lastMsg, 'Back on TST27-ALPHA-SUP-1. Tote C-0050 active.');",
+        "assert.equal(lastMsg, 'Your flag from before sign-in was sent. "
+        "Back on TST27-ALPHA-SUP-1. Tote C-0050 active.');")
+    assert tail != RESUME_TAIL
+    path.write_text("globalThis.NOTICE = 'Your flag from before sign-in was sent.';\n"
+                    + FLOW.split("const ORDER")[0] + tail)
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True,
+                            env={**os.environ, "PICK_JS": SCRIPT})
+    assert result.returncode == 0, result.stderr
+    assert "resume ok" in result.stdout

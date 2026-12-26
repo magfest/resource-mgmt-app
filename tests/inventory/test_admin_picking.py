@@ -269,3 +269,13 @@ def test_bulk_print_needs_an_inventory_admin(client, alloc, inv):
     assert "Print labels for all" not in client.get(PAGE).get_data(as_text=True)
     assert client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 1,
                                           "page_token": "t1"}).status_code == 403
+
+
+def test_page_loads_with_printers_riding_on_a_main_order(client, alloc, inv):
+    techops_line(alloc, alloc.alpha, line_status="APPROVED")
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    db.session.commit()
+    login(client, "test:invadmin")
+    response = client.get(PAGE)
+    assert response.status_code == 200
+    assert "Blue Pen" in response.get_data(as_text=True)

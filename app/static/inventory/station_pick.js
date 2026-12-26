@@ -288,7 +288,10 @@
       return S.write(cfg.resumeUrl, {}).then(function (answer) {
         if (answer.need_name || answer.fatal || !answer.ok) { return; }
         if (answer.order) { take(answer); render(); }
-        if (answer.message) { S.showMessage(answer.message, 'info'); }
+        if (answer.message) {
+          var notice = S.startNotice();
+          S.showMessage(notice ? notice + ' ' + answer.message : answer.message, 'info');
+        }
       });
     }).catch(function () {});
   }

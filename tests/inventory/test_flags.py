@@ -150,6 +150,10 @@ def test_other_needs_a_note_and_a_note_is_capped_and_normalized(client, inv, dev
 def test_note_holding_a_card_code_is_refused(inv):
     with pytest.raises(InventoryError, match=CARD_IN_NOTE):
         clean_note("box was OP-0123456789AB empty")
+    for note in ("lid crackedOP-0123456789AB", "card OP-0123456789AB.",
+                 "(OP-0123456789AB)", "op-0123456789ab,"):
+        with pytest.raises(InventoryError, match=CARD_IN_NOTE):
+            clean_note(note)
     assert CARD_IN_NOTE == "A note cannot hold a sign-in card code."
     assert clean_note("box OP-12 was empty") == "box OP-12 was empty"
 
@@ -532,10 +536,10 @@ function ask(opts) {
           input: found.find((n) => n.tag === 'input'),
           shown: () => all(nodes.panel, []).map((n) => n._text)};
 }
-function type(input, value, gap) {
+function type(input, value, gap, inputType) {
   now += gap;
   input.value = value;
-  if (input.handlers.input) { input.handlers.input({}); }
+  if (input.handlers.input) { input.handlers.input({inputType: inputType || 'insertText'}); }
 }
 function submit(wrap) { wrap.handlers.submit({preventDefault() {}}); }
 
@@ -572,6 +576,19 @@ now += 400;
 submit(a.wrap);
 assert.ok(!viewport.handlers.resize, 'stops listening on close');
 
+// A tapped suggestion, an autocorrect replacement and a held Backspace are a person's.
+a = ask({noScans: true});
+type(a.input, 'sh', 200);
+type(a.input, 'shelf ', 200, 'insertReplacementText');
+type(a.input, 'shelf empty', 200, 'insertCompositionText');
+assert.strictEqual(a.input.value, 'shelf empty');
+['shelf empt', 'shelf emp', 'shelf em', 'shelf e', 'shelf '].forEach(
+  (v) => type(a.input, v, 8, 'deleteContentBackward'));
+assert.strictEqual(a.input.value, 'shelf ');
+type(a.input, 'shelf b', 200);
+assert.strictEqual(a.input.value, 'shelf b', 'typing after a held Backspace is kept');
+assert.ok(!a.shown().includes(SCAN));
+
 // An ask without noScans, such as item search, keeps a scanned value.
 a = ask();
 type(a.input, 'LAPTOP-15', 200);
@@ -600,6 +617,7 @@ document.addEventListener = () => {};
 require(process.env.SCAN_JS);
 globalThis.InvScan.start({station: 'COUNT', onScan: () => Promise.resolve({ok: true})});
 assert.strictEqual(nodes.msg._text, 'Your flag from before sign-in was sent.');
+assert.strictEqual(globalThis.InvScan.startNotice(), 'Your flag from before sign-in was sent.');
 assert.deepStrictEqual(replaced, ['/inv/scan/count'], 'the notice leaves the address');
 console.log('notice ok');
 process.exit(0);
