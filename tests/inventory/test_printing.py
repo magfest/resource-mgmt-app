@@ -50,7 +50,8 @@ def test_job_type_chooses_the_printer_and_a_missing_route_is_refused(inv):
     assert job.performed_by_user_id == "test:invadmin"
     with pytest.raises(InventoryError) as err:
         request_label(INV_JOB_RENTED_UNIT, "FOP-2", {}, NO_ONE, INV_JOB_SOURCE_SCAN)
-    assert str(err.value) == "No printer is set for rented asset labels. Set one on Printers."
+    assert str(err.value) == (
+        "No printer is set for rented asset labels. Ask an inventory admin to set one on Printers.")
 
 
 def test_an_inactive_printer_counts_as_no_route(inv):

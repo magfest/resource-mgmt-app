@@ -174,7 +174,9 @@ def printer_for(job_type: str) -> InvPrinter:
     route = db.session.query(InvPrintRoute).filter_by(job_type=job_type).first()
     if route is None or not route.printer.is_active:
         words = INV_JOB_WORDS.get(job_type, job_type.lower())
-        raise InventoryError(f"No printer is set for {words} labels. Set one on Printers.")
+        # Scanner volunteers see this too, and only an inventory admin can open Printers.
+        raise InventoryError(
+            f"No printer is set for {words} labels. Ask an inventory admin to set one on Printers.")
     return route.printer
 
 
