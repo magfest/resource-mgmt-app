@@ -41,8 +41,8 @@
   function takeText(line) {
     var parts = [];
     if (line.take && line.take.length) { parts.push('take ' + line.take.join(', ')); }
-    if (line.untagged === 1) { parts.push('1 untagged unit: tag it first'); }
-    if (line.untagged > 1) { parts.push(line.untagged + ' untagged units: tag them first'); }
+    if (line.untagged === 1) { parts.push('1 untagged asset: tag it first'); }
+    if (line.untagged > 1) { parts.push(line.untagged + ' untagged assets: tag them first'); }
     return parts.join(' \u00b7 ');
   }
 
