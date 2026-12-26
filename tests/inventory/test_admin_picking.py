@@ -1,11 +1,16 @@
 """The Picking page: order states, kickoff printing, and the shopping list."""
 from app import db
-from app.inventory.ledger import Actor
+from app.inventory.ledger import Actor, add_stock, add_unit
 from app.inventory.pick_scan import pick_counted, pick_scan
-from app.inventory.picking import PICK_IN_PROGRESS, PICK_PARTIAL, pick_for, pick_overview, shopping_list
+from app.inventory.picking import (
+    PICK_IN_PROGRESS, PICK_PARTIAL, ShoppingRow, pick_for, pick_overview, shopping_lists,
+)
 from app.inventory.pick_labels import finish_pick
-from app.models import InvPrintJob
-from tests.inventory.helpers import login, make_asset, make_container, supply_order
+from app.models import InvPrintJob, InvStock
+from tests.inventory.helpers import (
+    login, make_allocation, make_asset, make_container, supply_order, techops_line,
+)
+from tests.inventory.test_deployment_report import make_room
 
 PICKER = Actor(user_id="test:operator")
 PAGE = "/inv/picking"
@@ -68,17 +73,101 @@ def test_reprint_queues_one_label_per_page_load(client, alloc, inv, sheet_route)
     assert InvPrintJob.query.count() == 2
 
 
-def test_shopping_list_includes_in_progress_and_partial_only(alloc, inv, sheet_route):
+def _stock(inv, item, quantity, approximate=False):
+    shelf = make_container(inv, f"L-{item.id:04d}", kind="LOCATION")
+    add_stock(item, shelf, quantity, PICKER)
+    if approximate:
+        InvStock.query.filter_by(item_id=item.id).one().is_approximate = True
+    db.session.flush()
+
+
+def _lists(alloc):
+    return shopping_lists(pick_overview(alloc.event))
+
+
+def test_shopping_counts_started_orders_only(alloc, inv, sheet_route):
     _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 40), (inv.laptop, 2)], counted=15)
     _, partial = _started(alloc, inv, alloc.beta, "C-0051", [(inv.pens, 10)], counted=4)
     finish_pick(partial, PICKER)
-    complete_order, complete = _started(alloc, inv, alloc.alpha, "C-0052", [(inv.pens, 3)],
-                                        counted=3)
+    _, complete = _started(alloc, inv, alloc.alpha, "C-0052", [(inv.pens, 3)], counted=3)
     finish_pick(complete, PICKER)
     supply_order(alloc, alloc.beta, [(inv.pens, 100)])  # not started
     make_asset(inv.laptop, "U-00001")
     overview = pick_overview(alloc.event)
     assert sorted(row.state for row in overview) == [
         "COMPLETE", PICK_IN_PROGRESS, "NO_PICK", PICK_PARTIAL]
-    assert shopping_list(overview) == [
-        ("Blue Pen", 31), ("Laptop", 2)]
+    lists = shopping_lists(overview)
+    assert lists.buy == [
+        ShoppingRow("Blue Pen", 31, ("TST27-ALPHA-SUP-1", "TST27-BETA-SUP-1")),
+        ShoppingRow("Laptop", 1, ("TST27-ALPHA-SUP-1",))]
+    assert lists.not_picked == [ShoppingRow("Laptop", 1, ("TST27-ALPHA-SUP-1",))]
+    assert lists.needs_reservation == []
+
+
+def test_unscanned_line_with_stock_is_not_picked_yet(alloc, inv):
+    _stock(inv, inv.pens, 50)
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 40)])
+    lists = _lists(alloc)
+    assert lists.buy == [] and lists.not_picked == [
+        ShoppingRow("Blue Pen", 40, ("TST27-ALPHA-SUP-1",))]
+
+
+def test_short_stock_buys_only_the_gap(alloc, inv):
+    _stock(inv, inv.pens, 3)
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    lists = _lists(alloc)
+    assert [(r.what, r.quantity) for r in lists.buy] == [("Blue Pen", 7)]
+    assert [(r.what, r.quantity) for r in lists.not_picked] == [("Blue Pen", 3)]
+
+
+def test_picked_quantity_is_not_available_again(alloc, inv):
+    _stock(inv, inv.pens, 10)
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)], counted=4)
+    _started(alloc, inv, alloc.beta, "C-0051", [(inv.pens, 5)])
+    lists = _lists(alloc)
+    assert [(r.what, r.quantity) for r in lists.buy] == [("Blue Pen", 5)]
+    assert [(r.what, r.quantity) for r in lists.not_picked] == [("Blue Pen", 6)]
+
+
+def test_printer_line_without_reservation_needs_one(alloc, inv):
+    room = make_room("Room 301", "R301", dept=alloc.alpha, event=alloc.event)
+    techops_line(alloc, alloc.alpha, line_status="APPROVED", status="SUBMITTED", space=room)
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 4)])
+    lists = _lists(alloc)
+    assert lists.needs_reservation == [ShoppingRow("Printer", 1, ("TST27-ALPHA-SUP-1",))]
+    assert "Printer" not in [r.what for r in lists.buy + lists.not_picked]
+
+
+def test_reserved_unpicked_asset_is_not_picked_yet(alloc, inv):
+    order, _ = _started(alloc, inv, alloc.alpha, "C-0050", [(alloc.tv, 3)])
+    line = order.lines[0]
+    make_allocation(make_asset(alloc.tv, "U-00001"), line)
+    make_allocation(add_unit(alloc.tv, None, PICKER, [], name="Spare TV"), line)
+    lists = _lists(alloc)
+    assert lists.not_picked == [ShoppingRow("Test TV", 1, ("TST27-ALPHA-SUP-1",))]
+    assert lists.needs_reservation == [ShoppingRow("Test TV", 1, ("TST27-ALPHA-SUP-1",))], (
+        "the untagged reserved TV needs tagging, not a reservation")
+    assert lists.buy == []
+
+
+def test_approximate_stock_marks_the_row(alloc, inv):
+    _stock(inv, inv.pens, 3, approximate=True)
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    lists = _lists(alloc)
+    assert lists.buy[0].approximate and lists.not_picked[0].approximate
+
+
+def test_page_puts_shopping_above_no_barcode(client, alloc, inv):
+    _stock(inv, inv.pens, 3, approximate=True)
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    db.session.commit()
+    login(client, "test:operator")
+    page = client.get(PAGE).get_data(as_text=True)
+    order = [page.index(h) for h in ("<h2>Orders</h2>", "<h2>Shopping list</h2>",
+                                     "<h2>Pool check</h2>", "<h2>Items with no barcode</h2>",
+                                     "<h2>Printers with no order to ride on</h2>")]
+    assert order == sorted(order)
+    for text in ("Buy", "Started orders need more than the warehouse holds.", "about 7",
+                 "Not picked yet", "On the shelf; nobody has picked it yet.",
+                 "Needs a reservation", "Nothing to reserve.", "/inv/allocation"):
+        assert text in page, text

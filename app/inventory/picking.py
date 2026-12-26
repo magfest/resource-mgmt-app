@@ -564,17 +564,137 @@ def no_barcode_items(rows: list[OrderRow]) -> list[tuple[SupplyItem, list[str]]]
     return sorted(found.values(), key=lambda pair: pair[0].item_name.casefold())
 
 
-def shopping_list(rows: list[OrderRow]) -> list[tuple[str, int]]:
-    """Total what started orders still lack, per item, largest first, from pick_overview rows.
+# Orders whose shortfall is known: someone has started picking them.
+SHOPPING_STATES = (PICK_IN_PROGRESS, PICK_PARTIAL, PICK_NEEDS_TAGGING)
 
-    Only In progress and Partial orders count: an order no one has started is
-    not yet known to be short, and a complete one lacks nothing.
+
+@dataclass(frozen=True)
+class ShoppingRow:
+    """One item or service on a Shopping list, with the orders that need it."""
+    what: str
+    quantity: int
+    orders: tuple[str, ...]
+    approximate: bool = False
+
+
+@dataclass(frozen=True)
+class ShoppingLists:
+    """What started orders lack, split by what fixes it: buying, picking, or a reservation."""
+    buy: list[ShoppingRow]
+    not_picked: list[ShoppingRow]
+    needs_reservation: list[ShoppingRow]
+
+
+class _Tally:
+    """Quantities and order codes per name, in the order orders were first seen."""
+
+    def __init__(self):
+        self.amounts: dict[str, int] = {}
+        self.orders: dict[str, list[str]] = {}
+
+    def add(self, what: str, quantity: int, order: str) -> None:
+        if quantity <= 0:
+            return
+        self.amounts[what] = self.amounts.get(what, 0) + quantity
+        codes = self.orders.setdefault(what, [])
+        if order not in codes:
+            codes.append(order)
+
+    def rows(self, approximate: set[str] = frozenset()) -> list[ShoppingRow]:
+        out = [ShoppingRow(what, quantity, tuple(self.orders[what]), what in approximate)
+               for what, quantity in self.amounts.items()]
+        return sorted(out, key=lambda row: (-row.quantity, row.what.casefold()))
+
+
+def _event_pick_ids(rows: list[OrderRow]) -> list[int]:
+    events = {row.pick.event_cycle_id for row in rows if row.pick is not None}
+    if not events:
+        return []
+    return [pick_id for (pick_id,) in db.session.query(InvPick.id)
+            .filter(InvPick.event_cycle_id.in_(events))]
+
+
+def _available(items: dict[int, SupplyItem], pick_ids: list[int]) -> dict[int, int]:
+    """What the warehouse can still give each item, after what the event's picks already hold.
+
+    Picking never moves counted stock, so counted entries are taken off the shelf
+    total here. An asset is available when it is in service, in no tote, and not
+    reserved for any line.
     """
-    totals: dict[str, int] = {}
-    for row in rows:
-        if row.state not in (PICK_IN_PROGRESS, PICK_PARTIAL):
-            continue
+    ids = list(items)
+    stock = dict(db.session.query(InvStock.item_id, func.sum(InvStock.quantity))
+                 .filter(InvStock.item_id.in_(ids), InvStock.quantity > 0)
+                 .group_by(InvStock.item_id).all())
+    taken = dict(db.session.query(InvPickEntry.item_id, func.sum(InvPickEntry.quantity))
+                 .filter(InvPickEntry.pick_id.in_(pick_ids), InvPickEntry.unit_id.is_(None),
+                         InvPickEntry.item_id.in_(ids))
+                 .group_by(InvPickEntry.item_id).all()) if pick_ids else {}
+    in_totes = (db.session.query(InvPickEntry.unit_id)
+                .filter(InvPickEntry.pick_id.in_(pick_ids), InvPickEntry.unit_id.isnot(None))
+                if pick_ids else None)
+    units_query = (db.session.query(InvUnit.item_id, func.count(InvUnit.id))
+                   .filter(InvUnit.item_id.in_(ids),
+                           InvUnit.condition == INV_CONDITION_IN_SERVICE,
+                           ~InvUnit.id.in_(db.session.query(InvAllocation.unit_id))))
+    if in_totes is not None:
+        units_query = units_query.filter(~InvUnit.id.in_(in_totes))
+    units = dict(units_query.group_by(InvUnit.item_id).all())
+    out = {}
+    for item_id, item in items.items():
+        if item.is_serialized:
+            out[item_id] = int(units.get(item_id, 0))
+        else:
+            out[item_id] = max(int(stock.get(item_id) or 0) - int(taken.get(item_id) or 0), 0)
+    return out
+
+
+def _picked_unit_ids(pick_ids: list[int]) -> set[int]:
+    if not pick_ids:
+        return set()
+    return {unit_id for (unit_id,) in db.session.query(InvPickEntry.unit_id)
+            .filter(InvPickEntry.pick_id.in_(pick_ids), InvPickEntry.unit_id.isnot(None))}
+
+
+def shopping_lists(rows: list[OrderRow]) -> ShoppingLists:
+    """Split what started orders still lack into Buy, Not picked yet, and Needs a reservation.
+
+    Only In progress, Partial and Needs tagging orders count; an order no one has
+    started is not yet known to be short. A line leads reserve counts its reserved,
+    tagged, untaken assets as not picked and the rest as needing a reservation;
+    untagged reserved assets are on no list, since Needs tagging covers them.
+    """
+    started = [row for row in rows if row.state in SHOPPING_STATES]
+    pick_ids = _event_pick_ids(started)
+    picked_units = _picked_unit_ids(pick_ids)
+    buy, not_picked, reserve = _Tally(), _Tally(), _Tally()
+    need: dict[int, list[tuple[str, int]]] = {}
+    items: dict[int, SupplyItem] = {}
+    for row in started:
+        order = row.work_item.public_id
         for line in row.lines:
-            if line.short:
-                totals[line.what] = totals.get(line.what, 0) + line.short
-    return sorted(totals.items(), key=lambda pair: (-pair[1], pair[0].casefold()))
+            if not line.short:
+                continue
+            if line.leads_reserve:
+                untaken = [unit for unit in line.reserved if unit.id not in picked_units]
+                tagged = sum(1 for unit in untaken if unit_code(unit) is not None)
+                not_picked.add(line.what, min(tagged, line.short), order)
+                reserve.add(line.what, max(line.short - len(untaken), 0), order)
+                continue
+            items[line.item.id] = line.item
+            need.setdefault(line.item.id, []).append((order, line.short))
+    if need:
+        available = _available(items, pick_ids)
+        rough = {item_id for (item_id,) in db.session.query(InvStock.item_id)
+                 .filter(InvStock.item_id.in_(list(need)), InvStock.quantity > 0,
+                         InvStock.is_approximate.is_(True)).distinct()}
+        for item_id, wants in need.items():
+            left = available[item_id]
+            for order, short in wants:
+                from_shelf = min(short, left)
+                left -= from_shelf
+                not_picked.add(items[item_id].item_name, from_shelf, order)
+                buy.add(items[item_id].item_name, short - from_shelf, order)
+    approximate = {items[item_id].item_name for item_id in need if item_id in rough} \
+        if need else set()
+    return ShoppingLists(buy=buy.rows(approximate), not_picked=not_picked.rows(approximate),
+                         needs_reservation=reserve.rows())

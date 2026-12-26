@@ -70,6 +70,32 @@
 <p class="muted">No finalized Supply orders for {{ event.code }}.</p>
 {% endif %}
 
+<h2>Shopping list</h2>
+<p class="muted">What started orders still lack: in progress, partial, or needing tags.</p>
+{% macro shopping_table(rows, empty) %}
+{% if rows %}
+<table>
+  <thead><tr><th>Item</th><th>Quantity</th><th>Orders</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr><td>{{ r.what }}</td><td>{{ 'about ' if r.approximate }}{{ r.quantity }}</td><td>{% for code in r.orders %}<code>{{ code }}</code>{{ ', ' if not loop.last }}{% endfor %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">{{ empty }}</p>
+{% endif %}
+{% endmacro %}
+<h3>Buy</h3>
+<p class="muted">Started orders need more than the warehouse holds.</p>
+{{ shopping_table(shopping.buy, "Nothing to buy.") }}
+<h3>Not picked yet</h3>
+<p class="muted">On the shelf; nobody has picked it yet.</p>
+{{ shopping_table(shopping.not_picked, "Nothing waiting.") }}
+<h3>Needs a reservation</h3>
+<p class="muted">A lead reserves these on <a href="{{ url_for('inventory.allocation') }}">Allocation</a> first.</p>
+{{ shopping_table(shopping.needs_reservation, "Nothing to reserve.") }}
+
 <h2>Pool check</h2>
 <p class="muted">Items taken at pickup: what open orders will collect against what is on hand.</p>
 {% if pool %}
@@ -128,17 +154,5 @@
 <p class="muted">Every department's printers ride on its main order.</p>
 {% endif %}
 
-<h2>Shopping list</h2>
-<p class="muted">What started orders still lack, in progress or partial.</p>
-{% if shopping %}
-<table>
-  <thead><tr><th>Item</th><th>Short</th></tr></thead>
-  <tbody>
-  {% for name, short in shopping %}<tr><td>{{ name }}</td><td>{{ short }}</td></tr>{% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p class="muted">Nothing is short.</p>
-{% endif %}
 {% endif %}
 {% endblock %}

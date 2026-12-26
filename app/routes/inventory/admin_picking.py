@@ -19,7 +19,7 @@ from app.inventory.pick_labels import (
 from app.inventory.picking import (
     PICK_STATE_WORDS, pick_overview,
     no_barcode_items, pick_lines, pick_state, pickable_order, pool_check, printer_only_rows,
-    shopping_list,
+    shopping_lists,
 )
 from app.models import Department, EventCycle, InvPick, InvPickEntry, InvPickTote, WorkItem
 from app.routes import get_user_ctx
@@ -66,7 +66,7 @@ def picking():
     return render_inventory_page(
         "inventory/picking.html", events=events, event=event, rows=rows,
         counts=[(STATE_WORDS[state], counts.get(state, 0)) for state in STATE_WORDS],
-        state_words=STATE_WORDS, shopping=shopping_list(rows),
+        state_words=STATE_WORDS, shopping=shopping_lists(rows),
         printer_rows=printer_only_rows(event) if event else [],
         pool=pool_check(rows), no_barcode=no_barcode_items(rows),
         unprinted=kickoff_count(event) if event else 0,
