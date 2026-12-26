@@ -9,7 +9,7 @@ import pytest
 from app import db
 from app.inventory import labels
 from app.inventory.cards import card_for, default_event
-from app.inventory.flags import FLAG_WORDS, raise_flag, resolve_flag
+from app.inventory.flags import CARD_IN_NOTE, FLAG_WORDS, clean_note, raise_flag, resolve_flag
 from app.inventory.ledger import Actor, InventoryError, add_unit, set_condition
 from app.inventory.resolver import resolve
 from app.inventory.shifts import start_shift
@@ -143,6 +143,13 @@ def test_other_needs_a_note_and_a_note_is_capped_and_normalized(client, inv, dev
     assert _post(client, code="S1", reason="OTHER", note=long_note)["ok"] is True
     note = InvFlag.query.one().note
     assert note.startswith("a\nb\nc") and "\r" not in note and len(note) == 256
+
+
+def test_note_holding_a_card_code_is_refused(inv):
+    with pytest.raises(InventoryError, match=CARD_IN_NOTE):
+        clean_note("box was OP-0123456789AB empty")
+    assert CARD_IN_NOTE == "A note cannot hold a sign-in card code."
+    assert clean_note("box OP-12 was empty") == "box OP-12 was empty"
 
 
 def test_a_bad_reason_or_a_non_text_note_is_refused(client, inv, device):
@@ -402,6 +409,109 @@ def test_flag_flow_logic_under_node(tmp_path):
                    FLAG_JS=os.path.join(STATIC, "scan_flag.js"))
     assert result.returncode == 0, result.stderr
     assert "flow ok" in result.stdout
+
+
+ASK_SCRIPT = r"""
+const assert = require('assert');
+function Node(tag) {
+  this.tag = tag; this.children = []; this.className = ''; this.handlers = {}; this._text = '';
+  this.value = ''; this.hidden = false; this.dataset = {}; this.scrolled = [];
+}
+Node.prototype = {
+  get textContent() { return this._text; },
+  set textContent(v) { this._text = v; if (v === '') { this.children = []; } },
+  appendChild(c) { this.children.push(c); return c; },
+  addEventListener(t, f) { this.handlers[t] = f; },
+  setAttribute() {}, focus() { if (this.handlers.focus) { this.handlers.focus(); } },
+  scrollIntoView(opts) { this.scrolled.push(opts); },
+  classList: {add() {}, remove() {}}
+};
+function all(n, out) { out.push(n); n.children.forEach((c) => all(c, out)); return out; }
+const nodes = {};
+globalThis.document = {
+  currentScript: {dataset: {}},
+  getElementById: (id) => nodes[id] || (nodes[id] = new Node('div')),
+  createElement: (t) => new Node(t)
+};
+const viewport = {handlers: {}, addEventListener(t, f) { this.handlers[t] = f; },
+                  removeEventListener(t, f) { if (this.handlers[t] === f) { delete this.handlers[t]; } }};
+globalThis.visualViewport = viewport;
+let now = 1000;
+Date.now = () => now;
+const S = require(process.env.SCAN_JS);
+const SCAN = 'That was a scan. Type the note, or tap Cancel.';
+
+// The pure rule: one event of 4 or more, or 4 characters under 30 ms apart.
+assert.strictEqual(S.isBurst([], 6), true);
+assert.strictEqual(S.isBurst([], 3), false);
+assert.strictEqual(S.isBurst([10, 12, 9], 1), true);
+assert.strictEqual(S.isBurst([10, 12], 1), false);
+assert.strictEqual(S.isBurst([120, 10, 12], 1), false);
+assert.strictEqual(S.isBurst([120, 130, 110], 1), false);
+
+function ask(opts) {
+  const done = [];
+  globalThis.InvScan.askText('What is wrong?', (v) => done.push(v), opts);
+  const found = all(nodes.panel, []);
+  return {done, wrap: found.find((n) => n.tag === 'form'),
+          input: found.find((n) => n.tag === 'input'),
+          shown: () => all(nodes.panel, []).map((n) => n._text)};
+}
+function type(input, value, gap) {
+  now += gap;
+  input.value = value;
+  if (input.handlers.input) { input.handlers.input({}); }
+}
+function submit(wrap) { wrap.handlers.submit({preventDefault() {}}); }
+
+// A scanner that types a whole code in one event is put back and named.
+let a = ask({noScans: true});
+assert.deepStrictEqual(a.wrap.scrolled, [{block: 'end'}], 'focus scrolls the box above the keyboard');
+['b', 'bo', 'box', 'box '].forEach((v) => type(a.input, v, 200));
+type(a.input, 'box C-0050', 200);
+assert.strictEqual(a.input.value, 'box ');
+assert.ok(a.shown().includes(SCAN));
+submit(a.wrap);
+assert.deepStrictEqual(a.done, [], 'the Enter right after a scan is ignored');
+now += 400;
+submit(a.wrap);
+assert.deepStrictEqual(a.done, ['box']);
+
+// A fast run is put back to where it started, including the characters after the 4th.
+a = ask({noScans: true});
+type(a.input, 'x', 200);
+type(a.input, 'x1', 200);
+['x12', 'x123', 'x1234', 'x12345'].forEach((v) => type(a.input, v, 8));
+assert.strictEqual(a.input.value, 'x');
+
+// Typing at a person's pace is kept.
+a = ask({noScans: true});
+['b', 'bo', 'box', 'box ', 'box e'].forEach((v) => type(a.input, v, 120));
+assert.strictEqual(a.input.value, 'box e');
+
+// The keyboard resize keeps the box in view while asking, and stops on close.
+assert.ok(viewport.handlers.resize, 'listens while asking');
+viewport.handlers.resize();
+assert.strictEqual(a.wrap.scrolled.length, 2);
+now += 400;
+submit(a.wrap);
+assert.ok(!viewport.handlers.resize, 'stops listening on close');
+
+// An ask without noScans, such as item search, keeps a scanned value.
+a = ask();
+type(a.input, 'LAPTOP-15', 200);
+assert.strictEqual(a.input.value, 'LAPTOP-15');
+console.log('ask ok');
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_flag_note_refuses_scanner_input_under_node(tmp_path):
+    """Runs the shell's text ask on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, ASK_SCRIPT, "ask_check.js",
+                   SCAN_JS=os.path.abspath(os.path.join(STATIC, "scan.js")))
+    assert result.returncode == 0, result.stderr
+    assert "ask ok" in result.stdout
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

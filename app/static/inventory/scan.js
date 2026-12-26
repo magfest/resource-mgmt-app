@@ -7,6 +7,11 @@
 
   var IDLE_MS = 80;          // quiet time after the last input that ends a code
   var REPEAT_MS = 5000;      // the same code inside this window posts nothing
+  // A scanner types a code in one input event or several characters a few ms apart;
+  // a person on the CT60 keyboard is around 100 ms per key at the fastest.
+  var BURST_CHARS = 4;
+  var BURST_GAP_MS = 30;
+  var BURST_SUBMIT_MS = 300; // the scanner's Enter lands this soon after its last character
   var REFOCUS_MS = 250;
   var PAUSE_SHOW_MS = 500;   // focus must stay lost this long before the paused banner shows
   var REQUEST_TIMEOUT_MS = 15000;
@@ -37,7 +42,8 @@
     signedInAlready: 'You are signed in already.',
     scanCard: 'Scan your sign-in card, or type your PIN.',
     pinLength: 'Type all 6 digits of your PIN.',
-    signInCard: 'That is a sign-in card.'
+    signInCard: 'That is a sign-in card.',
+    scanInNote: 'That was a scan. Type the note, or tap Cancel.'
   };
 
   // Mirrors is_card_code in app/inventory/codes.py: OP- and 12 Crockford base32 characters.
@@ -45,6 +51,15 @@
 
   function isCardCode(raw) {
     return CARD_PATTERN.test(String(raw == null ? '' : raw).trim().toUpperCase());
+  }
+
+  // True when this input event is scanner output: one event adding BURST_CHARS or more,
+  // or the last BURST_CHARS characters each under BURST_GAP_MS apart.
+  function isBurst(gapsMs, added) {
+    if (added >= BURST_CHARS) { return true; }
+    var fast = 0;
+    for (var i = gapsMs.length - 1; i >= 0 && gapsMs[i] < BURST_GAP_MS; i -= 1) { fast += 1; }
+    return fast >= BURST_CHARS - 1;
   }
 
   // Words for the switch prompt. The server's message names a card on both paths,
@@ -367,7 +382,7 @@
               flagScanSound: flagScanSound, flagLookup: flagLookup, createCapture: createCapture, createRepeatGuard: createRepeatGuard,
               createScanQueue: createScanQueue, createWriteQueue: createWriteQueue,
               createPauseWatch: createPauseWatch, interpretResponse: interpretResponse,
-              isCardCode: isCardCode, switchPromptText: switchPromptText,
+              isCardCode: isCardCode, switchPromptText: switchPromptText, isBurst: isBurst,
               MESSAGES: MESSAGES, esc: esc, IDLE_MS: IDLE_MS, REPEAT_MS: REPEAT_MS};
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
   if (typeof document === 'undefined') { return; }
@@ -599,7 +614,9 @@
 
   function focusCapture() { if (!asking) { field.focus(); } }
 
-  function drawAskText(label, onDone) {
+  // opts.noScans refuses scanner output, for free text that other people read later.
+  function drawAskText(label, onDone, opts) {
+    opts = opts || {};
     asking = true;
     paused.hidden = true;
     clearPanel();
@@ -609,23 +626,56 @@
     input.type = 'text';
     input.autocomplete = 'off';
     name.appendChild(input);
+    var warn = el('p', 'hint');
     var ok = el('button', 'choice', 'OK');
     ok.type = 'submit';
     var cancel = el('button', 'choice', 'Cancel');
     cancel.type = 'button';
     wrap.appendChild(name);
+    wrap.appendChild(warn);
     wrap.appendChild(ok);
     wrap.appendChild(cancel);
     host.appendChild(wrap);
+    // The on-screen keyboard covers the lower half; keep the box and its buttons above it.
+    function keepInView() { if (wrap.scrollIntoView) { wrap.scrollIntoView({block: 'end'}); } }
+    var viewport = root.visualViewport || null;
+    if (viewport) { viewport.addEventListener('resize', keepInView); }
+    input.addEventListener('focus', keepInView);
+    var last = '';
+    var lastAt = null;
+    var gaps = [];
+    var runStart = '';
+    var burstAt = null;
+    if (opts.noScans) {
+      input.addEventListener('input', function () {
+        var now = Date.now();
+        var gap = lastAt === null ? Infinity : now - lastAt;
+        lastAt = now;
+        if (gap >= BURST_GAP_MS) { runStart = last; }
+        gaps.push(gap);
+        if (gaps.length > BURST_CHARS) { gaps.shift(); }
+        if (isBurst(gaps, input.value.length - last.length)) {
+          input.value = runStart;
+          burstAt = now;
+          warn.textContent = MESSAGES.scanInNote;
+        }
+        last = input.value;
+      });
+    }
     function close(value) {
       asking = false;
       closeAsk = null;
+      if (viewport) { viewport.removeEventListener('resize', keepInView); }
       clearPanel();
       focusCapture();
       onDone(value);
     }
     closeAsk = close;
-    wrap.addEventListener('submit', function (e) { e.preventDefault(); close(input.value.trim()); });
+    wrap.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (burstAt !== null && Date.now() - burstAt < BURST_SUBMIT_MS) { return; }
+      close(input.value.trim());
+    });
     cancel.addEventListener('click', function () { close(null); });
     input.focus();
   }
@@ -702,8 +752,8 @@
   function choose(options, onPick, note) {
     gate.draw(function () { drawChoose(options, onPick, note); });
   }
-  function askText(label, onDone) {
-    gate.draw(function () { drawAskText(label, onDone); });
+  function askText(label, onDone, opts) {
+    gate.draw(function () { drawAskText(label, onDone, opts); });
   }
   function numberPad(opts, onDone) {
     gate.draw(function () { drawNumberPad(opts, onDone); });
@@ -759,7 +809,7 @@
       host = flagPanel;
       drawAskText(view.message || 'What is wrong?', function (text) {
         if (flagFlow.isOpen()) { flagFlow.submitNote(text); }
-      });
+      }, {noScans: true});
     } else if (view.step === 'saving') {
       flagLine('Saving.', 'info');
     }

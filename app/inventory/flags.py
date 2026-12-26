@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from app import db
+from app.inventory.codes import is_card_code
 from app.inventory.ledger import Actor, InventoryError
 from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CONTAINER, KIND_UNIT, Resolution, resolve,
@@ -22,17 +23,25 @@ FLAG_WORDS = {"WRONG_DATA": "Wrong details", "DAMAGED": "Damaged",
 NOT_FLAGGABLE = "Flag the container it is in instead. Scan the container label."
 ALREADY_FLAGGED = "That is already flagged."
 NOTE_NEEDED = "Say what is wrong."
+# A sign-in card code is a credential and never belongs in free text.
+CARD_IN_NOTE = "A note cannot hold a sign-in card code."
 PICK_UNIT = "Two assets match. Scan again and tap the one in your hand."
 
 NOTE_LENGTH = InvFlag.note.type.length
 
 
 def clean_note(text) -> str | None:
-    """Normalize line endings, trim, and cap at the column length. Blank becomes None."""
+    """Normalize line endings, trim, and cap at the column length. Blank becomes None.
+
+    Raises:
+        InventoryError: The note is not text, or a word in it is a sign-in card code.
+    """
     if text is None:
         return None
     if not isinstance(text, str):
         raise InventoryError("A note is text.")
+    if any(is_card_code(word) for word in text.split()):
+        raise InventoryError(CARD_IN_NOTE)
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     return text[:NOTE_LENGTH].strip() or None
 
