@@ -1,8 +1,8 @@
 """Filtering and grouping of demand lines for the Lines tab."""
 from app import db
 from app.inventory.allocation_view import (
-    asset_choices, departments, filter_lines, group_by_department, needs_a_lead, short_count,
-    short_order,
+    asset_choices, departments, filter_lines, group_by_department, line_option, needs_a_lead,
+    short_count, short_order,
 )
 from app.inventory.demand import demand_lines, find_selection
 from tests.inventory.helpers import make_allocation, make_asset, supply_line
@@ -105,3 +105,12 @@ def test_asset_choices_group_open_lines_with_room(alloc):
     assert full.id not in dict(groups[1].options)
     assert [g.department for g in asset_choices(lines, alloc.beta.id)] == ["Beta Team"]
     assert asset_choices(lines, 999999) == []
+
+
+def test_printer_line_option_names_the_supply_order():
+    assert line_option("Alpha Team", "SMF27-ALPHA-TO-3", 1, "Front desk",
+                       pick_code="SMF27-ALPHA-SUP-2") == (
+        "Alpha Team · TO-3 line 1 · picked on SUP-2 · Front desk")
+    assert line_option("Alpha Team", "SMF27-ALPHA-TO-3", 1, "Front desk", left=1,
+                       pick_code="SMF27-ALPHA-PRINTERS") == (
+        "Alpha Team · TO-3 line 1 · picked on ALPHA-PRINTERS · Front desk · 1 left")

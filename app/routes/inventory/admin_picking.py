@@ -213,24 +213,29 @@ def picking_pick(pick_id: int):
         can_fix=is_inventory_operator(get_user_ctx()), page_token=secrets.token_hex(8))
 
 
-def _fixed(pick_id: int, fix):
-    """Run one fix, commit it, flash its words, and return to the order's page."""
+def _fixed(pick_id: int, fix, anchor: str | None = None):
+    """Run one fix, commit it, flash its words, and return to the order's page at `anchor`.
+
+    The order page of a large pick is several screens long, so the fixer lands back
+    on the entry or tote just changed rather than at the top.
+    """
+    back = redirect(url_for("inventory.picking_pick", pick_id=pick_id, _anchor=anchor))
     try:
         message = fix()
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")
-        return redirect(url_for("inventory.picking_pick", pick_id=pick_id))
+        return back
     db.session.commit()
     flash(message, "success")
-    return redirect(url_for("inventory.picking_pick", pick_id=pick_id))
+    return back
 
 
-def _entry_pick_id(entry_id: int) -> int:
+def _entry_or_404(entry_id: int) -> InvPickEntry:
     entry = db.session.get(InvPickEntry, entry_id)
     if entry is None:
         abort(404)
-    return entry.pick_id
+    return entry
 
 
 def _tote_pick_id(tote_id: int) -> int:
@@ -244,28 +249,31 @@ def _tote_pick_id(tote_id: int) -> int:
 @require_inventory_operator
 def picking_entry_reduce(entry_id: int):
     quantity = request.form.get("quantity", type=int)
-    return _fixed(_entry_pick_id(entry_id),
-                  lambda: reduce_entry(entry_id, quantity or 0, admin_actor()))
+    return _fixed(_entry_or_404(entry_id).pick_id,
+                  lambda: reduce_entry(entry_id, quantity or 0, admin_actor()),
+                  f"entry-{entry_id}")
 
 
 @inventory_bp.post("/picking/entry/<int:entry_id>/remove")
 @require_inventory_operator
 def picking_entry_remove(entry_id: int):
-    return _fixed(_entry_pick_id(entry_id), lambda: remove_entry(entry_id, admin_actor()))
+    entry = _entry_or_404(entry_id)
+    return _fixed(entry.pick_id, lambda: remove_entry(entry_id, admin_actor()),
+                  f"tote-{entry.tote_id}")
 
 
 @inventory_bp.post("/picking/entry/<int:entry_id>/move")
 @require_inventory_operator
 def picking_entry_move(entry_id: int):
     tote_id = request.form.get("tote_id", type=int) or 0
-    return _fixed(_entry_pick_id(entry_id),
-                  lambda: move_entry(entry_id, tote_id, admin_actor()))
+    return _fixed(_entry_or_404(entry_id).pick_id,
+                  lambda: move_entry(entry_id, tote_id, admin_actor()), f"entry-{entry_id}")
 
 
 @inventory_bp.post("/picking/tote/<int:tote_id>/remove")
 @require_inventory_operator
 def picking_tote_remove(tote_id: int):
-    return _fixed(_tote_pick_id(tote_id), lambda: remove_tote(tote_id, admin_actor()))
+    return _fixed(_tote_pick_id(tote_id), lambda: remove_tote(tote_id, admin_actor()), "totes")
 
 
 @inventory_bp.post("/picking/tote/<int:tote_id>/reprint")
@@ -273,4 +281,4 @@ def picking_tote_remove(tote_id: int):
 def picking_tote_reprint(tote_id: int):
     """Queue one tote label. One page load queues at most one per tote."""
     return _fixed(_tote_pick_id(tote_id), lambda: reprint_tote(
-        tote_id, admin_actor(), f"tote-fix-{tote_id}-{_page_token()}"))
+        tote_id, admin_actor(), f"tote-fix-{tote_id}-{_page_token()}"), f"tote-{tote_id}")

@@ -9,10 +9,19 @@
   .tote-head form { display: inline; }
   .entry form { display: inline-flex; gap: 4px; align-items: center; }
   .entry input[type=number] { width: 4.5em; }
+  .short-head { margin-bottom: 0; }
+  .short-list { margin-top: 0; }
 </style>
 <p><a href="{{ url_for('inventory.picking', event=pick.event_cycle_id) }}">Picking</a></p>
 <h1><code>{{ pick.code }}</code></h1>
 <p>{{ pick.department.name }} · {{ state }}</p>
+{% set short_lines = lines|selectattr('short')|list %}
+{% if short_lines %}
+<p class="short-head"><strong>Short</strong></p>
+<ul class="short-list">
+  {% for line in short_lines %}<li><a href="#line-{{ line.work_line_id }}">{{ line.words }}: {{ line.short }} short</a></li>{% endfor %}
+</ul>
+{% endif %}
 
 <h2>Lines</h2>
 {% if lines %}
@@ -20,7 +29,7 @@
   <thead><tr><th>What</th><th>Picked</th></tr></thead>
   <tbody>
   {% for line in lines %}
-    <tr><td>{{ line.words }}</td><td>{% if line.kind == 'AT_PICKUP' %}at pickup{% elif line.kind == 'PLACEHOLDER' %}not picked{% else %}{{ line.picked }} / {{ line.needed }}{% endif %}</td></tr>
+    <tr id="line-{{ line.work_line_id }}"><td>{{ line.words }}</td><td>{% if line.kind == 'AT_PICKUP' %}at pickup{% elif line.kind == 'PLACEHOLDER' %}not picked{% else %}{{ line.picked }} / {{ line.needed }}{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -28,9 +37,9 @@
 <p class="muted">Nothing to pick.</p>
 {% endif %}
 
-<h2>Totes</h2>
+<h2 id="totes">Totes</h2>
 {% for tote in totes %}
-<div class="tote">
+<div class="tote" id="tote-{{ tote.id }}">
   <div class="tote-head">
     <strong><code>{{ tote.container.label_code }}</code></strong>
     {% if can_fix %}
@@ -50,13 +59,13 @@
     {% endif %}
   </div>
   {% for entry in by_tote[tote.id] %}
-  <div class="entry">
+  <div class="entry" id="entry-{{ entry.id }}">
     <span class="entry-words">{{ words[entry.id] }}</span>
     {% if can_fix %}
       {% if entry.unit_id is none and entry.quantity > 1 %}
       <form method="post" action="{{ url_for('inventory.picking_entry_reduce', entry_id=entry.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="number" name="quantity" min="1" max="{{ entry.quantity - 1 }}" value="{{ entry.quantity - 1 }}" inputmode="numeric" aria-label="New amount">
+        <input type="number" name="quantity" min="1" max="{{ entry.quantity - 1 }}" required inputmode="numeric" aria-label="New amount" placeholder="1–{{ entry.quantity - 1 }}">
         <button type="submit" class="btn btn-small">Reduce</button>
       </form>
       {% endif %}

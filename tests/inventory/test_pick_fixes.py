@@ -1,4 +1,6 @@
 """Fixing a pick from the Picking page: each fix changes the pick and writes a history row."""
+import re
+
 import pytest
 
 from app import db
@@ -118,7 +120,59 @@ def test_fix_page_is_for_inventory_operators(client, alloc, inv):
     page = client.get(f"/inv/picking/pick/{pick.id}").get_data(as_text=True)
     assert "Reduce" in page
     response = client.post(f"/inv/picking/entry/{entry_id}/reduce", data={"quantity": 3})
-    assert response.status_code == 302 and response.location.endswith(f"/inv/picking/pick/{pick.id}")
+    assert response.status_code == 302
+    assert response.location.endswith(f"/inv/picking/pick/{pick.id}#entry-{entry_id}")
     assert db.session.get(InvPickEntry, entry_id).quantity == 3
     page = client.get(f"/inv/picking/pick/{pick.id}").get_data(as_text=True)
     assert "Blue Pen in C-0050: 10 → 3." in page and "test:operator" not in page
+
+
+def _two_totes(alloc, inv):
+    """An order with 10 pens in C-0050, an empty C-0051, and 4 short."""
+    order, pick = _picked(alloc, inv, [(inv.pens, 14)], ("C-0050", "C-0051"))
+    pick_counted(pick.code, "C-0050", order.lines[0].id, 10, PICKER)
+    pick_scan("C-0051", pick.code, None, PICKER)
+    db.session.commit()
+    full, empty = InvPickTote.query.order_by(InvPickTote.id).all()
+    return order, pick, InvPickEntry.query.one(), full, empty
+
+
+def test_reduce_returns_to_the_entry(client, alloc, inv):
+    _, _, entry, _, _ = _two_totes(alloc, inv)
+    login(client, "test:operator")
+    response = client.post(f"/inv/picking/entry/{entry.id}/reduce", data={"quantity": 3})
+    assert response.headers["Location"].endswith(f"#entry-{entry.id}")
+
+
+def test_each_fix_returns_to_where_it_happened(client, alloc, inv, sheet_route):
+    _, pick, entry, full, empty = _two_totes(alloc, inv)
+    login(client, "test:operator")
+    moved = client.post(f"/inv/picking/entry/{entry.id}/move", data={"tote_id": empty.id})
+    assert moved.headers["Location"].endswith(f"#entry-{entry.id}")
+    reprinted = client.post(f"/inv/picking/tote/{empty.id}/reprint", data={"page_token": "t1"})
+    assert reprinted.headers["Location"].endswith(f"#tote-{empty.id}")
+    removed = client.post(f"/inv/picking/tote/{full.id}/remove")
+    assert removed.headers["Location"].endswith("#totes")
+    gone = client.post(f"/inv/picking/entry/{entry.id}/remove")
+    assert gone.headers["Location"].endswith(f"#tote-{empty.id}")
+    refused = client.post(f"/inv/picking/entry/{entry.id}/reduce", data={"quantity": 1})
+    assert refused.status_code == 404
+
+
+def test_reduce_box_starts_empty(client, alloc, inv):
+    _, pick, entry, _, _ = _two_totes(alloc, inv)
+    login(client, "test:operator")
+    page = client.get(f"/inv/picking/pick/{pick.id}").get_data(as_text=True)
+    box = re.search(r'<input type="number" name="quantity"[^>]*>', page).group(0)
+    assert "value=" not in box and "required" in box
+    for anchor in (f'id="entry-{entry.id}"', 'id="totes"'):
+        assert anchor in page
+
+
+def test_summary_links_short_lines(client, alloc, inv):
+    order, pick, _, _, _ = _two_totes(alloc, inv)
+    login(client, "test:supplyadmin")
+    page = client.get(f"/inv/picking/pick/{pick.id}").get_data(as_text=True)
+    line_id = order.lines[0].id
+    assert f'<a href="#line-{line_id}">Blue Pen: 4 short</a>' in page
+    assert f'id="line-{line_id}"' in page

@@ -240,6 +240,28 @@ def printer_only_code(event: EventCycle, department: Department) -> str:
     return normalize_code(f"{event.code}-{department.code}-PRINTERS")
 
 
+def printer_pick_codes(event: EventCycle, lines) -> dict[int, str]:
+    """Map each TechOps printer line among `lines` to the code of the pick it rides on.
+
+    The CT60 names that code when it asks for a reservation, so Allocation shows it
+    beside the line. Each department's code is looked up once.
+    """
+    printer_ids = {type_id for (type_id,) in db.session.query(TechOpsServiceType.id)
+                   .filter(TechOpsServiceType.code == PRINTER_SERVICE)}
+    by_department: dict[int, str] = {}
+    codes = {}
+    for line in lines:
+        if line.work_line_id is None or line.service_type_id not in printer_ids:
+            continue
+        if line.department_id not in by_department:
+            main = printers_main_order(event.id, line.department_id)
+            by_department[line.department_id] = (
+                main.public_id if main is not None
+                else printer_only_code(event, db.session.get(Department, line.department_id)))
+        codes[line.work_line_id] = by_department[line.department_id]
+    return codes
+
+
 def printer_only_pick(event_cycle_id: int, department_id: int) -> InvPick | None:
     return (db.session.query(InvPick)
             .filter_by(event_cycle_id=event_cycle_id, department_id=department_id,
