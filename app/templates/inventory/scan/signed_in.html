@@ -2,7 +2,7 @@
 {% block content %}
   <p class="signed-label">Signed in as</p>
   <p class="signed-name">{{ who }}</p>
-  <a id="signed-go" class="choice primary signed-go" href="{{ url_for('inventory.scan_home') }}">Continue</a>
+  <a id="signed-go" class="choice primary signed-go" href="{{ url_for('inventory.scan_home', **notice) }}">Continue</a>
   <button type="button" id="signed-out" class="choice">Not me? Sign out</button>
 {% endblock %}
 {% block scripts %}

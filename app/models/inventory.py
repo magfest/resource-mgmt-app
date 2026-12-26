@@ -268,6 +268,9 @@ class InvDevice(db.Model):
         nullable=True,
     )
     pick_user_id = db.Column(db.String(64), nullable=True)
+    # A flag sent after the shift timed out: {reason, code, unit_id, note, station, user_id}.
+    # It goes out when that user signs in here next; anyone else signing in drops it.
+    held_flag = db.Column(db.JSON, nullable=True)
 
     home_container = db.relationship("InvContainer")
 

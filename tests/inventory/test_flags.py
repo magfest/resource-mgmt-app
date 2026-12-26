@@ -1,6 +1,7 @@
 """Flags raised at a scanner: the model functions, the API, and the flow logic under node."""
 import json
 import os
+from datetime import datetime, timedelta
 import shutil
 import subprocess
 
@@ -12,8 +13,9 @@ from app.inventory.cards import card_for, default_event
 from app.inventory.flags import CARD_IN_NOTE, FLAG_WORDS, clean_note, raise_flag, resolve_flag
 from app.inventory.ledger import Actor, InventoryError, add_unit, set_condition
 from app.inventory.resolver import resolve
-from app.inventory.shifts import start_shift
-from app.models import EventCycle, InvDevice, InvFlag, InvScanRequest
+from app.inventory.shifts import current_shift, start_shift
+from app.inventory.sign_in import new_pin
+from app.models import EventCycle, InvDevice, InvFlag, InvScanRequest, InvShift, User
 from app.models.constants import INV_CONDITION_RETIRED, INV_FLAG_REASONS
 from tests.inventory.helpers import enrolled_client, login, make_container
 
@@ -180,6 +182,79 @@ def test_a_device_without_a_shift_is_told_to_pick_a_name(client, inv):
     answer = _post(client, code="S1", reason="DAMAGED")
     assert answer["ok"] is False and answer["need_name"] is True
     assert InvFlag.query.count() == 0
+
+
+def _expire(device):
+    shift = InvShift.query.filter_by(device_id=device.id, ended_at=None).one()
+    shift.last_activity_at = datetime.utcnow() - timedelta(minutes=16)
+    db.session.commit()
+
+
+def _held(client, inv, device, **flag):
+    add_unit(inv.laptop, None, ACTOR, [("SERIAL", "S1")])
+    db.session.commit()
+    _expire(device)
+    return _post(client, **{"code": "S1", "reason": "OTHER", "note": "lid cracked", **flag})
+
+
+def _sign_in(client, user_id):
+    pin = new_pin(db.session.get(User, user_id))
+    db.session.commit()
+    return client.post("/inv/scan/api/sign-in", json={"pin": pin}).get_json()
+
+
+def test_flag_route_holds_a_flag_when_the_shift_expired(client, inv, device):
+    answer = _held(client, inv, device)
+    assert answer["ok"] is False and answer["need_name"] is True
+    db.session.expire_all()
+    held = db.session.get(InvDevice, device.id).held_flag
+    assert held == {"reason": "OTHER", "code": "S1", "unit_id": None, "note": "lid cracked",
+                    "station": "COUNT", "user_id": "test:operator"}
+    assert InvFlag.query.count() == 0
+
+
+def test_a_refused_flag_is_not_held(client, inv, device):
+    answer = _held(client, inv, device, note="")
+    assert answer["ok"] is False and answer["message"] == "Say what is wrong."
+    db.session.expire_all()
+    assert db.session.get(InvDevice, device.id).held_flag is None
+
+
+def test_held_flag_is_sent_when_the_same_person_signs_in(client, inv, device):
+    _held(client, inv, device)
+    answer = _sign_in(client, "test:operator")
+    assert answer["ok"] is True
+    assert answer["flag_notice"] == "Your flag from before sign-in was sent."
+    flag = InvFlag.query.one()
+    assert (flag.note, flag.station_code, flag.performed_by_user_id) == (
+        "lid cracked", "COUNT", "test:operator")
+    assert flag.shift_id == current_shift(device).id
+    db.session.expire_all()
+    assert db.session.get(InvDevice, device.id).held_flag is None
+
+
+def test_held_flag_is_dropped_for_another_person(client, inv, device):
+    _held(client, inv, device)
+    answer = _sign_in(client, "test:invadmin")
+    assert answer["ok"] is True and "flag_notice" not in answer
+    db.session.expire_all()
+    assert InvFlag.query.count() == 0 and db.session.get(InvDevice, device.id).held_flag is None
+
+
+def test_a_held_flag_whose_subject_is_gone_says_so(client, inv, device):
+    _held(client, inv, device, code="NOPE-404", reason="DAMAGED", note=None)
+    answer = _sign_in(client, "test:operator")
+    assert answer["flag_notice"] == (
+        "Your flag from before sign-in could not be sent: NOPE-404 was not found.")
+    assert InvFlag.query.count() == 0
+
+
+def test_the_notice_rides_through_to_the_station_page(client, inv, device):
+    notice = "Your flag from before sign-in was sent."
+    page = client.get("/inv/scan/signed-in", query_string={"notice": notice}).get_data(as_text=True)
+    assert "notice=Your+flag" in page or "notice=Your%20flag" in page
+    landed = client.get("/inv/scan/", query_string={"notice": notice})
+    assert landed.headers["Location"].startswith("/inv/scan/count?notice=Your")
 
 
 def test_the_station_comes_from_the_device_never_the_client(client, inv, device):
@@ -512,6 +587,32 @@ def test_the_flag_note_refuses_scanner_input_under_node(tmp_path):
                    SCAN_JS=os.path.abspath(os.path.join(STATIC, "scan.js")))
     assert result.returncode == 0, result.stderr
     assert "ask ok" in result.stdout
+
+
+NOTICE_SCRIPT = ASK_SCRIPT.split("const S = require")[0] + r"""
+const replaced = [];
+globalThis.location = {search: '?notice=Your+flag+from+before+sign-in+was+sent.',
+                       pathname: '/inv/scan/count'};
+globalThis.history = {replaceState: (s, t, url) => replaced.push(url)};
+globalThis.addEventListener = () => {};
+globalThis.setInterval = () => 0;
+document.addEventListener = () => {};
+require(process.env.SCAN_JS);
+globalThis.InvScan.start({station: 'COUNT', onScan: () => Promise.resolve({ok: true})});
+assert.strictEqual(nodes.msg._text, 'Your flag from before sign-in was sent.');
+assert.deepStrictEqual(replaced, ['/inv/scan/count'], 'the notice leaves the address');
+console.log('notice ok');
+process.exit(0);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_station_shows_a_sign_in_notice_once_under_node(tmp_path):
+    """Starts the shell on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, NOTICE_SCRIPT, "notice_check.js",
+                   SCAN_JS=os.path.abspath(os.path.join(STATIC, "scan.js")))
+    assert result.returncode == 0, result.stderr
+    assert "notice ok" in result.stdout
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

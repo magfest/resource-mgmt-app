@@ -921,7 +921,8 @@
       if (answer.ok && !answer.already) {
         feedback('ok');
         leaving = true;
-        root.location.href = body.dataset.signedInUrl;
+        root.location.href = body.dataset.signedInUrl + (answer.flag_notice
+          ? '?notice=' + encodeURIComponent(answer.flag_notice) : '');
         return answer;
       }
       if (answer.switch_to) {
@@ -939,6 +940,19 @@
       }
       return answer;
     });
+  }
+
+  // A sign-in can leave one notice for the station, such as a held flag going out. It shows
+  // once; dropping it from the address keeps a reload from showing it again.
+  function showNotice() {
+    var query = root.location && root.location.search;
+    var match = query ? /[?&]notice=([^&]*)/.exec(query) : null;
+    if (!match) { return; }
+    var text = decodeURIComponent(match[1].replace(/\+/g, ' '));
+    if (text) { showMessage(text, 'info'); }
+    if (root.history && root.history.replaceState) {
+      root.history.replaceState(null, '', root.location.pathname);
+    }
   }
 
   function start(config) {
@@ -1020,6 +1034,7 @@
         leaveWith(body.dataset.endUrl, {}, body.dataset.homeUrl);
       });
     }
+    showNotice();
     field.focus();
   }
 
