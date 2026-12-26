@@ -100,7 +100,8 @@ def test_a_batch_with_no_route_says_so_and_creates_nothing(client, inv):
     db.session.commit()
     login(client, "test:invadmin")
     response = client.post(QUEUE_POST, data={"codes": "C-0001"})
-    assert "No printer is set for this label. Ask an inventory admin." in response.get_data(as_text=True)
+    assert "No printer is set for container labels. Set one on Printers." in (
+        response.get_data(as_text=True))
     assert db.session.query(InvPrintJob).count() == 0
 
 

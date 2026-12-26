@@ -10,6 +10,10 @@
   .pick-flag { color: #b45309; }
 </style>
 <h1>Picking</h1>
+{% if missing_printers %}
+<p class="pick-flag">No printer is set for {{ missing_printers|join(', ') }} labels.
+{% if is_inv_admin %}<a href="{{ url_for('inventory.printers') }}">Set them on Printers</a>{% else %}Ask an inventory admin to set them on Printers.{% endif %}</p>
+{% endif %}
 {% if not events %}
 <p class="muted">No event has submitted requests yet.</p>
 {% else %}
@@ -58,7 +62,7 @@
         <form method="post" action="{{ url_for('inventory.picking_reprint', work_item_id=r.work_item.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="page_token" value="{{ page_token }}">
-          <button type="submit" class="btn btn-small">Reprint label</button>
+          <button type="submit" class="btn btn-small">{{ 'Reprint label' if r.pick and r.pick.kickoff_printed_at else 'Print label' }}</button>
         </form>
       </td>
       {% endif %}

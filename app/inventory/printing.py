@@ -22,6 +22,7 @@ from app.models.constants import (
     INV_JOB_FAILED, INV_JOB_ITEM, INV_JOB_OWNED_UNIT, INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE,
     INV_JOB_QUEUED,
     INV_JOB_RENTED_UNIT, INV_JOB_SENT, INV_JOB_SIGNIN_CARD, INV_JOB_SOURCE_SCAN, INV_JOB_TYPES,
+    INV_JOB_WORDS,
     INV_IDENT_FESTOPS_LABEL,
     INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG,
     INV_OWNERSHIP_RENTED,
@@ -172,8 +173,17 @@ def printer_for(job_type: str) -> InvPrinter:
     """Return the active printer routed for a job type."""
     route = db.session.query(InvPrintRoute).filter_by(job_type=job_type).first()
     if route is None or not route.printer.is_active:
-        raise InventoryError("No printer is set for this label. Ask an inventory admin.")
+        words = INV_JOB_WORDS.get(job_type, job_type.lower())
+        raise InventoryError(f"No printer is set for {words} labels. Set one on Printers.")
     return route.printer
+
+
+def missing_routes(job_types: tuple[str, ...]) -> list[str]:
+    """Return the label words of the job types that have no route to an active printer."""
+    routed = {job_type for (job_type,) in db.session.query(InvPrintRoute.job_type)
+              .join(InvPrinter, InvPrinter.id == InvPrintRoute.printer_id)
+              .filter(InvPrintRoute.job_type.in_(job_types), InvPrinter.is_active.is_(True))}
+    return [INV_JOB_WORDS[job_type] for job_type in job_types if job_type not in routed]
 
 
 def sheet_printers() -> list[InvPrinter]:

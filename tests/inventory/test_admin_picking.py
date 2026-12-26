@@ -171,3 +171,33 @@ def test_page_puts_shopping_above_no_barcode(client, alloc, inv):
                  "Not picked yet", "On the shelf; nobody has picked it yet.",
                  "Needs a reservation", "Nothing to reserve.", "/inv/allocation"):
         assert text in page, text
+
+
+def test_unprinted_order_says_print_label(client, alloc, inv, sheet_route):
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    printed = supply_order(alloc, alloc.beta, [(inv.pens, 4)])
+    pick_for(printed).kickoff_printed_at = db.func.now()
+    db.session.commit()
+    login(client, "test:supplyadmin")
+    page = client.get(PAGE).get_data(as_text=True)
+    assert page.count(">Print label</button>") == 1
+    assert page.count(">Reprint label</button>") == 1
+
+
+def test_missing_kickoff_printer_names_it_and_links_printers(client, alloc, inv):
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    db.session.commit()
+    login(client, "test:invadmin")
+    page = client.get(PAGE).get_data(as_text=True)
+    assert "No printer is set for kickoff, tote, item labels." in page
+    assert 'href="/inv/admin/printers">Set them on Printers</a>' in page
+
+
+def test_missing_printer_tells_a_supply_admin_who_to_ask(client, alloc, inv, sheet_route):
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    db.session.commit()
+    login(client, "test:supplyadmin")
+    page = client.get(PAGE).get_data(as_text=True)
+    assert "No printer is set for item labels." in page
+    assert "Ask an inventory admin to set them on Printers." in page
+    assert "/inv/admin/printers" not in page

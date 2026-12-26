@@ -94,3 +94,34 @@ def test_operator_prints_from_the_picking_page(client, alloc, inv, sheet_route):
     client.post(f"/inv/picking/printers/{alloc.alpha.id}/print",
                 data={"event_id": alloc.event.id, "page_token": "abc123"})
     assert InvPrintJob.query.filter_by(code="TST27-ALPHA-PRINTERS").count() == 1
+
+
+@pytest.mark.parametrize("status", ["SUBMITTED", "AWAITING_DISPATCH", "NEEDS_INFO"])
+def test_department_with_submitted_order_is_not_listed(alloc, inv, status):
+    _printer(alloc, alloc.alpha)
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)], status=status)
+    assert _listed(alloc) == []
+
+
+def test_department_with_reopened_order_is_not_listed(alloc, inv):
+    _printer(alloc, alloc.alpha)
+    order = supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    order.status = "SUBMITTED"
+    db.session.flush()
+    assert _listed(alloc) == []
+
+
+def test_department_with_draft_order_is_listed(alloc, inv):
+    _printer(alloc, alloc.alpha)
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)], status="DRAFT")
+    assert _listed(alloc) == [("ALPHA", 1)]
+
+
+def test_started_printer_pick_stays_listed(alloc, inv, sheet_route):
+    _printer(alloc, alloc.alpha)
+    print_printer_only(alloc.event, alloc.alpha, PICKER, "printers-1")
+    make_container(inv, "C-0050", kind="BIN")
+    pick_scan("TST27-ALPHA-PRINTERS", None, None, PICKER)
+    pick_scan("C-0050", "TST27-ALPHA-PRINTERS", None, PICKER)
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)], status="SUBMITTED")
+    assert _listed(alloc) == [("ALPHA", 1)]

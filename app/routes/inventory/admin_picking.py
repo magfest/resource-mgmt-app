@@ -21,7 +21,9 @@ from app.inventory.picking import (
     no_barcode_items, pick_lines, pick_state, pickable_order, pool_check, printer_only_rows,
     shopping_lists,
 )
+from app.inventory.printing import missing_routes
 from app.models import Department, EventCycle, InvPick, InvPickEntry, InvPickTote, WorkItem
+from app.models.constants import INV_JOB_ITEM, INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE
 from app.routes import get_user_ctx
 
 from . import inventory_bp
@@ -70,6 +72,7 @@ def picking():
         printer_rows=printer_only_rows(event) if event else [],
         pool=pool_check(rows), no_barcode=no_barcode_items(rows),
         unprinted=kickoff_count(event) if event else 0,
+        missing_printers=missing_routes((INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE, INV_JOB_ITEM)),
         can_print=is_supply_admin(get_user_ctx()), page_token=secrets.token_hex(8))
 
 

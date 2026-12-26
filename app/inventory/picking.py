@@ -22,8 +22,9 @@ from app.models import (
     TechOpsServiceType, WorkItem, WorkLine, WorkPortfolio, WorkType,
 )
 from app.models.constants import (
-    INV_CONDITION_IN_SERVICE, REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_DRAFT, WORK_ITEM_STATUS_FINALIZED,
-    WORK_LINE_STATUS_APPROVED,
+    INV_CONDITION_IN_SERVICE, REQUEST_KIND_PRIMARY, WORK_ITEM_STATUS_AWAITING_DISPATCH,
+    WORK_ITEM_STATUS_DRAFT, WORK_ITEM_STATUS_FINALIZED, WORK_ITEM_STATUS_NEEDS_INFO,
+    WORK_ITEM_STATUS_SUBMITTED, WORK_ITEM_STATUS_UNAPPROVED, WORK_LINE_STATUS_APPROVED,
 )
 
 LINE_COUNTED = "COUNTED"
@@ -263,6 +264,30 @@ def main_order(event_cycle_id: int, department_id: int) -> WorkItem | None:
             .order_by(WorkItem.id).first())
 
 
+# A main order in one of these states will finalize, and its printers will ride on it.
+IN_REVIEW = (WORK_ITEM_STATUS_AWAITING_DISPATCH, WORK_ITEM_STATUS_SUBMITTED,
+             WORK_ITEM_STATUS_NEEDS_INFO, WORK_ITEM_STATUS_UNAPPROVED)
+
+
+def main_order_in_review(event_cycle_id: int, department_id: int) -> WorkItem | None:
+    """Return the department's main Supply order for the event while it is still in review.
+
+    A reopened order is back in review, so it counts too. A draft does not: it may
+    never be submitted.
+    """
+    return (db.session.query(WorkItem)
+            .join(WorkPortfolio, WorkPortfolio.id == WorkItem.portfolio_id)
+            .join(WorkType, WorkType.id == WorkPortfolio.work_type_id)
+            .filter(WorkType.code == "SUPPLY",
+                    WorkPortfolio.event_cycle_id == event_cycle_id,
+                    WorkPortfolio.department_id == department_id,
+                    WorkPortfolio.is_archived.is_(False),
+                    WorkItem.is_archived.is_(False),
+                    WorkItem.request_kind == REQUEST_KIND_PRIMARY,
+                    WorkItem.status.in_(IN_REVIEW))
+            .order_by(WorkItem.id).first())
+
+
 def printers_main_order(event_cycle_id: int, department_id: int) -> WorkItem | None:
     """Return the main order the department's printers ride on, or None when they ride alone.
 
@@ -312,6 +337,10 @@ def printer_only_rows(event: EventCycle) -> list[PrinterOnlyRow]:
         if printers_main_order(event.id, department.id) is not None:
             continue
         pick = printer_only_pick(event.id, department.id)
+        # Hold the printers back while a main order is in review; they ride on it once
+        # it finalizes. A printer-only pick already started keeps them.
+        if not _started(pick) and main_order_in_review(event.id, department.id) is not None:
+            continue
         lines = printer_lines(event.id, department.id, pick)
         if not lines:
             continue
