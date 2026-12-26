@@ -6,8 +6,10 @@ import pytest
 from app import db
 from app.inventory.picking import pick_for
 from app.inventory.shifts import start_shift
-from app.models import InvDevice, InvPickEntry, InvPickTote, InvShift
-from tests.inventory.helpers import enrolled_client, make_container, supply_order
+from app.models import InvDevice, InvPick, InvPickEntry, InvPickTote, InvShift
+from tests.inventory.helpers import (
+    enrolled_client, make_container, station_polling, supply_order,
+)
 
 BASE = "/inv/scan/api/pick/"
 SCAN, COUNT, FINISH = BASE + "scan", BASE + "count", BASE + "finish"
@@ -78,11 +80,35 @@ def test_scan_after_shift_ends_needs_sign_in(client, pk):
 
 
 def test_finish_reports_the_state_and_closes_the_order(client, pk, sheet_route):
+    station_polling(sheet_route)
+    db.session.commit()
     _post(client, SCAN, code="C-0050", pick_code=pk.code, tote_code=None)
+    _post(client, COUNT, pick_code=pk.code, tote_code="C-0050",
+          work_line_id=pk.work_item.lines[0].id, quantity=30)
     answer = _post(client, FINISH, pick_code=pk.code)
     assert answer["ok"] is True and answer["state"] == "PARTIAL"
     assert answer["message"] == "Partial: 1 line short. 1 tote label printing."
+    assert answer["short"] == [{"words": "Blue Pen", "short": 10}]
     assert pk.finished_at is not None
+
+
+def test_finish_with_nothing_picked_asks_first(client, pk, sheet_route):
+    _post(client, SCAN, code="C-0050", pick_code=pk.code, tote_code=None)
+    answer = _post(client, FINISH, pick_code=pk.code)
+    assert answer["ok"] is True and answer["confirm"] == "Nothing picked. Finish anyway?"
+    assert answer["order"]["public_id"] == pk.code
+    assert pk.finished_at is None
+
+
+def test_confirmed_finish_repeat_writes_once(client, pk, sheet_route):
+    _post(client, SCAN, code="C-0050", pick_code=pk.code, tote_code=None)
+    body = {"client_request_id": "pk-fin", "pick_code": pk.code, "confirm_empty": True}
+    first = client.post(FINISH, json=body).get_json()
+    finished_at = InvPick.query.one().finished_at
+    again = client.post(FINISH, json=body).get_json()
+    assert first == again and first["ok"] is True and first["labels"] == 0
+    db.session.expire_all()
+    assert finished_at is not None and InvPick.query.one().finished_at == finished_at
 
 
 def test_finish_with_no_order_open_is_refused(client, pk):

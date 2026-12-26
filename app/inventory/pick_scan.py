@@ -369,8 +369,10 @@ def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
                    undo_name=unit_phrase(unit))
 
 
-def pick_finish(pick_code: str | None, actor: Actor) -> dict:
+def pick_finish(pick_code: str | None, actor: Actor, confirm_empty: bool = False) -> dict:
     """Record Finish picking on the open order and queue the tote labels it needs.
+
+    With nothing picked it answers a `confirm` question instead, until `confirm_empty`.
 
     Raises:
         InventoryError: No order is open, the order was reopened, or no 4x6 printer is routed.
@@ -379,7 +381,7 @@ def pick_finish(pick_code: str | None, actor: Actor) -> dict:
     if pick is None:
         raise InventoryError(SCAN_ORDER_FIRST)
     _checked(pick)
-    return {**finish_pick(pick, actor), "order": order_payload(pick), "tote": None}
+    return {**finish_pick(pick, actor, confirm_empty), "order": order_payload(pick), "tote": None}
 
 
 def pick_scan(code: str | None, pick_code: str | None, tote_code: str | None,

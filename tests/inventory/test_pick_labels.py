@@ -14,7 +14,7 @@ from app.models import (
     InvPick, InvPickEntry, InvPickTote, InvPrinter, InvPrintJob, InvPrintRoute, SupplyOrderDetail,
 )
 from app.models.constants import INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE
-from tests.inventory.helpers import make_container, supply_order
+from tests.inventory.helpers import make_container, station_polling, supply_order
 
 ADMIN = Actor(user_id="test:supplyadmin")
 TUESDAY = "Tuesday Evening (after 6 PM)"
@@ -160,13 +160,14 @@ def test_tote_fields_name_the_department_pickup_and_order(alloc, inv):
 
 
 def test_finish_prints_only_unlabeled_totes(alloc, inv, sheet_route):
+    station_polling(sheet_route)
     order, pick, (old, new) = _picking(alloc, inv, "C-0050", "C-0051")
     old.label_printed_at, old.label_rooms = db.func.now(), []
     _put(pick, new, order, 40)
     answer = finish_pick(pick, ADMIN)
     jobs = InvPrintJob.query.all()
     assert [(job.job_type, job.code) for job in jobs] == [(INV_JOB_PICK_TOTE, "C-0051")]
-    assert answer == {"state": PICK_COMPLETE, "labels": 1,
+    assert answer == {"state": PICK_COMPLETE, "labels": 1, "short": [],
                       "message": "Complete. 1 tote label printing."}
     assert new.label_printed_at is not None and new.label_rooms == []
 
@@ -187,6 +188,7 @@ def test_finish_reprints_a_tote_whose_printer_rooms_changed(alloc, inv, sheet_ro
 
 
 def test_finish_reports_partial_with_short_count(alloc, inv, sheet_route):
+    station_polling(sheet_route)
     order, pick, (tote,) = _picking(alloc, inv, "C-0050")
     _put(pick, tote, order, 30)
     answer = finish_pick(pick, ADMIN)
@@ -194,7 +196,50 @@ def test_finish_reports_partial_with_short_count(alloc, inv, sheet_route):
     assert answer["message"] == "Partial: 1 line short. 1 tote label printing."
 
 
+def test_finish_with_nothing_picked_asks_first(alloc, inv, sheet_route):
+    _, pick, _ = _picking(alloc, inv, "C-0050")
+    answer = finish_pick(pick, ADMIN)
+    assert answer == {"confirm": "Nothing picked. Finish anyway?"}
+    assert pick.finished_at is None and InvPrintJob.query.count() == 0
+
+
+def test_confirmed_empty_finish_prints_no_label(alloc, inv, sheet_route):
+    _, pick, _ = _picking(alloc, inv, "C-0050")
+    answer = finish_pick(pick, ADMIN, confirm_empty=True)
+    assert answer["labels"] == 0 and pick.finished_at is not None
+    assert answer["state"] == PICK_PARTIAL and answer["message"] == "Partial: 1 line short."
+
+
+def test_finish_with_nothing_to_pick_does_not_ask(alloc, inv, sheet_route):
+    inv.pens.pick_at_pickup = True
+    _, pick, _ = _picking(alloc, inv, "C-0050")
+    answer = finish_pick(pick, ADMIN)
+    assert answer["state"] == PICK_COMPLETE and pick.finished_at is not None
+
+
+def test_empty_tote_gets_no_label(alloc, inv, sheet_route):
+    order, pick, (full, _) = _picking(alloc, inv, "C-0050", "C-0051")
+    _put(pick, full, order, 40)
+    answer = finish_pick(pick, ADMIN)
+    assert answer["labels"] == 1
+    assert [job.code for job in InvPrintJob.query.all()] == ["C-0050"]
+
+
+def test_finish_lists_short_lines(alloc, inv, sheet_route):
+    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    _put(pick, tote, order, 36)
+    assert finish_pick(pick, ADMIN)["short"] == [{"words": "Blue Pen", "short": 4}]
+
+
+def test_finish_says_offline_when_the_station_is_unseen(alloc, inv, sheet_route):
+    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    _put(pick, tote, order, 40)
+    answer = finish_pick(pick, ADMIN)
+    assert answer["message"].endswith("1 tote label queued; print station offline.")
+
+
 def test_render_job_uses_the_tote_layout(alloc, inv, sheet_route):
     order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    _put(pick, tote, order, 40)
     finish_pick(pick, ADMIN)
     assert render_job(InvPrintJob.query.one()).count("^FDQA,C-0050^FS") == 2

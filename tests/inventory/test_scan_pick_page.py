@@ -147,12 +147,36 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   find(panel, 'Finish picking').handlers.click();
   await tick();
   assert.deepEqual(writes[4].body, {pick_code: 'TST27-ALPHA-SUP-1'});
-  writes[4].resolve({ok: true, message: 'Complete.', state: 'COMPLETE', order: ORDER, tote: null});
+  const ASK = 'Nothing picked. Finish anyway?';
+  writes[4].resolve({ok: true, confirm: ASK, order: ORDER, tote: null});
   await tick();
-  assert.ok(texts(panel).includes('Scan the next order label or a tote.'));
+  assert.ok(texts(panel).includes(ASK) && find(panel, 'Finish anyway'));
+  assert.ok(!texts(panel).includes('Wipes'), 'the question replaces the order');
+  find(panel, 'Keep picking').handlers.click();
+  assert.ok(texts(panel).includes('Wipes') && texts(panel).includes('Tote: C-0050 (active)'),
+    'Keep picking redraws the order with its tote');
+  assert.equal(writes.length, 5, 'Keep picking posts nothing');
+
+  find(panel, 'Finish picking').handlers.click();
+  await tick();
+  writes[5].resolve({ok: true, confirm: ASK, order: ORDER, tote: null});
+  await tick();
+  find(panel, 'Finish anyway').handlers.click();
+  await tick();
+  assert.deepEqual(writes[6].body, {pick_code: 'TST27-ALPHA-SUP-1', confirm_empty: true});
+  const short = [];
+  for (let i = 1; i <= 12; i += 1) { short.push({words: 'Item ' + i, short: i}); }
+  writes[6].resolve({ok: true, message: 'Partial: 12 lines short.', state: 'PARTIAL',
+    short: short, order: ORDER, tote: null});
+  await tick();
+  const done = texts(panel);
+  assert.ok(done.includes('Scan the next order label or a tote.'));
+  assert.ok(done.indexOf('Short:') > done.indexOf('Scan the next order label or a tote.'));
+  assert.ok(done.includes('Item 1: 1 short') && done.includes('Item 10: 10 short'));
+  assert.ok(!done.includes('Item 11: 11 short') && done.includes('and 2 more'));
   p = onScan('C-0051');
   await tick();
-  assert.deepEqual(writes[5].body, {code: 'C-0051', pick_code: null, tote_code: null});
+  assert.deepEqual(writes[7].body, {code: 'C-0051', pick_code: null, tote_code: null});
 
   assert.equal(held, false, 'nothing on the page is unsaved');
   const source = fs.readFileSync(process.env.PICK_JS, 'utf8');

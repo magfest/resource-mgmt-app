@@ -6,6 +6,17 @@ from app.models import (
 )
 
 
+def station_polling(printer):
+    """Attach a print station that polled just now, so Finish reads its labels as printing."""
+    from datetime import datetime
+    from app.inventory.devices import enroll_device
+    device, _ = enroll_device(f"{printer.name} PC", "test:invadmin", station_code="PRINT")
+    device.last_seen_at = datetime.utcnow()
+    printer.device_id = device.id
+    db.session.flush()
+    return device
+
+
 def login(client, user_id):
     with client.session_transaction() as sess:
         sess["active_user_id"] = user_id

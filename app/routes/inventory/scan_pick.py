@@ -62,6 +62,7 @@ def scan_pick_finish():
     data = _json_body()
 
     def finish() -> dict:
-        return pick_finish(_optional_text(data, "pick_code"), scan_actor())
+        return pick_finish(_optional_text(data, "pick_code"), scan_actor(),
+                           confirm_empty=data.get("confirm_empty") is True)
 
     return jsonify(run_once(data.get("client_request_id"), finish))

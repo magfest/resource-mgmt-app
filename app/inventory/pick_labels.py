@@ -15,7 +15,7 @@ from app.inventory.picking import (
     LINE_AT_PICKUP, NOT_PICKED_KINDS, RIDES_ON, PickLine, line_room, open_orders, order_lines,
     pick_for, pick_lines, pick_state, printer_lines, printer_only_pick_for, printers_main_order,
 )
-from app.inventory.printing import is_sheet, printer_for, request_label
+from app.inventory.printing import is_sheet, printer_for, printer_status, request_label
 from app.models import (
     Department, EventCycle, InvPick, InvPickEntry, InvPickTote, InvPrinter, InvPrintJob,
     SupplyOrderDetail, TechOpsLineDetail, WorkItem, WorkLine, WorkPortfolio, WorkType,
@@ -27,6 +27,7 @@ from app.models.constants import (
 NO_ROOM = "No room"
 PICK_NEEDS_SHEET = "Pick labels print on a 4x6 printer. Pick a 4x6 printer."
 NOT_PICKABLE = "Only a finalized order that is not closed can be picked."
+NOTHING_PICKED = "Nothing picked. Finish anyway?"
 
 
 def _sheet_printer(job_type: str) -> InvPrinter:
@@ -188,31 +189,41 @@ def queue_tote_label(pick: InvPick, tote: InvPickTote, actor: Actor, client_requ
     return job
 
 
-def finish_pick(pick: InvPick, actor: Actor) -> dict:
+def finish_pick(pick: InvPick, actor: Actor, confirm_empty: bool = False) -> dict:
     """Record a finish and queue a label for each tote that needs one.
 
-    A tote needs a label when it has none for this pick, or when its printer rooms
-    changed since its label printed. Other labels stay valid, because a label shows
-    neither contents nor a tote count.
+    A tote needs a label when it holds something and has no label for this pick,
+    or when its printer rooms changed since its label printed. A label shows
+    neither contents nor a tote count, so other labels stay valid. With lines
+    short and nothing picked, it asks first and writes nothing.
     """
+    lines = pick_lines(pick)
+    filled = {tote_id for (tote_id,) in db.session.query(InvPickEntry.tote_id)
+              .filter(InvPickEntry.pick_id == pick.id).distinct()}
+    if not filled and not confirm_empty and any(line.short for line in lines):
+        return {"confirm": NOTHING_PICKED}
     now = datetime.utcnow()
     pick.finished_at = now
-    totes = (db.session.query(InvPickTote).filter_by(pick_id=pick.id)
-             .order_by(InvPickTote.id).all())
+    totes = (db.session.query(InvPickTote)
+             .filter(InvPickTote.pick_id == pick.id, InvPickTote.id.in_(filled))
+             .order_by(InvPickTote.id).all()) if filled else []
     due = []
     for tote in totes:
         rooms = printer_rooms(tote)
         if tote.label_printed_at is None or (tote.label_rooms or []) != rooms:
             due.append((tote, rooms))
+    printer = None
     if due:
         printer = _sheet_printer(INV_JOB_PICK_TOTE)
         stamp = int(now.timestamp() * 1000)
         for tote, rooms in due:
             queue_tote_label(pick, tote, actor, f"tote-{tote.id}-{stamp}", printer, rooms)
-    lines = pick_lines(pick)
     state = pick_state(pick, lines)
-    short = sum(1 for line in lines if line.short)
-    message = f"Partial: {_plural(short, 'line')} short." if short else "Complete."
+    short = [{"words": line.words, "short": line.short} for line in lines if line.short]
+    message = f"Partial: {_plural(len(short), 'line')} short." if short else "Complete."
     if due:
-        message += f" {_plural(len(due), 'tote label')} printing."
-    return {"state": state, "labels": len(due), "message": message}
+        # A label waits in the queue until the print station polls; say so when it is not.
+        where = "printing" if printer_status(printer)["station_seen"] else (
+            "queued; print station offline")
+        message += f" {_plural(len(due), 'tote label')} {where}."
+    return {"state": state, "labels": len(due), "short": short, "message": message}

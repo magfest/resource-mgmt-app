@@ -11,8 +11,11 @@
     scanTote: 'Scan a tote.',
     scanThings: 'Scan a tote, item or tag.',
     failed: 'That scan failed. Scan it again.',
-    padOpen: 'Press OK or Cancel first.'
+    padOpen: 'Press OK or Cancel first.',
+    finishAnyway: 'Finish anyway',
+    keepPicking: 'Keep picking'
   };
+  var SHORT_SHOWN = 10;
 
   // Runs steps one at a time in call order, so a tap during a scan waits for it.
   function createGate() {
@@ -54,8 +57,19 @@
     return 'Only ' + left + ' left. If you put in more, take the extras out.';
   }
 
+  // What Finish left short, so the picker can chase it before the next order.
+  function shortRows(short) {
+    if (!short || !short.length) { return []; }
+    var rows = ['Short:'];
+    short.slice(0, SHORT_SHOWN).forEach(function (line) {
+      rows.push(line.words + ': ' + line.short + ' short');
+    });
+    if (short.length > SHORT_SHOWN) { rows.push('and ' + (short.length - SHORT_SHOWN) + ' more'); }
+    return rows;
+  }
+
   var pure = {MESSAGES: MESSAGES, createGate: createGate, lineCount: lineCount,
-              takeText: takeText, padLines: padLines, overText: overText};
+              takeText: takeText, padLines: padLines, overText: overText, shortRows: shortRows};
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
   if (typeof document === 'undefined') { return; }
 
@@ -68,6 +82,8 @@
   var pickCode = null;  // the open order's code, or null
   var toteCode = null;  // the active tote's code, or null
   var finished = false; // a Finish just closed the order
+  var shortList = [];   // the lines that Finish left short, drawn under the next-order prompt
+  var asking = null;    // Finish's question, drawn in place of the order until answered
   var padOpen = false;  // the quantity pad is drawn; a scan now would throw it away
   var gate = createGate();
 
@@ -121,10 +137,20 @@
     var box = el('div', 'cnt');
     if (!order) {
       box.appendChild(el('div', 'cnt-step', finished ? MESSAGES.scanNext : MESSAGES.scanOrder));
+      shortRows(finished ? shortList : []).forEach(function (row) {
+        box.appendChild(el('div', 'cnt-note', row));
+      });
       panel.appendChild(box);
       return;
     }
     box.appendChild(headNode());
+    if (asking) {
+      box.appendChild(el('div', 'cnt-step', asking));
+      box.appendChild(button(MESSAGES.finishAnyway, 'cnt-submit', function () { finish(true); }));
+      box.appendChild(button(MESSAGES.keepPicking, 'cnt-cancel', keepPicking));
+      panel.appendChild(box);
+      return;
+    }
     // The server sends Supply lines in category order and TechOps printers last,
     // so a heading draws whenever the group changes.
     var group = null;
@@ -138,7 +164,7 @@
     });
     var foot = el('div', 'cnt-foot');
     foot.appendChild(el('div', 'cnt-sub', toteCode ? MESSAGES.scanThings : MESSAGES.scanTote));
-    foot.appendChild(button('Finish picking', 'cnt-submit', finish));
+    foot.appendChild(button('Finish picking', 'cnt-submit', function () { finish(false); }));
     box.appendChild(foot);
     panel.appendChild(box);
   }
@@ -149,6 +175,7 @@
     pickCode = order ? order.public_id : null;
     toteCode = answer.tote || null;
     finished = false;
+    asking = null;
   }
 
   function offerUndo(name) {
@@ -191,12 +218,18 @@
     }).catch(function () { fail(MESSAGES.failed); });
   }
 
-  function finish() {
+  // A Finish with nothing picked comes back as a question; only the answer posts again.
+  function finish(confirmEmpty) {
     return gate.run(function () {
       if (!pickCode) { return null; }
-      return S.write(cfg.finishUrl, {pick_code: pickCode}).then(function (answer) {
+      var body = {pick_code: pickCode};
+      if (confirmEmpty) { body.confirm_empty = true; }
+      return S.write(cfg.finishUrl, body).then(function (answer) {
         if (answer.need_name || answer.fatal) { return; }
-        if (!answer.ok) { fail(answer.message); render(); return; }
+        if (!answer.ok) { asking = null; fail(answer.message); render(); return; }
+        if (answer.confirm) { asking = answer.confirm; render(); return; }
+        asking = null;
+        shortList = answer.short || [];
         order = null;
         pickCode = null;
         toteCode = null;
@@ -207,6 +240,12 @@
         refocus();
       });
     }).catch(function () { fail(MESSAGES.failed); });
+  }
+
+  function keepPicking() {
+    asking = null;
+    render();
+    refocus();
   }
 
   // Only an answer that wrote something reports ok, so the shell's repeat guard skips a
