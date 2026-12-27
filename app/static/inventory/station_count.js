@@ -349,22 +349,26 @@
     refocus();
   }
 
+  // The pad pattern Pick and Move share: the item, then where it is. No expected number
+  // shows here, so it cannot steer the count. The lines carry the code, so no header goes on top.
+  function padLines(name) { return [name, 'Current Loc: ' + count.code]; }
+
   function pickItem(item) {
     if (!count) { return; }
     // An older cached page may send items without a prompt.
-    S.showMessage(item.prompt || item.name + ': how many?', 'info');
-    S.numberPad({packSize: item.pack_size, allowAbout: true}, function (answer) {
-      if (!answer) { S.showMessage('', 'info'); render(); refocus(); return; }
-      edit(function () { count.setLine(item, answer.quantity, answer.about); });
-      S.feedback('ok');
-    });
-    withHead();
+    S.showMessage(item.prompt || 'Count each one.', 'info');
+    S.numberPad({packSize: item.pack_size, allowAbout: true, lines: padLines(item.name)},
+      function (answer) {
+        if (!answer) { S.showMessage('', 'info'); render(); refocus(); return; }
+        edit(function () { count.setLine(item, answer.quantity, answer.about); });
+        S.feedback('ok');
+      });
   }
 
   function discard(l) {
     if (submitting) { fail(MESSAGES.submitting); return; }
-    S.showMessage(l.name + ': how many thrown out?', 'info');
-    S.numberPad({}, function (answer) {
+    S.showMessage('How many were thrown out?', 'info');
+    S.numberPad({lines: padLines(l.name)}, function (answer) {
       if (!answer) { S.showMessage('', 'info'); render(); refocus(); return; }
       S.showMessage('Why was ' + l.name + ' thrown out?', 'info');
       S.choose(REASONS, function (reason) {
@@ -373,7 +377,6 @@
       panel.appendChild(button('Back', 'choice', function () { render(); refocus(); }));
       withHead();
     });
-    withHead();
   }
 
   function search() {

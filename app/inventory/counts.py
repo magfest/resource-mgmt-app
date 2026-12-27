@@ -223,11 +223,13 @@ def submit_count(count: InvCount, lines: list[CountLineIn], actor: Actor) -> dic
 
 
 def count_prompt(item: SupplyItem) -> str:
-    """Say what to count. The pad records single items unless Packs is tapped."""
-    prompt = f"How many {item.item_name}? Count each one"
+    """Say how to count. The pad records single items unless Packs is tapped.
+
+    The pad names the item itself, so the instruction leaves the name out.
+    """
     if item.pack_size and item.pack_size > 1:
-        return f"{prompt}, or tap Packs of {item.pack_size}."
-    return f"{prompt}."
+        return f"Count each one, or tap Packs of {item.pack_size}."
+    return "Count each one."
 
 
 def item_choice(item: SupplyItem) -> dict:
