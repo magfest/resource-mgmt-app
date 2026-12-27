@@ -28,6 +28,7 @@ from app.models import (
     ContractType,
     ExpenseAccount,
     FrequencyOption,
+    InvLabelPrefix,
     PriorityLevel,
     SpendType,
     SupplyCategory,
@@ -630,6 +631,27 @@ def seed_reference_data():
         print("  Created priority levels")
 
 
+# The migration that creates inv_label_prefixes inserts these same rows; keep both in step.
+LABEL_PREFIXES = (
+    ("A", "Assets", "An owned asset. One code for the life of the asset."),
+    ("R", "Rentals", "A rented asset. Not in use yet."),
+    ("C", "Containers", "A tote, bin, pallet, cage or gaylord."),
+    ("P", "Places", "A fixed place, such as a warehouse location."),
+    ("Q", "Quantity items", "A counted catalog item. A scan opens the number pad."),
+    ("E", "Expendables", "Not in use yet."),
+)
+
+
+def seed_label_prefixes() -> None:
+    """Insert the label prefix letters that are missing. Does not commit."""
+    have = {letter for (letter,) in db.session.query(InvLabelPrefix.letter)}
+    for letter, name, description in LABEL_PREFIXES:
+        if letter not in have:
+            db.session.add(InvLabelPrefix(letter=letter, name=name, description=description,
+                                          is_active=True))
+    db.session.flush()
+
+
 def seed_hotel_expense_accounts(
     approval_groups: dict[str, ApprovalGroup],
     spend_types: dict[str, SpendType],
@@ -809,6 +831,7 @@ def run_bootstrap() -> None:
     seed_techops_service_types(approval_groups)
     spend_types = seed_spend_types()
     seed_reference_data()
+    seed_label_prefixes()
     seed_hotel_expense_accounts(approval_groups, spend_types)
 
     db.session.commit()

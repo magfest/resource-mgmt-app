@@ -81,8 +81,10 @@ class SupplyItem(db.Model):
     # Supply catalog.
     is_serialized = db.Column(db.Boolean, nullable=False, default=False)
     is_orderable = db.Column(db.Boolean, nullable=False, default=True)
-    # A manufacturer UPC or a FestOps I- label code, stored normalized.
+    # A manufacturer barcode, stored normalized.
     barcode = db.Column(db.String(64), nullable=True, index=True)
+    # The item's Q label code; scans beside the maker barcode.
+    label_code = db.Column(db.String(16), nullable=True, unique=True)
     # Base units per pack, such as 12 for a box of Sharpies. NULL means the
     # model is never counted in packs.
     pack_size = db.Column(db.Integer, nullable=True)

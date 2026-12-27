@@ -111,6 +111,19 @@ INV_IDENT_SERIAL = "SERIAL"
 INV_IDENT_MAC = "MAC"
 INV_IDENT_UNIQUE_KINDS = (INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG)
 
+# Label code registry (inv_label_codes). A code moves UNASSIGNED -> ACTIVE -> RETIRED;
+# a RETIRED code is never issued again.
+INV_CODE_UNASSIGNED = "UNASSIGNED"
+INV_CODE_ACTIVE = "ACTIVE"
+INV_CODE_RETIRED = "RETIRED"
+INV_CODE_ENTITY_CONTAINER = "CONTAINER"
+INV_CODE_ENTITY_UNIT = "UNIT"
+INV_CODE_ENTITY_ITEM = "ITEM"
+# An alias row records a pre-registry label (LABEL) or, for an asset that had only a
+# MAGFest tag, that tag (TAG). Only LABEL rows are matched when an old label is scanned.
+INV_ALIAS_LABEL = "LABEL"
+INV_ALIAS_TAG = "TAG"
+
 INV_DISCARD_REASONS = ("DRIED_OUT", "BROKEN", "EXPIRED", "OTHER")
 
 # A scanner station. Look up shows what a scan is. Count records quantities in

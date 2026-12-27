@@ -9,6 +9,7 @@ import pytest
 
 from app import db
 from app.models.constants import INV_JOB_SIGNIN_CARD, INV_PICK_JOB_TYPES
+from app.seeds.bootstrap import seed_label_prefixes
 from app.models import (
     ApprovalGroup, Department, EventCycle, InvContainerKind, InvPrinter, InvPrintRoute,
     ROLE_INVENTORY_ADMIN, ROLE_INVENTORY_OPERATOR, ROLE_SUPER_ADMIN, ROLE_WORKTYPE_ADMIN,
@@ -40,6 +41,7 @@ def inv(app):
                                        is_fixed=code == "LOCATION")
         db.session.add(kinds[code])
 
+    seed_label_prefixes()
     category = SupplyCategory(code="GENERAL", name="General", is_active=True)
     db.session.add(category)
     db.session.flush()

@@ -681,6 +681,66 @@ class InvLabelSequence(db.Model):
     next_value = db.Column(db.Integer, nullable=False, default=1)
 
 
+_ACTIVE_CODE = "status = 'ACTIVE'"
+
+
+class InvLabelPrefix(db.Model):
+    """One label letter and what it binds to. A letter is never reused for another meaning."""
+    __tablename__ = "inv_label_prefixes"
+
+    letter = db.Column(db.String(1), primary_key=True)
+    name = db.Column(db.String(64), nullable=False)
+    description = db.Column(db.String(255), nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class InvLabelCode(db.Model):
+    """Every label code ever made, with its status and what it is bound to.
+
+    The entity's own field (container label_code, unit FESTOPS_LABEL identifier, item
+    label_code) holds the same code while the row is ACTIVE; both change together.
+    """
+    __tablename__ = "inv_label_codes"
+
+    code = db.Column(db.String(16), primary_key=True)
+    prefix = db.Column(db.String(1), db.ForeignKey(
+        "inv_label_prefixes.letter", name="fk_inv_label_codes_prefix"), nullable=False)
+    status = db.Column(db.String(16), nullable=False)
+    entity_type = db.Column(db.String(16), nullable=True)
+    entity_id = db.Column(db.Integer, nullable=True)
+    # Set for R codes, which belong to one event's rentals.
+    event_cycle_id = db.Column(db.Integer, db.ForeignKey(
+        "event_cycles.id", name="fk_inv_label_codes_event_cycle_id"), nullable=True)
+    issued_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    assigned_at = db.Column(db.DateTime, nullable=True)
+    retired_at = db.Column(db.DateTime, nullable=True)
+
+    __table_args__ = (
+        db.Index(
+            "uq_inv_label_codes_active_entity", "entity_type", "entity_id",
+            unique=True,
+            postgresql_where=db.text(_ACTIVE_CODE),
+            sqlite_where=db.text(_ACTIVE_CODE),
+        ),
+    )
+
+
+class InvLabelAlias(db.Model):
+    """An old label's text and the code that replaced it, until the new label is scanned."""
+    __tablename__ = "inv_label_aliases"
+
+    old_code = db.Column(db.String(64), primary_key=True)
+    old_kind = db.Column(db.String(8), nullable=False)
+    entity_type = db.Column(db.String(16), nullable=False)
+    entity_id = db.Column(db.Integer, nullable=False)
+    new_code = db.Column(db.String(16), db.ForeignKey(
+        "inv_label_codes.code", name="fk_inv_label_aliases_new_code"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    # Set by the first scan of the new code; null rows make the relabel list.
+    relabeled_at = db.Column(db.DateTime, nullable=True)
+
+
 class InvPrinter(db.Model):
     """A label printer served by one print station."""
     __tablename__ = "inv_printers"
