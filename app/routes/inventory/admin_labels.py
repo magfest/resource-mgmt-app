@@ -76,7 +76,7 @@ class _Found:
         return label_spec(self.code, self.fields, local_today() if self.printed else None)
 
 
-def _find(code: str) -> _Found | None:
+def find_label(code: str) -> _Found | None:
     """Return the label for an existing code, or None when nothing holds it."""
     labelled = label_code(code)
     if labelled is not None and labelled[0] in CONTAINER_PREFIXES:
@@ -111,8 +111,8 @@ _JOB_TYPE_BY_PREFIX = {PREFIX_CONTAINER: INV_JOB_CONTAINER, PREFIX_PLACE: INV_JO
 
 
 def _find_or_reserved(code: str) -> _Found | None:
-    """Like _find, but a printed code with no record yet gets a blank label."""
-    found = _find(code)
+    """Like find_label, but a printed code with no record yet gets a blank label."""
+    found = find_label(code)
     if found is not None:
         return found
     row = lookup(label_code(code))
@@ -122,7 +122,7 @@ def _find_or_reserved(code: str) -> _Found | None:
 
 
 def _spec_for(code: str) -> LabelSpec | None:
-    found = _find(code)
+    found = find_label(code)
     return found.spec() if found else None
 
 
@@ -149,7 +149,7 @@ def _sort_codes(raw: str, find) -> tuple[list[_Found], list[str], list[str], lis
 
 
 def _specs_from_codes(raw: str):
-    found, unknown, unprintable, overflow = _sort_codes(raw, _find)
+    found, unknown, unprintable, overflow = _sort_codes(raw, find_label)
     return [f.spec() for f in found], unknown, unprintable, overflow
 
 
@@ -201,6 +201,22 @@ def reprint_labels():
     return _batch_page(specs, _dpi(), unknown, unprintable, overflow)
 
 
+def send_labels(found: list[_Found], sheet: InvPrinter | None = None) -> None:
+    """Queue one job per label as one batch. A repeated send_token returns the first send's jobs.
+
+    Raises:
+        InventoryError: A job type has no route; nothing is queued once the caller rolls back.
+    """
+    token = _send_token()
+    batch_id = secrets.token_hex(8)
+    actor = admin_actor()
+    for n, hit in enumerate(found):
+        request_label(hit.job_type, hit.code, hit.fields, actor, INV_JOB_SOURCE_BATCH,
+                      printed_date=local_today() if hit.unit else None,
+                      unit=hit.unit, container=hit.container, batch_id=batch_id,
+                      client_request_id=f"{token}-{n}", printer=sheet)
+
+
 @inventory_bp.post("/admin/labels/queue")
 @require_inventory_operator
 def queue_labels():
@@ -232,15 +248,8 @@ def queue_labels():
         flash_skipped()
         flash("Nothing to queue.", "error")
         return redirect(url_for("inventory.print_queue"))
-    token = _send_token()
-    batch_id = secrets.token_hex(8)
-    actor = admin_actor()
     try:
-        for n, hit in enumerate(found):
-            request_label(hit.job_type, hit.code, hit.fields, actor, INV_JOB_SOURCE_BATCH,
-                          printed_date=local_today() if hit.unit else None,
-                          unit=hit.unit, container=hit.container, batch_id=batch_id,
-                          client_request_id=f"{token}-{n}", printer=sheet)
+        send_labels(found, sheet)
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")

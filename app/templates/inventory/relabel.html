@@ -1,0 +1,43 @@
+{% extends "layout/base.html" %}
+{% block title %}Relabel - Inventory{% endblock %}
+{% block content %}
+<h1>Relabel</h1>
+<p class="muted mb-16">
+  These still wear an old label. The old label keeps working until the new one is on.
+  A row leaves this list the first time its new label is scanned.
+</p>
+{% if total %}
+{% if is_inv_admin %}
+<form method="post" action="{{ url_for('inventory.relabel_queue') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="send_token" value="{{ send_token }}">
+  <div class="row mb-16">
+    <button type="submit" class="btn">Print ticked labels</button>
+    <button type="submit" name="all" value="1" class="btn">Print all {{ total }} labels</button>
+  </div>
+{% endif %}
+{% for group, rows in grouped.items() if rows %}
+  <h2>{{ group }} ({{ rows|length }})</h2>
+  <table class="responsive-cards">
+    <thead><tr><th>New label</th><th>Old label</th><th>Name</th><th>Where</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td data-label="New label">
+          {% if is_inv_admin and row.code %}
+          <label><input type="checkbox" name="code" value="{{ row.code }}"> <code>{{ row.code }}</code></label>
+          {% elif row.code %}<code>{{ row.code }}</code>{% else %}<span class="muted">No number</span>{% endif %}
+        </td>
+        <td data-label="Old label">{% for old in row.old %}<code>{{ old }}</code>{{ ', ' if not loop.last }}{% endfor %}</td>
+        <td data-label="Name">{{ row.name }}</td>
+        <td data-label="Where">{{ row.where or '' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endfor %}
+{% if is_inv_admin %}</form>{% endif %}
+{% else %}
+<p class="muted">Every old label has been replaced.</p>
+{% endif %}
+{% endblock %}
