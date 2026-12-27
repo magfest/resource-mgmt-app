@@ -87,16 +87,21 @@ def cut_words(text: str) -> str:
 
 
 def line_option(department: str, public_id: str | None, line_number: int | None, words: str,
-                left: int = 0) -> str:
-    """Name a line in an asset dropdown; ` · {k} left` shows only while it has room."""
-    text = f"{department} · {short_order(public_id)} line {line_number} · {cut_words(words)}"
+                left: int = 0, pick_code: str | None = None) -> str:
+    """Name a line in an asset dropdown; ` · {k} left` shows only while it has room.
+
+    A TechOps printer line names the pick it rides on, the code the CT60 shows.
+    """
+    picked_on = f" · picked on {short_order(pick_code)}" if pick_code else ""
+    text = (f"{department} · {short_order(public_id)} line {line_number}{picked_on}"
+            f" · {cut_words(words)}")
     return f"{text} · {left} left" if left > 0 else text
 
 
-def option_text(line: DemandLine) -> str:
+def option_text(line: DemandLine, pick_codes: dict[int, str] | None = None) -> str:
     """Name one of this event's lines in an asset dropdown."""
     return line_option(line.department_name, line.public_id, line.line_number, line.words,
-                       line.left)
+                       line.left, (pick_codes or {}).get(line.work_line_id))
 
 
 @dataclass
@@ -105,7 +110,8 @@ class ChoiceGroup:
     options: list[tuple[int, str]]
 
 
-def asset_choices(lines, department_id: int | None) -> list[ChoiceGroup]:
+def asset_choices(lines, department_id: int | None,
+                  pick_codes: dict[int, str] | None = None) -> list[ChoiceGroup]:
     """Group the open lines with room, of one department when given, by department name."""
     by_department: dict[int, list[DemandLine]] = {}
     for line in lines:
@@ -113,6 +119,7 @@ def asset_choices(lines, department_id: int | None) -> list[ChoiceGroup]:
                 department_id is None or line.department_id == department_id):
             by_department.setdefault(line.department_id, []).append(line)
     groups = [ChoiceGroup(department=members[0].department_name,
-                          options=[(line.work_line_id, option_text(line)) for line in members])
+                          options=[(line.work_line_id, option_text(line, pick_codes))
+                                   for line in members])
               for members in by_department.values()]
     return sorted(groups, key=lambda group: group.department.casefold())

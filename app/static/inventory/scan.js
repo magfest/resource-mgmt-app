@@ -7,6 +7,11 @@
 
   var IDLE_MS = 80;          // quiet time after the last input that ends a code
   var REPEAT_MS = 5000;      // the same code inside this window posts nothing
+  // A scanner types a code in one input event or several characters a few ms apart;
+  // a person on the CT60 keyboard is around 100 ms per key at the fastest.
+  var BURST_CHARS = 4;
+  var BURST_GAP_MS = 30;
+  var BURST_SUBMIT_MS = 300; // the scanner's Enter lands this soon after its last character
   var REFOCUS_MS = 250;
   var PAUSE_SHOW_MS = 500;   // focus must stay lost this long before the paused banner shows
   var REQUEST_TIMEOUT_MS = 15000;
@@ -37,7 +42,9 @@
     signedInAlready: 'You are signed in already.',
     scanCard: 'Scan your sign-in card, or type your PIN.',
     pinLength: 'Type all 6 digits of your PIN.',
-    signInCard: 'That is a sign-in card.'
+    signInCard: 'That is a sign-in card.',
+    scanInNote: 'That was a scan. Type the note, or tap Cancel.',
+    padEmpty: 'Type how many, then tap OK.'
   };
 
   // Mirrors is_card_code in app/inventory/codes.py: OP- and 12 Crockford base32 characters.
@@ -47,13 +54,22 @@
     return CARD_PATTERN.test(String(raw == null ? '' : raw).trim().toUpperCase());
   }
 
+  // True when this input event is scanner output: one event adding BURST_CHARS or more,
+  // or the last BURST_CHARS characters each under BURST_GAP_MS apart.
+  function isBurst(gapsMs, added) {
+    if (added >= BURST_CHARS) { return true; }
+    var fast = 0;
+    for (var i = gapsMs.length - 1; i >= 0 && gapsMs[i] < BURST_GAP_MS; i -= 1) { fast += 1; }
+    return fast >= BURST_CHARS - 1;
+  }
+
   // Words for the switch prompt. The server's message names a card on both paths,
   // so the PIN path builds its own question.
   function switchPromptText(answer, byPin) {
     return {
       text: byPin ? 'Switch to ' + answer.switch_to + '?' : 'This is ' + answer.switch_to + "'s card.",
-      go: 'Switch to ' + answer.switch_first,
-      keep: 'Keep ' + answer.current_first + ' signed in'
+      go: 'Switch to ' + answer.switch_to,
+      keep: 'Keep ' + answer.current_name + ' signed in'
     };
   }
 
@@ -367,7 +383,7 @@
               flagScanSound: flagScanSound, flagLookup: flagLookup, createCapture: createCapture, createRepeatGuard: createRepeatGuard,
               createScanQueue: createScanQueue, createWriteQueue: createWriteQueue,
               createPauseWatch: createPauseWatch, interpretResponse: interpretResponse,
-              isCardCode: isCardCode, switchPromptText: switchPromptText,
+              isCardCode: isCardCode, switchPromptText: switchPromptText, isBurst: isBurst,
               MESSAGES: MESSAGES, esc: esc, IDLE_MS: IDLE_MS, REPEAT_MS: REPEAT_MS};
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
   if (typeof document === 'undefined') { return; }
@@ -599,7 +615,9 @@
 
   function focusCapture() { if (!asking) { field.focus(); } }
 
-  function drawAskText(label, onDone) {
+  // opts.noScans refuses scanner output, for free text that other people read later.
+  function drawAskText(label, onDone, opts) {
+    opts = opts || {};
     asking = true;
     paused.hidden = true;
     clearPanel();
@@ -609,23 +627,65 @@
     input.type = 'text';
     input.autocomplete = 'off';
     name.appendChild(input);
+    var warn = el('p', 'hint');
     var ok = el('button', 'choice', 'OK');
     ok.type = 'submit';
     var cancel = el('button', 'choice', 'Cancel');
     cancel.type = 'button';
     wrap.appendChild(name);
+    wrap.appendChild(warn);
     wrap.appendChild(ok);
     wrap.appendChild(cancel);
     host.appendChild(wrap);
+    // The on-screen keyboard covers the lower half; keep the box and its buttons above it.
+    function keepInView() { if (wrap.scrollIntoView) { wrap.scrollIntoView({block: 'end'}); } }
+    var viewport = root.visualViewport || null;
+    if (viewport) { viewport.addEventListener('resize', keepInView); }
+    input.addEventListener('focus', keepInView);
+    var last = '';
+    var lastAt = null;
+    var gaps = [];
+    var runStart = '';
+    var burstAt = null;
+    if (opts.noScans) {
+      input.addEventListener('input', function (e) {
+        var now = Date.now();
+        // The wedge types characters. A suggestion, autocorrect, paste or Backspace is
+        // the person's own edit, and it ends any run.
+        if ((e && e.inputType && e.inputType !== 'insertText')
+            || input.value.length <= last.length) {
+          gaps.length = 0;
+          lastAt = null;
+          last = input.value;
+          return;
+        }
+        var gap = lastAt === null ? Infinity : now - lastAt;
+        lastAt = now;
+        if (gap >= BURST_GAP_MS) { runStart = last; }
+        gaps.push(gap);
+        if (gaps.length > BURST_CHARS) { gaps.shift(); }
+        if (isBurst(gaps, input.value.length - last.length)) {
+          input.value = runStart;
+          burstAt = now;
+          warn.textContent = MESSAGES.scanInNote;
+        }
+        last = input.value;
+      });
+    }
     function close(value) {
       asking = false;
       closeAsk = null;
+      if (viewport) { viewport.removeEventListener('resize', keepInView); }
       clearPanel();
       focusCapture();
       onDone(value);
     }
     closeAsk = close;
-    wrap.addEventListener('submit', function (e) { e.preventDefault(); close(input.value.trim()); });
+    wrap.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (burstAt !== null && Date.now() - burstAt < BURST_SUBMIT_MS) { return; }
+      close(input.value.trim());
+    });
     cancel.addEventListener('click', function () { close(null); });
     input.focus();
   }
@@ -634,39 +694,62 @@
   // quantity is in base units: entered times packSize when Packs is on.
   // opts.lines are text lines above the readout; opts.actions are {label, onPick}
   // buttons drawn before Cancel.
+  var BACKSPACE_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" '
+    + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9l-6 6M11 9l6 6"/></svg>';
+
   function drawNumberPad(opts, onDone) {
-    var digits = '';
+    // A start value fills the readout and the first digit replaces it, so OK alone accepts it.
+    var digits = opts.start ? String(opts.start) : '';
+    var replacing = !!opts.start;
     var packs = false;
     var about = false;
     clearPanel();
     var pad = el('div', 'pad');
     (opts.lines || []).forEach(function (line) { pad.appendChild(el('p', 'pad-line', line)); });
-    var readout = el('div', 'readout', '0');
+    var readout = el('div', 'readout');
     pad.appendChild(readout);
     function refresh() {
-      var text = digits || '0';
+      if (!digits) {
+        // An empty readout asks; a 0 here read as a number someone had typed.
+        readout.className = 'readout hint';
+        readout.textContent = about ? 'Type an estimate'
+          : packs ? 'Type packs of ' + opts.packSize : 'Type a number';
+        return;
+      }
+      var text = digits;
       if (packs) { text += ' packs of ' + opts.packSize; }
       if (about) { text = 'about ' + text; }
+      readout.className = 'readout';
       readout.textContent = text;
     }
+    refresh();
     var keys = el('div', 'keys');
-    function key(label, handler) {
-      var b = el('button', null, label);
+    function key(label, handler, className) {
+      var b = el('button', className, label);
       b.type = 'button';
       b.addEventListener('click', handler);
       keys.appendChild(b);
+      return b;
     }
-    ['7', '8', '9', '4', '5', '6', '1', '2', '3'].forEach(function (d) {
-      key(d, function () { if (digits.length < 7) { digits += d; refresh(); } });
+    function fresh() { if (replacing) { digits = ''; replacing = false; } }
+    // Phone order, the same as the sign-in PIN pad; people key by position, not by reading.
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (d) {
+      key(d, function () { fresh(); if (digits.length < 7) { digits += d; refresh(); } });
     });
-    key('Back', function () { digits = digits.slice(0, -1); refresh(); });
-    key('0', function () { if (digits && digits.length < 7) { digits += '0'; refresh(); } });
+    // A backspace icon, not "Back": every other Back on these screens leaves the screen.
+    var del = key(null, function () { replacing = false; digits = digits.slice(0, -1); refresh(); });
+    var icon = el('span', 'key-icon');
+    icon.innerHTML = BACKSPACE_SVG;
+    del.appendChild(icon);
+    del.appendChild(el('span', 'sr-only', 'Delete'));
+    key('0', function () { fresh(); if (digits && digits.length < 7) { digits += '0'; refresh(); } });
     key('OK', function () {
-      if (!digits) { return; }
+      if (!digits) { showMessage(MESSAGES.padEmpty, 'error'); return; }
       var entered = parseInt(digits, 10);
       onDone({quantity: packs ? entered * opts.packSize : entered, entered: entered,
               packs: packs, about: about});
-    });
+    }, 'pad-ok');
     pad.appendChild(keys);
     var extras = el('div', 'actions');
     if (opts.packSize) {
@@ -687,7 +770,7 @@
       b.addEventListener('click', action.onPick);
       extras.appendChild(b);
     });
-    var cancel = el('button', null, 'Cancel');
+    var cancel = el('button', 'pad-cancel', 'Cancel');
     cancel.type = 'button';
     cancel.addEventListener('click', function () { onDone(null); });
     extras.appendChild(cancel);
@@ -699,8 +782,8 @@
   function choose(options, onPick, note) {
     gate.draw(function () { drawChoose(options, onPick, note); });
   }
-  function askText(label, onDone) {
-    gate.draw(function () { drawAskText(label, onDone); });
+  function askText(label, onDone, opts) {
+    gate.draw(function () { drawAskText(label, onDone, opts); });
   }
   function numberPad(opts, onDone) {
     gate.draw(function () { drawNumberPad(opts, onDone); });
@@ -756,7 +839,7 @@
       host = flagPanel;
       drawAskText(view.message || 'What is wrong?', function (text) {
         if (flagFlow.isOpen()) { flagFlow.submitNote(text); }
-      });
+      }, {noScans: true});
     } else if (view.step === 'saving') {
       flagLine('Saving.', 'info');
     }
@@ -868,7 +951,8 @@
       if (answer.ok && !answer.already) {
         feedback('ok');
         leaving = true;
-        root.location.href = body.dataset.signedInUrl;
+        root.location.href = body.dataset.signedInUrl + (answer.flag_notice
+          ? '?notice=' + encodeURIComponent(answer.flag_notice) : '');
         return answer;
       }
       if (answer.switch_to) {
@@ -886,6 +970,22 @@
       }
       return answer;
     });
+  }
+
+  // A sign-in can leave one notice for the station, such as a held flag going out. It shows
+  // once; dropping it from the address keeps a reload from showing it again.
+  var startNoticeText = '';
+
+  function showNotice() {
+    var query = root.location && root.location.search;
+    var match = query ? /[?&]notice=([^&]*)/.exec(query) : null;
+    if (!match) { return; }
+    var text = decodeURIComponent(match[1].replace(/\+/g, ' '));
+    startNoticeText = text;
+    if (text) { showMessage(text, 'info'); }
+    if (root.history && root.history.replaceState) {
+      root.history.replaceState(null, '', root.location.pathname);
+    }
   }
 
   function start(config) {
@@ -967,6 +1067,7 @@
         leaveWith(body.dataset.endUrl, {}, body.dataset.homeUrl);
       });
     }
+    showNotice();
     field.focus();
   }
 
@@ -974,6 +1075,8 @@
     start: start, write: write, read: read, feedback: feedback, showMessage: showMessage,
     showPanel: showPanel, choose: choose, numberPad: numberPad, askText: askText, esc: esc,
     messages: MESSAGES, signIn: signIn, printerWaiting: printerWaiting, requestId: requestId, holdLeave: holdLeave, onActivity: onActivity, offerUndo: offerUndo, setFlagSubject: setFlagSubject,
-    currentMessage: function () { return msg.textContent; }
+    currentMessage: function () { return msg.textContent; },
+    // A station whose start-up writes its own message leads it with this, so the notice stays.
+    startNotice: function () { return startNoticeText; }
   };
 })(typeof window !== 'undefined' ? window : globalThis);

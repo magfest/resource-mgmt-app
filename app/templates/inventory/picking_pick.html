@@ -1,0 +1,108 @@
+{% extends "layout/base.html" %}
+{% block page_attrs %} data-flash-at-anchor{% endblock %}
+{% block title %}{{ pick.code }} - Picking{% endblock %}
+{% block content %}
+<style nonce="{{ csp_nonce }}">
+  .tote { border: 1px solid #ddd; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px; }
+  .tote-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .entry { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid #eee; }
+  .entry-words { flex: 1 1 160px; }
+  .tote-head form { display: inline; }
+  .entry form { display: inline-flex; gap: 4px; align-items: center; }
+  .entry input[type=number] { width: 4.5em; min-height: 36px; }
+  .short-head { margin-bottom: 0; }
+  .short-list { margin-top: 0; }
+  /* Tap size on a phone: a bare text link is 18 px tall. */
+  .short-list a { display: inline-block; padding: 6px 0; }
+</style>
+<p><a href="{{ url_for('inventory.picking', event=pick.event_cycle_id) }}">Picking</a></p>
+<h1><code>{{ pick.code }}</code></h1>
+<p>{{ pick.department.name }} · {{ state }}</p>
+{% set short_lines = lines|selectattr('short')|list %}
+{% if short_lines %}
+<p class="short-head"><strong>Short</strong></p>
+<ul class="short-list">
+  {% for line in short_lines %}<li><a href="#line-{{ line.work_line_id }}">{{ line.words }}: {{ line.short }} short</a></li>{% endfor %}
+</ul>
+{% endif %}
+
+<h2>Lines</h2>
+{% if lines %}
+<table>
+  <thead><tr><th>What</th><th>Picked</th></tr></thead>
+  <tbody>
+  {% for line in lines %}
+    <tr id="line-{{ line.work_line_id }}"><td>{{ line.words }}</td><td>{% if line.kind == 'AT_PICKUP' %}at pickup{% elif line.kind == 'PLACEHOLDER' %}not picked{% else %}{{ line.picked }} / {{ line.needed }}{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nothing to pick.</p>
+{% endif %}
+
+<h2 id="totes">Totes</h2>
+{% for tote in totes %}
+<div class="tote" id="tote-{{ tote.id }}">
+  <div class="tote-head">
+    <strong><code>{{ tote.container.label_code }}</code></strong>
+    {% if can_fix %}
+    <span>
+      <form method="post" action="{{ url_for('inventory.picking_tote_reprint', tote_id=tote.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="page_token" value="{{ page_token }}">
+        <button type="submit" class="btn btn-small">Reprint label</button>
+      </form>
+      {% if not by_tote[tote.id] %}
+      <form method="post" action="{{ url_for('inventory.picking_tote_remove', tote_id=tote.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-small" data-confirm="Take {{ tote.container.label_code }} off this order?">Remove tote</button>
+      </form>
+      {% endif %}
+    </span>
+    {% endif %}
+  </div>
+  {% for entry in by_tote[tote.id] %}
+  <div class="entry" id="entry-{{ entry.id }}">
+    <span class="entry-words">{{ words[entry.id] }}</span>
+    {% if can_fix %}
+      {% if entry.unit_id is none and entry.quantity > 1 %}
+      <form method="post" action="{{ url_for('inventory.picking_entry_reduce', entry_id=entry.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="number" name="quantity" min="1" max="{{ entry.quantity - 1 }}" required inputmode="numeric" aria-label="New amount" placeholder="1–{{ entry.quantity - 1 }}">
+        <button type="submit" class="btn btn-small">Reduce</button>
+      </form>
+      {% endif %}
+      {% if totes|length > 1 %}
+      <form method="post" action="{{ url_for('inventory.picking_entry_move', entry_id=entry.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <select name="tote_id" aria-label="Move to tote">
+          {% for other in totes if other.id != tote.id %}<option value="{{ other.id }}">{{ other.container.label_code }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn btn-small">Move</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('inventory.picking_entry_remove', entry_id=entry.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-small" data-confirm="Remove {{ words[entry.id] }} from {{ tote.container.label_code }}?">Remove</button>
+      </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="muted">Empty.</p>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">No totes yet.</p>
+{% endfor %}
+
+<h2>History</h2>
+{% if history %}
+<ul>
+  {% for row in history %}
+  <li>{{ row.created_at.strftime('%Y-%m-%d %H:%M') }} · {{ names.get(row.performed_by_user_id, 'Unknown') }} · {{ row.summary }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">No fixes yet.</p>
+{% endif %}
+{% endblock %}

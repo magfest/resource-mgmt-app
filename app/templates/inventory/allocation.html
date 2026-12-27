@@ -86,7 +86,7 @@
     {% if line.state == 'REMOVED' %}
     <div class="alloc-note">{{ line.words }}</div>
     {% else %}
-    <div><strong>{{ line.public_id }} · line {{ line.line_number }}</strong></div>
+    <div><strong>{{ line.public_id }} · line {{ line.line_number }}{% if pick_codes.get(line.work_line_id) %} · picked on {{ short_order(pick_codes[line.work_line_id]) }}{% endif %}</strong></div>
     <div class="alloc-note">{{ line.notes if line.notes else 'No note' }}</div>
     <div class="muted">Requested {{ line.requested }} · Approved {{ line.approved if line.approved is not none else 'not reviewed' }} · {{ line.allocated }} of {{ line.requested }} allocated{% if short_count(line) > 0 %} · {{ short_count(line) }} short{% endif %}{% if line.allocations %} · {% for a in line.allocations %}{{ unit_code(a.unit) or 'No number yet' }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</div>
     {% endif %}

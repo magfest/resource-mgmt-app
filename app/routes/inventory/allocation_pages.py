@@ -5,7 +5,7 @@ from sqlalchemy.orm import joinedload
 from app.inventory.allocation_rights import can_allocate
 from app.inventory.allocation_view import (
     LINES_ALL, LINES_NOTES, LINES_SHORT, asset_choices, departments, filter_lines,
-    group_by_department, line_option, option_text, short_count,
+    group_by_department, line_option, option_text, short_count, short_order,
 )
 from app.inventory.allocation import REMOVED_LINE, RowChange, save_changes
 from app.inventory.checks import unit_code, unit_phrase
@@ -16,6 +16,7 @@ from app.inventory.demand import (
 from app.inventory.unit_fields import details_line
 from app import db
 from app.inventory.ledger import InventoryError
+from app.inventory.picking import printer_pick_codes
 from app.models import InvAllocation, InvUnit, WorkLine
 from app.routes import get_user_ctx
 
@@ -62,13 +63,14 @@ def _held(assets) -> dict[int, InvAllocation]:
             .filter(InvAllocation.unit_id.in_([u.id for u in assets]))}
 
 
-def _held_option(row: InvAllocation, event) -> str:
+def _held_option(row: InvAllocation, event, pick_codes: dict[int, str]) -> str:
     """Name an allocation whose line is not among this event's lines."""
     if row.work_line is None:
         text = f"Line changed: removed · {row.line_label}"
     else:
         text = line_option(row.department.name, row.work_line.work_item.public_id,
-                           row.work_line.line_number, row.line_label)
+                           row.work_line.line_number, row.line_label,
+                           pick_code=pick_codes.get(row.work_line_id))
     if row.event_cycle_id == event.id:
         return text
     # The event code leads because a phone cuts a long option at its end.
@@ -84,11 +86,13 @@ def _asset_detail(unit: InvUnit, names_item: bool) -> str:
     return f"{unit.item.item_name} · {details}" if names_item else details
 
 
-def _asset_rows(assets, held, lines, event, choices, picked=None, was=None, names_item=False):
+def _asset_rows(assets, held, lines, event, choices, picked=None, was=None, names_item=False,
+                pick_codes=None):
     """Build each asset row: reader text, and the dropdown's options, choice and rendered value.
 
     After a refused save, `picked` and `was` hold the posted values so no pick is lost.
     """
+    pick_codes = pick_codes or {}
     live = {line.work_line_id: line for line in lines if line.work_line_id}
     offered = {line_id for group in choices for line_id, _ in group.options}
     rows = []
@@ -115,9 +119,9 @@ def _asset_rows(assets, held, lines, event, choices, picked=None, was=None, name
                 continue
             seen.add(line_id)
             if line_id in live:
-                extra.append((line_id, option_text(live[line_id])))
+                extra.append((line_id, option_text(live[line_id], pick_codes)))
             elif line_id == current:
-                extra.append((line_id, _held_option(row, event)))
+                extra.append((line_id, _held_option(row, event, pick_codes)))
         removed = current == REMOVED_LINE
         rows.append({"unit": unit, "number": unit_code(unit),
                      "details": _asset_detail(unit, names_item), "text": text, "warning": warning, "removed": removed,
@@ -143,7 +147,7 @@ def _render_allocation(error=None, picked=None, was=None):
         return render_inventory_page("inventory/allocation.html", rows=[],
                                      totals=None, tab="assets", dept_id=None, dept_options=[],
                                      lines_show=LINES_SHORT, filters={}, groups=[], lines_count=0,
-                                     assets_count=0, **ctx)
+                                     assets_count=0, pick_codes={}, **ctx)
     lines = demand_lines(event.id, selection)
     assets = selection_assets(selection, ctx["unallocated_only"])
     tab = "lines" if request.values.get("tab") == "lines" else "assets"
@@ -163,14 +167,17 @@ def _render_allocation(error=None, picked=None, was=None):
     if ctx["unallocated_only"]:
         filters["show"] = "unallocated"
     shown = filter_lines(lines, dept_id, lines_show)
+    pick_codes = printer_pick_codes(event, lines)
     # The Lines tab needs no asset rows, so they are built only when the Assets tab shows.
-    rows = (_asset_rows(assets, held, lines, event, asset_choices(lines, dept_id), picked, was,
-                        names_item=len(selection.item_ids) > 1)
+    rows = (_asset_rows(assets, held, lines, event, asset_choices(lines, dept_id, pick_codes),
+                        picked, was, names_item=len(selection.item_ids) > 1,
+                        pick_codes=pick_codes)
             if tab == "assets" else [])
     return render_inventory_page(
         "inventory/allocation.html", totals=shortfall(selection, lines), rows=rows,
         tab=tab, dept_id=dept_id, dept_options=list(options_by_id.items()), lines_show=lines_show,
-        filters=filters, groups=group_by_department(shown), lines_count=len(shown), assets_count=len(assets), **ctx)
+        filters=filters, groups=group_by_department(shown), lines_count=len(shown), assets_count=len(assets),
+        pick_codes=pick_codes, short_order=short_order, **ctx)
 
 
 @inventory_bp.get("/allocation")

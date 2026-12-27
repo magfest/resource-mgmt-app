@@ -689,6 +689,7 @@ def create_app() -> Flask:
                 "nav_viewer_work_types": [],
                 "nav_is_space_admin": False,
                 "nav_is_inventory": False,
+                "nav_can_pick": False,
                 "nav_review_groups": {},
                 "nav_supply_reports": False,
                 "nav_event_cycle": None,
@@ -864,6 +865,8 @@ def create_app() -> Flask:
             "nav_viewer_work_types": nav_viewer_work_types,
             "nav_is_space_admin": nav_is_space_admin,
             "nav_is_inventory": nav_is_inventory,
+            # Same rule as require_picking_reader: inventory staff or a Supply admin.
+            "nav_can_pick": nav_is_inventory or "SUPPLY" in nav_admin_work_types,
             "nav_review_groups": nav_review_groups,
             "nav_supply_reports": nav_supply_reports,
             "nav_event_cycle": nav_event_cycle,

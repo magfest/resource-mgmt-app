@@ -8,7 +8,8 @@ import re
 
 from app import db
 from app.models import (
-    ApprovalGroup, ROLE_APPROVER, ROLE_WORKTYPE_ADMIN, User, UserRole, WorkType,
+    ApprovalGroup, ROLE_APPROVER, ROLE_INVENTORY_OPERATOR, ROLE_WORKTYPE_ADMIN, User, UserRole,
+    WorkType,
 )
 
 
@@ -112,3 +113,24 @@ def test_budget_reviewer_sees_no_allocation_links(client, seed_workflow_data):
     _login(client, "test:reviewer")
     html = client.get("/").get_data(as_text=True)
     assert "/inv/allocation" not in html
+
+
+def test_picking_is_in_the_festops_menu_for_an_operator(client, seed_workflow_data):
+    _seed_teams(seed_workflow_data)
+    db.session.add(UserRole(user_id="test:reviewer", role_code=ROLE_INVENTORY_OPERATOR))
+    db.session.commit()
+    _login(client, "test:reviewer")
+    html = client.get("/").get_data(as_text=True)
+    assert "FestOps" in _menus(html) and 'href="/inv/picking">Picking</a>' in html
+    _login(client, "test:supplyadmin")
+    assert 'href="/inv/picking">Picking</a>' in client.get("/").get_data(as_text=True)
+
+
+def test_picking_is_not_in_the_menu_without_access(client, seed_workflow_data):
+    supply_group = _seed_teams(seed_workflow_data)
+    db.session.add(UserRole(user_id="test:reviewer", role_code=ROLE_APPROVER,
+                            approval_group_id=supply_group.id))
+    db.session.commit()
+    _login(client, "test:reviewer")
+    html = client.get("/").get_data(as_text=True)
+    assert "FestOps" in _menus(html) and "/inv/picking" not in html

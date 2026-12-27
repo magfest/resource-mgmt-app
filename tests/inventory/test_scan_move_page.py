@@ -159,6 +159,9 @@ FLOW = PRELUDE + r"""
   find(panel, 'Pens').handlers.click();
   assert.equal(padOpts.packSize, 12);
   assert.equal(padOpts.allowAbout, false);
+  assert.deepEqual(padOpts.lines, ['Pens', 'Current Loc: C-0041', 'Destination Loc: C-0040']);
+  assert.equal(all(panel, []).filter((x) => x.className === 'cnt-head').length, 1,
+    'the pad lines carry both codes, so no second header goes over the pad');
   padCb({quantity: 24, entered: 2, packs: true, about: false});
   await tick();
   assert.equal(writes[nWrites].path, '/supplies');

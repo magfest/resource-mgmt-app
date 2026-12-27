@@ -130,9 +130,11 @@ INV_STATION_RECEIVE = "RECEIVE"
 INV_STATION_TAG = "TAG"
 # Unit does the whole per-unit job in one pass: identify, tag, check, print.
 INV_STATION_UNIT = "UNIT"
+# Pick fills a finalized Supply order into totes, starting from its kickoff label.
+INV_STATION_PICK = "PICK"
 INV_STATIONS = (
     INV_STATION_LOOKUP, INV_STATION_COUNT, INV_STATION_MOVE, INV_STATION_PRINT, INV_STATION_RECEIVE,
-    INV_STATION_UNIT,
+    INV_STATION_UNIT, INV_STATION_PICK,
 )
 INV_CHECK_STATIONS = (INV_STATION_UNIT,)
 INV_STATION_NAMES = {
@@ -145,6 +147,7 @@ INV_STATION_NAMES = {
     INV_STATION_TAG: "Tag",
     INV_STATION_UNIT: "Check",
     INV_STATION_MOVE: "Move",
+    INV_STATION_PICK: "Pick",
 }
 
 # Typed fields a gear kind defines for its units. CHOICE values come from
@@ -162,8 +165,18 @@ INV_JOB_RENTED_UNIT = "RENTED_UNIT"
 INV_JOB_CONTAINER = "CONTAINER"
 INV_JOB_ITEM = "ITEM"
 INV_JOB_SIGNIN_CARD = "SIGNIN_CARD"
+# Pick labels fill a whole 4x6 sheet, so they route only to a 4x6 printer.
+INV_JOB_PICK_ORDER = "PICK_ORDER"
+INV_JOB_PICK_TOTE = "PICK_TOTE"
+INV_PICK_JOB_TYPES = (INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE)
 INV_JOB_TYPES = (INV_JOB_OWNED_UNIT, INV_JOB_RENTED_UNIT, INV_JOB_CONTAINER, INV_JOB_ITEM,
-                 INV_JOB_SIGNIN_CARD)
+                 INV_JOB_SIGNIN_CARD, INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE)
+# Words for a job type in "No printer is set for {words} labels."
+INV_JOB_WORDS = {
+    INV_JOB_PICK_ORDER: "kickoff", INV_JOB_PICK_TOTE: "tote", INV_JOB_ITEM: "item",
+    INV_JOB_OWNED_UNIT: "asset", INV_JOB_RENTED_UNIT: "rented asset",
+    INV_JOB_CONTAINER: "container", INV_JOB_SIGNIN_CARD: "sign-in card",
+}
 INV_JOB_SOURCE_SCAN = "SCAN"
 INV_JOB_SOURCE_BATCH = "BATCH"
 INV_JOB_QUEUED = "QUEUED"
@@ -195,7 +208,8 @@ INV_SHIFT_END_REPLACED = "REPLACED"
 INV_SHIFT_END_IDLE = "IDLE"
 INV_SHIFT_END_REVOKED = "REVOKED"
 
-INV_FLAG_REASONS = ("WRONG_DATA", "DAMAGED", "UNKNOWN_ITEM", "OTHER")
+# The scanner flag screen lists the reasons in this order.
+INV_FLAG_REASONS = ("WRONG_DATA", "DAMAGED", "SHELF_SHORT", "UNKNOWN_ITEM", "OTHER")
 
 INV_COUNT_LINE_APPLIED = "APPLIED"
 INV_COUNT_LINE_STALE = "STALE"

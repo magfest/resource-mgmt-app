@@ -575,7 +575,7 @@ def test_give_number_without_a_printer_still_adds_the_number(client, bare):
     (code,) = _numbers(bare)
     page = resp.get_data(as_text=True)
     assert f"{code} added, but the label could not be sent." in page
-    assert "No printer is set for this label." in page
+    assert "No printer is set for asset labels." in page
     assert db.session.query(InvPrintJob).count() == 0
     assert [a for a, _, _ in _audit(bare)] == ["ADD_CODE"]
 

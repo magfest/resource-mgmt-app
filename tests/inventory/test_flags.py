@@ -1,6 +1,7 @@
 """Flags raised at a scanner: the model functions, the API, and the flow logic under node."""
 import json
 import os
+from datetime import datetime, timedelta
 import shutil
 import subprocess
 
@@ -9,11 +10,12 @@ import pytest
 from app import db
 from app.inventory import labels
 from app.inventory.cards import card_for, default_event
-from app.inventory.flags import FLAG_WORDS, raise_flag, resolve_flag
+from app.inventory.flags import CARD_IN_NOTE, FLAG_WORDS, clean_note, raise_flag, resolve_flag
 from app.inventory.ledger import Actor, InventoryError, add_unit, set_condition
 from app.inventory.resolver import resolve
-from app.inventory.shifts import start_shift
-from app.models import EventCycle, InvDevice, InvFlag, InvScanRequest
+from app.inventory.shifts import current_shift, start_shift
+from app.inventory.sign_in import new_pin
+from app.models import EventCycle, InvDevice, InvFlag, InvScanRequest, InvShift, User
 from app.models.constants import INV_CONDITION_RETIRED, INV_FLAG_REASONS
 from tests.inventory.helpers import enrolled_client, login, make_container
 
@@ -78,6 +80,14 @@ def test_flag_needs_exactly_one_subject_and_a_known_reason(inv):
 def test_reason_words_cover_every_reason_and_match_look_up():
     assert set(FLAG_WORDS) == set(INV_FLAG_REASONS)
     assert FLAG_WORDS["UNKNOWN_ITEM"] == "Item not in the system"
+    assert FLAG_WORDS["SHELF_SHORT"] == "Shelf empty or short"
+
+
+def test_shelf_short_reason_is_accepted_at_every_station(inv):
+    shelf = make_container(inv, "L-0001", kind="LOCATION")
+    tote = make_container(inv, "C-0050", kind="BIN")
+    assert raise_flag(ACTOR, "LOOKUP", "SHELF_SHORT", container=shelf).note is None
+    assert raise_flag(ACTOR, "PICK", "SHELF_SHORT", container=tote).reason == "SHELF_SHORT"
 
 
 def test_an_item_an_unused_label_and_an_unknown_code_point_to_the_container(client, inv, device):
@@ -137,6 +147,17 @@ def test_other_needs_a_note_and_a_note_is_capped_and_normalized(client, inv, dev
     assert note.startswith("a\nb\nc") and "\r" not in note and len(note) == 256
 
 
+def test_note_holding_a_card_code_is_refused(inv):
+    with pytest.raises(InventoryError, match=CARD_IN_NOTE):
+        clean_note("box was OP-0123456789AB empty")
+    for note in ("lid crackedOP-0123456789AB", "card OP-0123456789AB.",
+                 "(OP-0123456789AB)", "op-0123456789ab,"):
+        with pytest.raises(InventoryError, match=CARD_IN_NOTE):
+            clean_note(note)
+    assert CARD_IN_NOTE == "A note cannot hold a sign-in card code."
+    assert clean_note("box OP-12 was empty") == "box OP-12 was empty"
+
+
 def test_a_bad_reason_or_a_non_text_note_is_refused(client, inv, device):
     add_unit(inv.laptop, None, ACTOR, [("SERIAL", "S1")])
     db.session.commit()
@@ -165,6 +186,79 @@ def test_a_device_without_a_shift_is_told_to_pick_a_name(client, inv):
     answer = _post(client, code="S1", reason="DAMAGED")
     assert answer["ok"] is False and answer["need_name"] is True
     assert InvFlag.query.count() == 0
+
+
+def _expire(device):
+    shift = InvShift.query.filter_by(device_id=device.id, ended_at=None).one()
+    shift.last_activity_at = datetime.utcnow() - timedelta(minutes=16)
+    db.session.commit()
+
+
+def _held(client, inv, device, **flag):
+    add_unit(inv.laptop, None, ACTOR, [("SERIAL", "S1")])
+    db.session.commit()
+    _expire(device)
+    return _post(client, **{"code": "S1", "reason": "OTHER", "note": "lid cracked", **flag})
+
+
+def _sign_in(client, user_id):
+    pin = new_pin(db.session.get(User, user_id))
+    db.session.commit()
+    return client.post("/inv/scan/api/sign-in", json={"pin": pin}).get_json()
+
+
+def test_flag_route_holds_a_flag_when_the_shift_expired(client, inv, device):
+    answer = _held(client, inv, device)
+    assert answer["ok"] is False and answer["need_name"] is True
+    db.session.expire_all()
+    held = db.session.get(InvDevice, device.id).held_flag
+    assert held == {"reason": "OTHER", "code": "S1", "unit_id": None, "note": "lid cracked",
+                    "station": "COUNT", "user_id": "test:operator"}
+    assert InvFlag.query.count() == 0
+
+
+def test_a_refused_flag_is_not_held(client, inv, device):
+    answer = _held(client, inv, device, note="")
+    assert answer["ok"] is False and answer["message"] == "Say what is wrong."
+    db.session.expire_all()
+    assert db.session.get(InvDevice, device.id).held_flag is None
+
+
+def test_held_flag_is_sent_when_the_same_person_signs_in(client, inv, device):
+    _held(client, inv, device)
+    answer = _sign_in(client, "test:operator")
+    assert answer["ok"] is True
+    assert answer["flag_notice"] == "Your flag from before sign-in was sent."
+    flag = InvFlag.query.one()
+    assert (flag.note, flag.station_code, flag.performed_by_user_id) == (
+        "lid cracked", "COUNT", "test:operator")
+    assert flag.shift_id == current_shift(device).id
+    db.session.expire_all()
+    assert db.session.get(InvDevice, device.id).held_flag is None
+
+
+def test_held_flag_is_dropped_for_another_person(client, inv, device):
+    _held(client, inv, device)
+    answer = _sign_in(client, "test:invadmin")
+    assert answer["ok"] is True and "flag_notice" not in answer
+    db.session.expire_all()
+    assert InvFlag.query.count() == 0 and db.session.get(InvDevice, device.id).held_flag is None
+
+
+def test_a_held_flag_whose_subject_is_gone_says_so(client, inv, device):
+    _held(client, inv, device, code="NOPE-404", reason="DAMAGED", note=None)
+    answer = _sign_in(client, "test:operator")
+    assert answer["flag_notice"] == (
+        "Your flag from before sign-in could not be sent: NOPE-404 was not found.")
+    assert InvFlag.query.count() == 0
+
+
+def test_the_notice_rides_through_to_the_station_page(client, inv, device):
+    notice = "Your flag from before sign-in was sent."
+    page = client.get("/inv/scan/signed-in", query_string={"notice": notice}).get_data(as_text=True)
+    assert "notice=Your+flag" in page or "notice=Your%20flag" in page
+    landed = client.get("/inv/scan/", query_string={"notice": notice})
+    assert landed.headers["Location"].startswith("/inv/scan/count?notice=Your")
 
 
 def test_the_station_comes_from_the_device_never_the_client(client, inv, device):
@@ -225,9 +319,10 @@ function make(opts) {
 }
 (async () => {
   // A reason list in the agreed order and words.
-  assert.deepStrictEqual(F.REASONS.map(r => r.code), ['WRONG_DATA', 'DAMAGED', 'UNKNOWN_ITEM', 'OTHER']);
+  assert.deepStrictEqual(F.REASONS.map(r => r.code),
+    ['WRONG_DATA', 'DAMAGED', 'SHELF_SHORT', 'UNKNOWN_ITEM', 'OTHER']);
   assert.deepStrictEqual(F.REASONS.map(r => r.label),
-    ['Wrong details', 'Damaged', 'Item not in the system', 'Other']);
+    ['Wrong details', 'Damaged', 'Shelf empty or short', 'Item not in the system', 'Other']);
 
   // With a subject the flow offers it; with none it asks for a scan.
   let t = make();
@@ -395,6 +490,149 @@ def test_flag_flow_logic_under_node(tmp_path):
     assert "flow ok" in result.stdout
 
 
+ASK_SCRIPT = r"""
+const assert = require('assert');
+function Node(tag) {
+  this.tag = tag; this.children = []; this.className = ''; this.handlers = {}; this._text = '';
+  this.value = ''; this.hidden = false; this.dataset = {}; this.scrolled = [];
+}
+Node.prototype = {
+  get textContent() { return this._text; },
+  set textContent(v) { this._text = v; if (v === '') { this.children = []; } },
+  appendChild(c) { this.children.push(c); return c; },
+  addEventListener(t, f) { this.handlers[t] = f; },
+  setAttribute() {}, focus() { if (this.handlers.focus) { this.handlers.focus(); } },
+  scrollIntoView(opts) { this.scrolled.push(opts); },
+  classList: {add() {}, remove() {}}
+};
+function all(n, out) { out.push(n); n.children.forEach((c) => all(c, out)); return out; }
+const nodes = {};
+globalThis.document = {
+  currentScript: {dataset: {}},
+  getElementById: (id) => nodes[id] || (nodes[id] = new Node('div')),
+  createElement: (t) => new Node(t)
+};
+const viewport = {handlers: {}, addEventListener(t, f) { this.handlers[t] = f; },
+                  removeEventListener(t, f) { if (this.handlers[t] === f) { delete this.handlers[t]; } }};
+globalThis.visualViewport = viewport;
+let now = 1000;
+Date.now = () => now;
+const S = require(process.env.SCAN_JS);
+const SCAN = 'That was a scan. Type the note, or tap Cancel.';
+
+// The pure rule: one event of 4 or more, or 4 characters under 30 ms apart.
+assert.strictEqual(S.isBurst([], 6), true);
+assert.strictEqual(S.isBurst([], 3), false);
+assert.strictEqual(S.isBurst([10, 12, 9], 1), true);
+assert.strictEqual(S.isBurst([10, 12], 1), false);
+assert.strictEqual(S.isBurst([120, 10, 12], 1), false);
+assert.strictEqual(S.isBurst([120, 130, 110], 1), false);
+
+function ask(opts) {
+  const done = [];
+  globalThis.InvScan.askText('What is wrong?', (v) => done.push(v), opts);
+  const found = all(nodes.panel, []);
+  return {done, wrap: found.find((n) => n.tag === 'form'),
+          input: found.find((n) => n.tag === 'input'),
+          shown: () => all(nodes.panel, []).map((n) => n._text)};
+}
+function type(input, value, gap, inputType) {
+  now += gap;
+  input.value = value;
+  if (input.handlers.input) { input.handlers.input({inputType: inputType || 'insertText'}); }
+}
+function submit(wrap) { wrap.handlers.submit({preventDefault() {}}); }
+
+// A scanner that types a whole code in one event is put back and named.
+let a = ask({noScans: true});
+assert.deepStrictEqual(a.wrap.scrolled, [{block: 'end'}], 'focus scrolls the box above the keyboard');
+['b', 'bo', 'box', 'box '].forEach((v) => type(a.input, v, 200));
+type(a.input, 'box C-0050', 200);
+assert.strictEqual(a.input.value, 'box ');
+assert.ok(a.shown().includes(SCAN));
+submit(a.wrap);
+assert.deepStrictEqual(a.done, [], 'the Enter right after a scan is ignored');
+now += 400;
+submit(a.wrap);
+assert.deepStrictEqual(a.done, ['box']);
+
+// A fast run is put back to where it started, including the characters after the 4th.
+a = ask({noScans: true});
+type(a.input, 'x', 200);
+type(a.input, 'x1', 200);
+['x12', 'x123', 'x1234', 'x12345'].forEach((v) => type(a.input, v, 8));
+assert.strictEqual(a.input.value, 'x');
+
+// Typing at a person's pace is kept.
+a = ask({noScans: true});
+['b', 'bo', 'box', 'box ', 'box e'].forEach((v) => type(a.input, v, 120));
+assert.strictEqual(a.input.value, 'box e');
+
+// The keyboard resize keeps the box in view while asking, and stops on close.
+assert.ok(viewport.handlers.resize, 'listens while asking');
+viewport.handlers.resize();
+assert.strictEqual(a.wrap.scrolled.length, 2);
+now += 400;
+submit(a.wrap);
+assert.ok(!viewport.handlers.resize, 'stops listening on close');
+
+// A tapped suggestion, an autocorrect replacement and a held Backspace are a person's.
+a = ask({noScans: true});
+type(a.input, 'sh', 200);
+type(a.input, 'shelf ', 200, 'insertReplacementText');
+type(a.input, 'shelf empty', 200, 'insertCompositionText');
+assert.strictEqual(a.input.value, 'shelf empty');
+['shelf empt', 'shelf emp', 'shelf em', 'shelf e', 'shelf '].forEach(
+  (v) => type(a.input, v, 8, 'deleteContentBackward'));
+assert.strictEqual(a.input.value, 'shelf ');
+type(a.input, 'shelf b', 200);
+assert.strictEqual(a.input.value, 'shelf b', 'typing after a held Backspace is kept');
+assert.ok(!a.shown().includes(SCAN));
+
+// An ask without noScans, such as item search, keeps a scanned value.
+a = ask();
+type(a.input, 'LAPTOP-15', 200);
+assert.strictEqual(a.input.value, 'LAPTOP-15');
+console.log('ask ok');
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_flag_note_refuses_scanner_input_under_node(tmp_path):
+    """Runs the shell's text ask on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, ASK_SCRIPT, "ask_check.js",
+                   SCAN_JS=os.path.abspath(os.path.join(STATIC, "scan.js")))
+    assert result.returncode == 0, result.stderr
+    assert "ask ok" in result.stdout
+
+
+NOTICE_SCRIPT = ASK_SCRIPT.split("const S = require")[0] + r"""
+const replaced = [];
+globalThis.location = {search: '?notice=Your+flag+from+before+sign-in+was+sent.',
+                       pathname: '/inv/scan/count'};
+globalThis.history = {replaceState: (s, t, url) => replaced.push(url)};
+globalThis.addEventListener = () => {};
+globalThis.setInterval = () => 0;
+document.addEventListener = () => {};
+require(process.env.SCAN_JS);
+globalThis.InvScan.start({station: 'COUNT', onScan: () => Promise.resolve({ok: true})});
+assert.strictEqual(nodes.msg._text, 'Your flag from before sign-in was sent.');
+assert.strictEqual(globalThis.InvScan.startNotice(), 'Your flag from before sign-in was sent.');
+assert.deepStrictEqual(replaced, ['/inv/scan/count'], 'the notice leaves the address');
+console.log('notice ok');
+process.exit(0);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_station_shows_a_sign_in_notice_once_under_node(tmp_path):
+    """Starts the shell on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, NOTICE_SCRIPT, "notice_check.js",
+                   SCAN_JS=os.path.abspath(os.path.join(STATIC, "scan.js")))
+    assert result.returncode == 0, result.stderr
+    assert "notice ok" in result.stdout
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_screen_reasons_match_the_server_words(tmp_path):
     script = ("const F = require(process.env.FLAG_JS);"
@@ -402,6 +640,7 @@ def test_the_screen_reasons_match_the_server_words(tmp_path):
     result = _node(tmp_path, script, "reasons.js", FLAG_JS=os.path.join(STATIC, "scan_flag.js"))
     reasons = json.loads(result.stdout)
     assert {r["code"]: r["label"] for r in reasons} == FLAG_WORDS
+    assert [r["code"] for r in reasons] == list(INV_FLAG_REASONS)
 
 
 def test_every_station_page_has_the_flag_button_and_the_flow_script(client, inv):
@@ -417,3 +656,44 @@ def test_the_flag_button_is_absent_for_a_print_station_and_the_name_page(client,
     assert 'id="flag-btn"' not in client.get("/inv/scan/print").get_data(as_text=True)
     assert 'id="flag-btn"' not in client.get("/inv/scan/who").get_data(as_text=True)
     assert 'id="flag-btn"' not in client.get("/inv/scan/enroll").get_data(as_text=True)
+
+
+PAD_SCRIPT = ASK_SCRIPT.split("const S = require")[0] + r"""
+require(process.env.SCAN_JS);
+const answers = [];
+globalThis.InvScan.numberPad({start: 0, lines: ['Power Strip']}, (a) => answers.push(a));
+const found = () => all(nodes.panel, []);
+const keys = found().filter((n) => n.tag === 'button');
+const named = (n) => n._text || n.children.map((c) => c._text).join('');
+const key = (t) => keys.find((n) => named(n) === t);
+const readout = () => found().find((n) => /readout/.test(n.className));
+assert.deepStrictEqual(keys.slice(0, 9).map(named), ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+  'phone order, as on the sign-in PIN pad');
+assert.ok(!key('Back'), 'Back reads as leaving the screen');
+assert.ok(key('Delete'), 'the backspace icon keeps a name for screen readers');
+assert.strictEqual(key('Delete')._text, '', 'the key shows an icon, not the word');
+assert.ok(/pad-ok/.test(key('OK').className), 'OK is the dark key');
+assert.ok(/pad-cancel/.test(key('Cancel').className), 'Cancel is the quiet button');
+assert.strictEqual(readout()._text, 'Type a number', 'an empty readout asks, never shows 0');
+assert.ok(/hint/.test(readout().className));
+key('OK').handlers.click();
+assert.deepStrictEqual(answers, [], 'an empty readout is not a count');
+assert.strictEqual(nodes.msg._text, 'Type how many, then tap OK.');
+key('1').handlers.click();
+assert.strictEqual(readout()._text, '1');
+assert.ok(!/hint/.test(readout().className));
+key('2').handlers.click();
+key('Delete').handlers.click();
+key('OK').handlers.click();
+assert.strictEqual(answers[0].quantity, 1, 'Delete removes the last digit');
+console.log('pad ok');
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_number_pad_says_what_an_empty_ok_needs_under_node(tmp_path):
+    """Runs the shell's number pad on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, PAD_SCRIPT, "pad_check.js",
+                   SCAN_JS=os.path.abspath(os.path.join(STATIC, "scan.js")))
+    assert result.returncode == 0, result.stderr
+    assert "pad ok" in result.stdout

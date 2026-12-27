@@ -98,6 +98,12 @@ def _check_unit(unit: InvUnit, line: DemandLine) -> None:
     item = unit.item
     if not (item.is_serialized and item.needs_pre_allocation):
         raise InventoryError(f"{item.item_name} is not set up for pre-allocation.")
+    _check_fit(unit, line)
+
+
+def _check_fit(unit: InvUnit, line: DemandLine) -> None:
+    """Refuse an asset that misfits the line or is out of service."""
+    item = unit.item
     if line.source == SOURCE_SUPPLY:
         fills = line.item_id == unit.item_id
     else:
@@ -173,6 +179,39 @@ def allocate(units: list[InvUnit], work_line_id: int, user_id: str) -> DemandLin
             raise
         raise InventoryError(LOST_RACE) from exc
     return demand_line(work_line_id)
+
+
+def allocate_picked(unit: InvUnit, work_line_id: int, user_id: str) -> InvAllocation:
+    """Reserve one picked asset to the Supply line it filled, and return the new row.
+
+    A picker may take any in-service asset of the item, so the leads-reserve
+    switch that gates `allocate` does not apply here. Room is the approved
+    quantity, the amount a picker fills, not the requested one.
+
+    Raises:
+        InventoryError: The line is not open, the asset misfits it or is held,
+            or the line has no approved room left; nothing was written.
+    """
+    line = _open_line(work_line_id)
+    _check_fit(unit, line)
+    existing = current_allocation(unit.id)
+    if existing is not None:
+        raise InventoryError(
+            f"{unit_phrase(unit)} is already allocated to {_held_label(existing)}.")
+    if line.allocated + 1 > (line.approved or 0):
+        raise InventoryError(f"{line_label(line)} has no approved room left.")
+    try:
+        with savepoint():
+            row = InvAllocation(unit_id=unit.id, allocated_by_user_id=user_id)
+            _point_at(row, line)
+            db.session.add(row)
+            _event(INV_ALLOCATION_ALLOCATE, row, row.line_label, user_id)
+            db.session.flush()
+    except IntegrityError as exc:
+        if not _is_unit_unique_violation(exc):
+            raise
+        raise InventoryError(LOST_RACE) from exc
+    return row
 
 
 def move(unit: InvUnit, work_line_id: int, user_id: str) -> DemandLine:

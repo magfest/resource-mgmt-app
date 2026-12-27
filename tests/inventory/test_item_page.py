@@ -6,7 +6,10 @@ import pytest
 from app import db
 from app.models import ConfigAuditEvent, InvLabelSequence, InvUnit, SupplyItem
 from app.inventory.ledger import Actor, add_stock
-from tests.inventory.helpers import login, make_allocation, make_asset, make_container, supply_line
+from app.models.constants import INV_JOB_ITEM
+from tests.inventory.helpers import (
+    login, make_allocation, make_asset, make_container, route_printer, supply_line, supply_order,
+)
 
 
 def _has_tab(page, label):
@@ -267,6 +270,17 @@ def test_supply_admin_saves_ordering_fields(client, inv, supply_admin):
     assert pens.unit_cost_cents == 350 and pens.order_guidance == "One box per desk"
     assert pens.is_popular and not pens.is_limited and not pens.is_expendable
     assert resp.headers["Location"].endswith(f"/inv/admin/items/{inv.pens.id}?tab=ordering")
+
+
+def test_supply_admin_marks_an_item_placeholder(client, inv, supply_admin):
+    login(client, "test:supplyadmin")
+    assert "Placeholder" in client.get(
+        f"/inv/admin/items/{inv.pens.id}?tab=ordering").get_data(as_text=True)
+    client.post(f"/inv/admin/items/{inv.pens.id}/ordering", data={"is_placeholder": "1"})
+    assert db.session.get(SupplyItem, inv.pens.id).is_placeholder is True
+    row = (ConfigAuditEvent.query.filter_by(entity_type="supply_item", entity_id=inv.pens.id)
+           .order_by(ConfigAuditEvent.id.desc()).first())
+    assert "is_placeholder" in row.changes_json
 
 
 def test_ordering_rejects_a_bad_unit_cost_and_saves_nothing(client, inv, supply_admin):
@@ -625,3 +639,50 @@ def test_a_stale_on_hand_form_cannot_erase_a_new_barcode(client, inv):
     db.session.refresh(inv.pens)
     assert inv.pens.barcode == "I-0001" and inv.pens.pack_size is None
     assert "barcode changed since this page loaded" in response.get_data(as_text=True)
+
+
+def test_inventory_admin_sets_pick_at_pickup(client, inv, supply_admin):
+    login(client, "test:invadmin")
+    assert "Pick at pickup" in client.get(f"/inv/admin/items/{inv.pens.id}").get_data(as_text=True)
+    _about(client, inv.pens, pick_at_pickup="1")
+    assert db.session.get(SupplyItem, inv.pens.id).pick_at_pickup is True
+    login(client, "test:supplyadmin")
+    _about(client, inv.pens)
+    assert db.session.get(SupplyItem, inv.pens.id).pick_at_pickup is True, \
+        "a Supply admin's save leaves the inventory setting alone"
+
+
+def test_item_label_page_offers_no_sheet_printer(client, inv, sheet_route):
+    route_printer(INV_JOB_ITEM)
+    db.session.commit()
+    login(client, "test:invadmin")
+    html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
+    assert "4 per sheet" not in html
+    assert "Send to Item printer" in html
+
+
+def test_item_label_page_has_a_back_link(client, inv):
+    login(client, "test:invadmin")
+    html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
+    assert f'href="/inv/admin/items/{inv.pens.id}?tab=on_hand"' in html
+    assert "Next item" not in html
+
+
+def test_item_label_page_from_picking_links_the_next_item(client, alloc, inv):
+    stamps = SupplyItem(category_id=inv.category.id, item_name="Stamp", unit="each")
+    db.session.add(stamps)
+    db.session.flush()
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
+    db.session.commit()
+    event = alloc.event.id
+    login(client, "test:invadmin")
+    picking = client.get(f"/inv/picking?event={event}").get_data(as_text=True)
+    first = f"/inv/admin/items/{inv.pens.id}?tab=on_hand&amp;picking={event}"
+    assert first in picking
+    item = client.get(f"/inv/admin/items/{inv.pens.id}?tab=on_hand&picking={event}")
+    assert f'name="picking" value="{event}"' in item.get_data(as_text=True)
+
+    html = client.post(LABEL.format(inv.pens.id), data={"picking": event}).get_data(as_text=True)
+    assert f'href="/inv/admin/items/{stamps.id}?tab=on_hand&amp;picking={event}">Next item' in html
+    html = client.post(LABEL.format(stamps.id), data={"picking": event}).get_data(as_text=True)
+    assert f'href="/inv/picking?event={event}#no-barcode">Back to Picking' in html

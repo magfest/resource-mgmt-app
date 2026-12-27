@@ -11,8 +11,8 @@ from app.inventory.ledger import InventoryError
 from app.inventory.shifts import current_shift
 from app.models import InvContainer
 from app.models.constants import (
-    INV_STATION_COUNT, INV_STATION_LOOKUP, INV_STATION_MOVE, INV_STATION_NAMES, INV_STATION_PRINT,
-    INV_STATION_RECEIVE, INV_STATION_UNIT,
+    INV_STATION_COUNT, INV_STATION_LOOKUP, INV_STATION_MOVE, INV_STATION_NAMES, INV_STATION_PICK,
+    INV_STATION_PRINT, INV_STATION_RECEIVE, INV_STATION_UNIT,
 )
 
 from . import inventory_bp
@@ -34,6 +34,16 @@ def home_container_from_form() -> InvContainer | None:
     return container
 
 
+# The longest notice the server writes is under 120 characters.
+NOTICE_LENGTH = 200
+
+
+def _notice() -> dict:
+    """The one-time notice a sign-in left for the station page, as redirect arguments."""
+    notice = (request.args.get("notice") or "").strip()[:NOTICE_LENGTH]
+    return {"notice": notice} if notice else {}
+
+
 @inventory_bp.get("/scan/")
 @require_scanner_or_print
 def scan_home():
@@ -46,13 +56,15 @@ def scan_home():
         if shift is None:
             return redirect(url_for("inventory.scan_who"))
         if principal.device.station_code == INV_STATION_RECEIVE:
-            return redirect(url_for("inventory.scan_receive_page"))
+            return redirect(url_for("inventory.scan_receive_page", **_notice()))
         if principal.device.station_code == INV_STATION_COUNT:
-            return redirect(url_for("inventory.scan_count_page"))
+            return redirect(url_for("inventory.scan_count_page", **_notice()))
         if principal.device.station_code == INV_STATION_UNIT:
-            return redirect(url_for("inventory.scan_unit_page"))
+            return redirect(url_for("inventory.scan_unit_page", **_notice()))
         if principal.device.station_code == INV_STATION_MOVE:
-            return redirect(url_for("inventory.scan_move_page"))
+            return redirect(url_for("inventory.scan_move_page", **_notice()))
+        if principal.device.station_code == INV_STATION_PICK:
+            return redirect(url_for("inventory.scan_pick_page", **_notice()))
     if not principal.is_device or principal.device.station_code == INV_STATION_LOOKUP:
         # Look up needs no name, so a device with no open shift shows none.
         has_name = not principal.is_device or current_shift(principal.device) is not None
@@ -127,6 +139,26 @@ def scan_move_page():
         who=who)
 
 
+@inventory_bp.get("/scan/pick")
+@require_scanner
+def scan_pick_page():
+    """Pick station. A device needs the PICK station and an open shift; an operator may open it."""
+    principal = g.scan_principal
+    if principal.is_device:
+        if principal.device.station_code != INV_STATION_PICK:
+            return redirect(url_for("inventory.scan_home"))
+        shift = current_shift(principal.device)
+        db.session.commit()  # keeps an IDLE close
+        if shift is None:
+            return redirect(url_for("inventory.scan_who"))
+    who = who_text()
+    db.session.commit()  # keeps an IDLE close
+    return render_template(
+        "inventory/scan/pick.html", station=INV_STATION_PICK,
+        station_name=INV_STATION_NAMES[INV_STATION_PICK], is_device=principal.is_device,
+        who=who)
+
+
 @inventory_bp.get("/scan/unit")
 @require_scanner
 def scan_unit_page():
@@ -186,7 +218,7 @@ def scan_signed_in():
     station = _station(principal)
     return render_template("inventory/scan/signed_in.html", station=station,
                            station_name=INV_STATION_NAMES[station], is_device=True,
-                           who=who, sign_in_screen=True)
+                           who=who, sign_in_screen=True, notice=_notice())
 
 
 @inventory_bp.get("/scan/enroll")

@@ -7,6 +7,7 @@
   var REASONS = [
     {code: 'WRONG_DATA', label: 'Wrong details'},
     {code: 'DAMAGED', label: 'Damaged'},
+    {code: 'SHELF_SHORT', label: 'Shelf empty or short'},
     {code: 'UNKNOWN_ITEM', label: 'Item not in the system'},
     {code: 'OTHER', label: 'Other'}
   ];

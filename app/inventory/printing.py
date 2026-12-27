@@ -14,12 +14,15 @@ from sqlalchemy.exc import IntegrityError
 from app import db
 from app.inventory.ledger import Actor, InventoryError, savepoint
 from app.inventory.unit_fields import details_line, model_number, spec_line
+from app.inventory.pick_zpl import render_kickoff, render_tote
 from app.inventory.zpl import SHEET_SIZE, LabelSpec, can_print_code, render_card, render_label
 from app.models import InvPrinter, InvPrintJob, InvPrintRoute
 from app.models.constants import (
     INV_CONDITION_RETIRED, INV_JOB_CANCELLED, INV_JOB_CLAIMED, INV_JOB_CONTAINER,
-    INV_JOB_FAILED, INV_JOB_ITEM, INV_JOB_OWNED_UNIT, INV_JOB_QUEUED,
+    INV_JOB_FAILED, INV_JOB_ITEM, INV_JOB_OWNED_UNIT, INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE,
+    INV_JOB_QUEUED,
     INV_JOB_RENTED_UNIT, INV_JOB_SENT, INV_JOB_SIGNIN_CARD, INV_JOB_SOURCE_SCAN, INV_JOB_TYPES,
+    INV_JOB_WORDS,
     INV_IDENT_FESTOPS_LABEL,
     INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG,
     INV_OWNERSHIP_RENTED,
@@ -147,6 +150,12 @@ def label_spec(code: str, fields: dict, printed_date: date | None) -> LabelSpec:
 def render_job(job: InvPrintJob) -> str:
     """Render a queued job as ZPL for its printer."""
     printer = job.printer
+    if job.job_type == INV_JOB_PICK_ORDER:
+        return render_kickoff(job.code, job.fields, printer.dpi,
+                              float(printer.width_in), float(printer.height_in))
+    if job.job_type == INV_JOB_PICK_TOTE:
+        return render_tote(job.code, job.fields, printer.dpi,
+                           float(printer.width_in), float(printer.height_in))
     if job.job_type == INV_JOB_SIGNIN_CARD:
         return render_card(job.fields.get("name", ""), job.code,
                            job.printed_date or local_today(), printer.dpi,
@@ -164,8 +173,19 @@ def printer_for(job_type: str) -> InvPrinter:
     """Return the active printer routed for a job type."""
     route = db.session.query(InvPrintRoute).filter_by(job_type=job_type).first()
     if route is None or not route.printer.is_active:
-        raise InventoryError("No printer is set for this label. Ask an inventory admin.")
+        words = INV_JOB_WORDS.get(job_type, job_type.lower())
+        # Scanner volunteers see this too, and only an inventory admin can open Printers.
+        raise InventoryError(
+            f"No printer is set for {words} labels. Ask an inventory admin to set one on Printers.")
     return route.printer
+
+
+def missing_routes(job_types: tuple[str, ...]) -> list[str]:
+    """Return the label words of the job types that have no route to an active printer."""
+    routed = {job_type for (job_type,) in db.session.query(InvPrintRoute.job_type)
+              .join(InvPrinter, InvPrinter.id == InvPrintRoute.printer_id)
+              .filter(InvPrintRoute.job_type.in_(job_types), InvPrinter.is_active.is_(True))}
+    return [INV_JOB_WORDS[job_type] for job_type in job_types if job_type not in routed]
 
 
 def sheet_printers() -> list[InvPrinter]:

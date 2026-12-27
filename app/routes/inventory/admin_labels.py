@@ -144,14 +144,20 @@ def _specs_from_codes(raw: str):
     return [f.spec() for f in found], unknown, unprintable, overflow
 
 
-def _batch_page(specs, dpi, unknown=(), unprintable=(), overflow=()):
+def _batch_page(specs, dpi, unknown=(), unprintable=(), overflow=(), sheets: bool = True,
+                back_url: str | None = None, next_url: str | None = None,
+                next_label: str = "Next item", printer_name: str | None = None):
+    """Render the batch screen. `printer_name` names the routed printer on the queue button."""
     size = _size()
     return render_inventory_page("inventory/label_batch.html", specs=specs, dpi=dpi,
                                  size=size, zpl=render_batch(specs, dpi, *DOWNLOAD_SIZES[size]),
                                  unknown=unknown,
                                  unprintable=unprintable, overflow=overflow,
                                  max_batch=MAX_BATCH, send_token=secrets.token_hex(8),
-                                 sheets=[(p, secrets.token_hex(8)) for p in sheet_printers()])
+                                 sheets=([(p, secrets.token_hex(8)) for p in sheet_printers()]
+                                         if sheets else []),
+                                 back_url=back_url, next_url=next_url, next_label=next_label,
+                                 printer_name=printer_name)
 
 
 @inventory_bp.get("/admin/labels")

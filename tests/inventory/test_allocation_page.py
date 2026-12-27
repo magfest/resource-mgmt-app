@@ -6,7 +6,9 @@ from sqlalchemy import event as sa_event
 
 from app import db
 from app.models import InvAllocation
-from tests.inventory.helpers import login, make_allocation, make_asset, supply_line
+from tests.inventory.helpers import (
+    login, make_allocation, make_asset, supply_line, supply_order, techops_line,
+)
 
 
 def _page(client, alloc, **args):
@@ -590,3 +592,19 @@ def test_asset_heading_escapes_the_asset_name(client, alloc):
     page = _assets_page(client, alloc)
     assert "&lt;b&gt;A&amp;B &#34;TV&#34;&lt;/b&gt;" in page
     assert "<b>A&B" not in page and "&amp;amp;" not in page
+
+
+def test_printer_rows_name_the_order_they_are_picked_on(client, alloc, inv):
+    on_order = techops_line(alloc, alloc.alpha, line_status="APPROVED")
+    alone = techops_line(alloc, alloc.beta, line_status="APPROVED")
+    supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
+    make_asset(alloc.printer, "U-0001")
+    db.session.commit()
+    login(client, "test:admin")
+    page = html.unescape(_page(client, alloc, event=alloc.event.id,
+                               service=alloc.printer_service.id))
+    assert "picked on SUP-1" in page and "picked on BETA-PRINTERS" in page
+    lines = html.unescape(_page(client, alloc, event=alloc.event.id,
+                                service=alloc.printer_service.id, tab="lines", lines="all"))
+    assert f"{on_order.work_item.public_id} · line 1 · picked on SUP-1" in lines
+    assert f"{alone.work_item.public_id} · line 1 · picked on BETA-PRINTERS" in lines

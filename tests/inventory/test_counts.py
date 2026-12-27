@@ -206,12 +206,12 @@ def test_usual_items_list_station_items_with_pack_size(inv):
     tote = make_container(inv, "C-0001", kind="BIN")
     usual = count_payload(start_count(tote, ACTOR))["usual"]
     assert usual == [{"item_id": inv.pens.id, "name": "Blue Pen", "pack_size": 12,
-                      "prompt": "How many Blue Pen? Count each one, or tap Packs of 12."}]
+                      "prompt": "Count each one, or tap Packs of 12."}]
 
 
 def test_count_prompt_names_packs_and_item_choice_carries_it(inv):
     inv.pens.pack_size = 12
-    expected = "How many Blue Pen? Count each one, or tap Packs of 12."
+    expected = "Count each one, or tap Packs of 12."
     assert count_prompt(inv.pens) == expected
     assert item_choice(inv.pens)["prompt"] == expected
 
@@ -219,7 +219,7 @@ def test_count_prompt_names_packs_and_item_choice_carries_it(inv):
 @pytest.mark.parametrize("size", [None, 0, 1])
 def test_count_prompt_is_short_without_a_real_pack_size(inv, size):
     inv.pens.pack_size = size
-    assert count_prompt(inv.pens) == "How many Blue Pen? Count each one."
+    assert count_prompt(inv.pens) == "Count each one."
 
 
 # ---- API ----
@@ -312,13 +312,13 @@ def test_find_resolves_items_and_refuses_units_and_serialized(client, ct):
     ok = client.post(FIND, json={"code": "I-0001"}).get_json()
     assert ok["ok"] is True and ok["items"] == [
         {"id": ct.pens.id, "name": "Blue Pen", "pack_size": None,
-         "prompt": "How many Blue Pen? Count each one."}]
+         "prompt": "Count each one."}]
     bad = client.post(FIND, json={"code": "999"}).get_json()
     assert bad["ok"] is False and bad["message"] == "Count assets at their own station."
     assert client.post(FIND, json={"code": "nope"}).get_json()["ok"] is False
     found = client.post(FIND, json={"q": "pen"}).get_json()
     assert [i["name"] for i in found["items"]] == ["Blue Pen"]
-    assert found["items"][0]["prompt"] == "How many Blue Pen? Count each one."
+    assert found["items"][0]["prompt"] == "Count each one."
 
 
 def test_find_during_a_count_refuses_a_container_scan(client, ct):
@@ -602,7 +602,7 @@ def test_browse_lists_a_categorys_active_items_by_name_without_quantities(client
     answer = client.post(BROWSE, json={"category_id": ct.category.id}).get_json()
     assert [i["name"] for i in answer["items"]] == ["Aardvark", "Blue Pen"]
     assert answer["items"][1] == {"id": ct.pens.id, "name": "Blue Pen", "pack_size": 12,
-                                "prompt": "How many Blue Pen? Count each one, or tap Packs of 12."}
+                                "prompt": "Count each one, or tap Packs of 12."}
     assert "37" not in json.dumps(answer) and "quantity" not in json.dumps(answer)
 
 
@@ -823,6 +823,11 @@ FINISHED_SCRIPT = PAGE_PRELUDE + r"""
   await started;
   find(panel, 'Count').handlers.click();
   assert.equal(pad.packSize, 12);
+  assert.deepEqual(pad.lines, ['Pens', 'Current Loc: C-0001'],
+    'the pad names the item and where it is, as Pick and Move do');
+  assert.equal(messages[messages.length - 1], 'Count each one.');
+  assert.equal(all(panel, []).filter((x) => x.className === 'cnt-head').length, 1,
+    'the pad lines carry the code, so no second header goes over the pad');
   find(panel, 'Cancel count');   // present while a count is open
 
   // The server says the count is already saved: the screen drops it and scans start again.

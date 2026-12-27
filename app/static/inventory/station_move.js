@@ -156,12 +156,13 @@
   function pickItem(item) {
     if (!source) { return; }
     S.showMessage('', 'info');
+    // The pad pattern Pick and Count share; the lines carry both codes, so no header goes on top.
     S.numberPad({packSize: item.pack_size || null, allowAbout: false,
-                 lines: [item.name + ': how many are you moving?']}, function (answer) {
+                 lines: [item.name, 'Current Loc: ' + source.code,
+                         'Destination Loc: ' + destination.code]}, function (answer) {
       if (!answer) { render(); refocus(); return; }
       moveSupplies(item, answer.quantity);
     });
-    withHead();
   }
 
   function moveSupplies(item, quantity) {

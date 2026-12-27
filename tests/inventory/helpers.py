@@ -1,9 +1,31 @@
 """Helpers shared by inventory tests."""
 from app import db
 from app.models import (
-    InvAllocation, InvContainer, SupplyOrderLineDetail, TechOpsLineDetail,
+    InvAllocation, InvContainer, SupplyOrderDetail, SupplyOrderLineDetail, TechOpsLineDetail,
     WorkItem, WorkLine, WorkPortfolio,
 )
+
+
+def station_polling(printer):
+    """Attach a print station that polled just now, so Finish reads its labels as printing."""
+    from datetime import datetime
+    from app.inventory.devices import enroll_device
+    device, _ = enroll_device(f"{printer.name} PC", "test:invadmin", station_code="PRINT")
+    device.last_seen_at = datetime.utcnow()
+    printer.device_id = device.id
+    db.session.flush()
+    return device
+
+
+def route_printer(job_type, name="Item printer"):
+    """An active 2 x 1 printer that takes one job type."""
+    from app.models import InvPrinter, InvPrintRoute
+    printer = InvPrinter(name=name, dpi=300, width_in=2, height_in=1, device_name=name)
+    db.session.add(printer)
+    db.session.flush()
+    db.session.add(InvPrintRoute(job_type=job_type, printer_id=printer.id))
+    db.session.flush()
+    return printer
 
 
 def login(client, user_id):
@@ -111,6 +133,26 @@ def supply_line(alloc, dept, requested, approved=None, status="SUBMITTED",
         requester_notes=notes))
     db.session.flush()
     return line
+
+
+def supply_order(alloc, dept, lines, status="FINALIZED", kind="PRIMARY", pickup_time=None,
+                 event=None):
+    """One Supply order with a line per (item, quantity), each approved in full."""
+    event = event or alloc.event
+    first = _line_in(alloc.supply, "SUP", dept, event, status, "APPROVED")
+    work_item = db.session.get(WorkItem, first.work_item_id)
+    work_item.request_kind = kind
+    db.session.add(SupplyOrderDetail(work_item_id=work_item.id, pickup_time=pickup_time))
+    for number, (item, quantity) in enumerate(lines, start=1):
+        line = first if number == 1 else WorkLine(
+            work_item_id=work_item.id, line_number=number, status="APPROVED")
+        db.session.add(line)
+        db.session.flush()
+        db.session.add(SupplyOrderLineDetail(
+            work_line_id=line.id, item_id=item.id,
+            quantity_requested=quantity, quantity_approved=quantity))
+    db.session.flush()
+    return work_item
 
 
 def techops_line(alloc, dept, line_status="PENDING", status="SUBMITTED", space=None,

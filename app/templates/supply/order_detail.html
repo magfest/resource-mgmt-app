@@ -97,6 +97,14 @@
     {% elif is_supply_admin and work_item.status == 'FINALIZED' %}
       <a class="btn" href="{{ url_for('work.supply_admin_reopen_form', public_id=work_item.public_id) }}">Reopen order</a>
     {% endif %}
+    {% if can_reprint_kickoff %}
+      <form method="post" action="{{ url_for('inventory.picking_reprint', work_item_id=work_item.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="page_token" value="{{ page_token }}">
+        <input type="hidden" name="from_order" value="1">
+        <button type="submit" class="btn">Reprint kickoff label</button>
+      </form>
+    {% endif %}
     {% if can_quick_review %}
       <a class="btn btn-primary" href="{{ url_for('work.quick_review', event=ctx.event_cycle.code, dept=ctx.department.code, public_id=work_item.public_id, work_type_slug='supply') }}">
         Quick Review
@@ -105,6 +113,9 @@
   </div>
   {% if is_supply_admin and can_admin_edit_lines %}
     <div class="muted small mb-16">To change or remove a line, open it with Review.</div>
+  {% endif %}
+  {% if pick_state_word %}
+    <div class="muted small mb-16">Pick: {{ pick_state_word }}</div>
   {% endif %}
 
   {# Comments and history sit behind tabs so a draft's checkout is not
@@ -429,6 +440,16 @@
       <div class="muted">No pickup details set yet.</div>
     {% endif %}
   </section>
+
+  {% if techops_printers %}
+    <section class="card" style="margin-bottom: 16px;">
+      <h3 style="margin-top: 0;">From your TechOps request</h3>
+      <div class="muted small" style="margin-bottom: 8px;">Approved printers come with this order at pickup.</div>
+      <ul style="margin: 0; padding-left: 20px;">
+        {% for printer in techops_printers %}<li>{{ printer.words }}</li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
 
   {# Submit #}
   {% if can_edit %}

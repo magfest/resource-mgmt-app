@@ -13,14 +13,14 @@ from app.inventory import labels
 from app.inventory.cards import candidate_card, card_for, default_event
 from app.inventory.checks import NO_EVENT, active_check_items, unit_code
 from app.inventory.codes import normalize_code
-from app.inventory.flags import FLAG_WORDS, find_subject, raise_flag
+from app.inventory.flags import FLAG_WORDS, find_subject, hold_flag, raise_flag, send_held_flag
 from app.inventory.counts import (
     SERIALIZED_REFUSAL, CountLineIn, browse_categories, browse_items, count_payload,
     item_choice, start_count, submit_count,
 )
 from app.inventory.tree import display_name
 from app.inventory.undo import undo_last
-from app.inventory.ledger import InventoryError, create_container
+from app.inventory.ledger import Actor, InventoryError, create_container
 from app.inventory.names import find_by_name
 from app.inventory.receive import (
     check_tag, container_for_code, receive_unit, reprint_unit, retired_tag_refusal,
@@ -42,7 +42,7 @@ from app.inventory.sign_in import (
     SIGN_IN_CARD, can_sign_in, clear_pin_failures, is_card_code, keypad_locked,
     record_pin_failure, user_for_card, user_for_pin,
 )
-from app.models import InvCheck, InvContainerKind, InvCount, InvUnit, SupplyItem
+from app.models import InvCheck, InvContainerKind, InvCount, InvShift, InvUnit, SupplyItem
 from app.models.constants import (
     INV_SHIFT_END_ENDED, INV_STATION_COUNT, INV_STATION_LOOKUP, INV_STATION_MOVE,
 )
@@ -100,18 +100,35 @@ def scan_flag():
     data = _json_body()
 
     def flag() -> dict:
-        actor = scan_actor()
         principal = g.scan_principal
         station = principal.device.station_code if principal.is_device else INV_STATION_LOOKUP
         reason = data.get("reason")
         if not isinstance(reason, str):
             raise InventoryError("Pick a reason.")
+        if principal.is_device and current_shift(principal.device) is None:
+            _hold(principal.device, data, station)
+        actor = scan_actor()
         unit, container = find_subject(data.get("code"), data.get("unit_id"))
         saved = raise_flag(actor, station, reason, unit=unit, container=container,
                            note=data.get("note"))
         return {"flag_id": saved.id, "reason": FLAG_WORDS[saved.reason]}
 
     return jsonify(run_once(data.get("client_request_id"), flag))
+
+
+def _hold(device, data: dict, station: str) -> None:
+    """Keep a flag whose shift timed out for the person who sent it, then ask for sign-in.
+
+    The hold is committed here because the sign-in answer that follows is a refusal,
+    and a refusal rolls back.
+    """
+    last = (db.session.query(InvShift).filter_by(device_id=device.id)
+            .order_by(InvShift.started_at.desc(), InvShift.id.desc()).first())
+    if last is None or last.user_id is None:
+        return
+    hold_flag(device, data.get("reason"), data.get("code"), data.get("unit_id"),
+              data.get("note"), station, last.user_id)
+    db.session.commit()
 
 
 @inventory_bp.post("/scan/api/undo")
@@ -124,11 +141,6 @@ def scan_undo():
         return undo_last(scan_actor())
 
     return jsonify(run_once(data.get("client_request_id"), undo))
-
-
-def _first_word(name: str) -> str:
-    words = name.split()
-    return words[0] if words else name
 
 
 def _given(value) -> bool:
@@ -176,11 +188,14 @@ def scan_sign_in():
         clear_pin_failures(device)
         return jsonify(ok=True, already=True, name=name)
     if current is not None and data.get("switch") is not True:
-        return jsonify(ok=False, switch_to=name, switch_first=_first_word(name),
-                       current_first=_first_word(shift_person(current)),
+        # Full names: two volunteers often share a first name.
+        return jsonify(ok=False, switch_to=name, current_name=shift_person(current),
                        message=f"This is {name}'s card.")
-    start_shift(device, user.id)
+    shift = start_shift(device, user.id)
     clear_pin_failures(device)
+    notice = send_held_flag(device, Actor(user_id=user.id, shift_id=shift.id, device_id=device.id))
+    if notice:
+        return jsonify(ok=True, name=name, flag_notice=notice)
     return jsonify(ok=True, name=name)
 
 

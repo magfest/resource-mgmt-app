@@ -108,6 +108,7 @@
         <div class="top-nav-menu-label">Inventory</div>
         {% if nav_is_inventory %}<a href="{{ url_for('inventory.home') }}">Inventory Home</a>{% endif %}
         <a href="{{ url_for('inventory.allocation') }}">Allocation</a>
+        {% if nav_can_pick %}<a href="{{ url_for('inventory.picking') }}">Picking</a>{% endif %}
         <a href="{{ url_for('inventory.deployment_report') }}">Deployment report</a>
         {% endif %}
       </div>

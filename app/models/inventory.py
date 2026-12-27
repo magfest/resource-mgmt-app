@@ -254,6 +254,24 @@ class InvDevice(db.Model):
     pin_failures = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     pin_locked_until = db.Column(db.DateTime, nullable=True)
 
+    # The Pick station's open order on this scanner. The same person gets it back after
+    # a timeout or a switch; anyone else is only told which order is open.
+    pick_id = db.Column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        db.ForeignKey("inv_picks.id", name="fk_inv_devices_pick_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    pick_tote_id = db.Column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        db.ForeignKey("inv_pick_totes.id", name="fk_inv_devices_pick_tote_id",
+                      ondelete="SET NULL"),
+        nullable=True,
+    )
+    pick_user_id = db.Column(db.String(64), nullable=True)
+    # A flag sent after the shift timed out: {reason, code, unit_id, note, station, user_id}.
+    # It goes out when that user signs in here next; anyone else signing in drops it.
+    held_flag = db.Column(db.JSON, nullable=True)
+
     home_container = db.relationship("InvContainer")
 
 
@@ -995,3 +1013,157 @@ class InvAllocationEvent(db.Model):
 
     event_cycle = db.relationship("EventCycle")
     department = db.relationship("Department")
+
+
+_PICK_ID = BigInteger().with_variant(Integer(), "sqlite")
+
+
+class InvPick(db.Model):
+    """The picking of one department order into totes.
+
+    Picking never writes into the department's order. Lines are read live, so a
+    change to the order shows on the next scan. `code` is what the kickoff label's
+    QR holds: the order's public ID, or `<EVENT>-<DEPT>-PRINTERS` for a pick with
+    no Supply order. Complete and Partial are computed at display time, not stored.
+    """
+    __tablename__ = "inv_picks"
+
+    id = _bigint_pk()
+    event_cycle_id = db.Column(
+        db.Integer, db.ForeignKey("event_cycles.id", name="fk_inv_picks_event_cycle_id"),
+        nullable=False, index=True)
+    department_id = db.Column(
+        db.Integer, db.ForeignKey("departments.id", name="fk_inv_picks_department_id"),
+        nullable=False, index=True)
+    # NULL for a printer-only pick, which rides on no Supply order.
+    work_item_id = db.Column(
+        db.Integer,
+        db.ForeignKey("work_items.id", name="fk_inv_picks_work_item_id", ondelete="SET NULL"),
+        nullable=True)
+    code = db.Column(db.String(64), nullable=False)
+    kickoff_printed_at = db.Column(db.DateTime, nullable=True)
+    # Any write after finished_at turns the pick back to in progress.
+    last_write_at = db.Column(db.DateTime, nullable=True)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("event_cycle_id", "code", name="uq_inv_picks_event_code"),
+        db.UniqueConstraint("work_item_id", name="uq_inv_picks_work_item_id"),
+    )
+
+    event_cycle = db.relationship("EventCycle")
+    department = db.relationship("Department")
+    work_item = db.relationship("WorkItem")
+    totes = db.relationship("InvPickTote", back_populates="pick",
+                            order_by="InvPickTote.id")
+    entries = db.relationship("InvPickEntry", back_populates="pick",
+                              order_by="InvPickEntry.id")
+
+
+class InvPickTote(db.Model):
+    """A tote serving one pick. A tote serves one order per event, then is free again."""
+    __tablename__ = "inv_pick_totes"
+
+    id = _bigint_pk()
+    pick_id = db.Column(
+        _PICK_ID, db.ForeignKey("inv_picks.id", name="fk_inv_pick_totes_pick_id"),
+        nullable=False, index=True)
+    container_id = db.Column(
+        db.Integer, db.ForeignKey("inv_containers.id", name="fk_inv_pick_totes_container_id"),
+        nullable=False, index=True)
+    # Copied from the pick so the database enforces one order per tote per event.
+    event_cycle_id = db.Column(
+        db.Integer,
+        db.ForeignKey("event_cycles.id", name="fk_inv_pick_totes_event_cycle_id"),
+        nullable=False)
+    added_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    added_by_user_id = db.Column(db.String(64), nullable=True)
+    label_printed_at = db.Column(db.DateTime, nullable=True)
+    # The printer rooms on the last printed label; a change reprints it at Finish.
+    label_rooms = db.Column(db.JSON, nullable=True)
+
+    __table_args__ = (
+        db.UniqueConstraint("event_cycle_id", "container_id",
+                            name="uq_inv_pick_totes_event_container"),
+    )
+
+    pick = db.relationship("InvPick", back_populates="totes")
+    container = db.relationship("InvContainer")
+
+
+class InvPickEntry(db.Model):
+    """One accepted pick scan: a quantity of a counted item, or one asset, into a tote.
+
+    Undo and fixing a pick delete the row; the reservation and the move it made
+    are reversed with it.
+    """
+    __tablename__ = "inv_pick_entries"
+
+    id = _bigint_pk()
+    pick_id = db.Column(
+        _PICK_ID, db.ForeignKey("inv_picks.id", name="fk_inv_pick_entries_pick_id"),
+        nullable=False, index=True)
+    tote_id = db.Column(
+        _PICK_ID, db.ForeignKey("inv_pick_totes.id", name="fk_inv_pick_entries_tote_id"),
+        nullable=False, index=True)
+    # NULL when the department deletes the line after it was picked.
+    work_line_id = db.Column(
+        db.Integer,
+        db.ForeignKey("work_lines.id", name="fk_inv_pick_entries_work_line_id",
+                      ondelete="SET NULL"),
+        nullable=True, index=True)
+    item_id = db.Column(
+        db.Integer, db.ForeignKey("supply_items.id", name="fk_inv_pick_entries_item_id"),
+        nullable=False)
+    unit_id = db.Column(
+        db.Integer, db.ForeignKey("inv_units.id", name="fk_inv_pick_entries_unit_id"),
+        nullable=True, index=True)
+    quantity = db.Column(db.Integer, nullable=False)
+    # Where a picked asset was before; undo puts it back there.
+    from_container_id = db.Column(
+        db.Integer,
+        db.ForeignKey("inv_containers.id", name="fk_inv_pick_entries_from_container_id"),
+        nullable=True)
+    # True when picking wrote the reservation, so undo releases it; a lead's stays.
+    allocation_created = db.Column(db.Boolean, nullable=False, default=False,
+                                   server_default=db.false())
+    performed_by_user_id = db.Column(db.String(64), nullable=True)
+    shift_id = db.Column(
+        BigInteger().with_variant(Integer(), "sqlite"),
+        db.ForeignKey("inv_shifts.id", name="fk_inv_pick_entries_shift_id"),
+        nullable=True, index=True)
+    device_id = db.Column(
+        db.Integer, db.ForeignKey("inv_devices.id", name="fk_inv_pick_entries_device_id"),
+        nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    __table_args__ = (
+        db.CheckConstraint("quantity > 0", name="ck_inv_pick_entries_quantity_positive"),
+    )
+
+    pick = db.relationship("InvPick", back_populates="entries")
+    tote = db.relationship("InvPickTote")
+    item = db.relationship("SupplyItem")
+    unit = db.relationship("InvUnit")
+
+
+class InvPickEvent(db.Model):
+    """One fix an operator made to a pick from the Picking page.
+
+    Fixes delete or rewrite entries and totes, so `summary` keeps the words of
+    what changed. Station scans and undo are not recorded here.
+    """
+    __tablename__ = "inv_pick_events"
+
+    id = _bigint_pk()
+    pick_id = db.Column(
+        _PICK_ID, db.ForeignKey("inv_picks.id", name="fk_inv_pick_events_pick_id"),
+        nullable=False, index=True)
+    # REDUCE, REMOVE_ENTRY, MOVE_ENTRY, REMOVE_TOTE or REPRINT_TOTE.
+    action = db.Column(db.String(16), nullable=False)
+    summary = db.Column(db.String(255), nullable=False)
+    performed_by_user_id = db.Column(db.String(64), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    pick = db.relationship("InvPick")

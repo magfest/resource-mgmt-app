@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import db
-from app.models.constants import INV_JOB_SIGNIN_CARD
+from app.models.constants import INV_JOB_SIGNIN_CARD, INV_PICK_JOB_TYPES
 from app.models import (
     ApprovalGroup, Department, EventCycle, InvContainerKind, InvPrinter, InvPrintRoute,
     ROLE_INVENTORY_ADMIN, ROLE_INVENTORY_OPERATOR, ROLE_SUPER_ADMIN, ROLE_WORKTYPE_ADMIN,
@@ -78,6 +78,19 @@ def card_route(inv):
     db.session.add(printer)
     db.session.flush()
     db.session.add(InvPrintRoute(job_type=INV_JOB_SIGNIN_CARD, printer_id=printer.id))
+    db.session.commit()
+    return printer
+
+
+@pytest.fixture
+def sheet_route(inv):
+    """An active 203 dpi 4x6 printer routed for both pick label types."""
+    printer = InvPrinter(name="Sheet printer", dpi=203, width_in=4, height_in=6,
+                         device_name="Sheet printer")
+    db.session.add(printer)
+    db.session.flush()
+    for job_type in INV_PICK_JOB_TYPES:
+        db.session.add(InvPrintRoute(job_type=job_type, printer_id=printer.id))
     db.session.commit()
     return printer
 
