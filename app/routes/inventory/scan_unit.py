@@ -20,7 +20,7 @@ from app.inventory.resolver import (
 )
 from app.inventory.tagging import _locked_unit, link_tag, tag_candidates
 from app.inventory.unit_station import (
-    digit_candidates, finish_unit, give_unit_number, place_last, unit_card,
+    digit_candidates, finish_unit, give_unit_number, place_last, tag_required, unit_card,
 )
 from app.models import InvUnit, SupplyItem
 from app.models.constants import INV_OWNERSHIP_OWNED, INV_STATION_UNIT
@@ -124,10 +124,10 @@ def scan_unit_scan():
                 if unit is None:
                     return {"candidates": [unit_card(u) for u in units[:MAX_CANDIDATES]]}
         if unit is not None:
-            # A rental is never given a U- number, so one with no tag goes straight to its check.
+            # A rental gets no A code, so it goes straight to its check.
             if unit_number(unit) is None and unit.ownership == INV_OWNERSHIP_OWNED:
                 return {"needs_number": True, "card": unit_card(unit),
-                        "asset_tag_required": unit.item.needs_asset_tag}
+                        "asset_tag_required": tag_required(unit)}
             return _begin(unit, actor, _check_event(), again=data.get("again") is True)
         if kind == KIND_UNUSED and resolution.prefix == labels.PREFIX_ASSET:
             raise InventoryError(UNUSED_U_LABEL)
@@ -185,7 +185,7 @@ def scan_unit_link():
 @inventory_bp.post("/scan/api/unit/give-number")
 @api
 def scan_unit_give_number():
-    """Give a unit a new U- number, record it and open its check."""
+    """Give a unit a new A code, record it and open its check."""
     _home()
     data = _json_body()
 
@@ -233,8 +233,8 @@ def scan_unit_models():
 def scan_unit_create():
     """Add a unit of a model nobody has recorded, then open its check.
 
-    add_unit refuses a unit with no name and no identifier, so a missing tag gets a
-    generated U- number instead. A model that needs an asset tag is refused without one.
+    The unit gets a new A code; a scanned tag sits beside it. A model that needs an
+    asset tag is refused without one.
     """
     home = _home()
     data = _json_body()

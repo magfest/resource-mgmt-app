@@ -146,8 +146,8 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
                  client_request_id=None, queue_label: bool = True) -> dict:
     """Create an owned unit from a tag and a serial, either of which may be missing.
 
-    With no tag the unit gets a generated U- number. The label is queued in the same
-    transaction. The caller rolls back on a refusal.
+    Every unit gets a new A code as its number; a scanned tag sits beside it. The
+    label is queued in the same transaction. The caller rolls back on a refusal.
 
     Args:
         queue_label: False skips the label and the print route check. The Check
@@ -178,12 +178,12 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
         held = _active_holder(INV_IDENT_SERIAL, normalize_code(serial), item)
         if held is not None:
             raise AlreadyReceived(held)
-    identifiers = []
+    # Minted before the unit exists: add_unit refuses a unit with no identifier and
+    # no name, so the code goes in with the others and is bound once the unit has an id.
+    new_code = labels.mint(labels.PREFIX_ASSET, 1)[0]
+    identifiers = [(INV_IDENT_FESTOPS_LABEL, new_code)]
     if tag:
         identifiers.append((INV_IDENT_MAGFEST_TAG, tag))
-    else:
-        new_code = labels.mint(labels.PREFIX_ASSET, 1)[0]
-        identifiers.append((INV_IDENT_FESTOPS_LABEL, new_code))
     if serial:
         identifiers.append((INV_IDENT_SERIAL, serial))
     try:
@@ -196,8 +196,7 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
         if held:
             raise AlreadyReceived(held) from None
         raise
-    if not tag:
-        labels.bind(new_code, INV_CODE_ENTITY_UNIT, unit.id)
+    labels.bind(new_code, INV_CODE_ENTITY_UNIT, unit.id)
     if not queue_label:
         return {"code": unit_number(unit), "unit_id": unit.id}
     return label_answer(unit, label_job(unit, actor, client_request_id))

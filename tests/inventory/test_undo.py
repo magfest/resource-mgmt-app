@@ -146,7 +146,9 @@ def test_undo_says_what_stays_after_a_put_away(inv, tv_checklist, event, shift):
 
 def test_look_up_shows_not_checked_after_undo_and_a_new_check_opens(
         client, inv, tv_checklist, event, shift):
+    from app.inventory.unit_station import give_unit_number
     t, actor = tv_checklist, _actor(shift)
+    give_unit_number(t.tv)
     check = open_check(t.tv, "UNIT", actor, event)
     finish_check(check, {t.power.id: "YES", t.remote.id: "YES"}, actor)
     db.session.commit()
@@ -631,7 +633,9 @@ def test_the_movements_log_names_an_undo(inv, shift):
 
 
 def test_the_finish_payload_names_a_retired_unit_by_its_number(client, inv, tv_checklist, event):
+    from app.inventory.unit_station import give_unit_number
     t = tv_checklist
+    code = give_unit_number(t.tv)
     enrolled_client(client, station_code="UNIT")
     start_shift(db.session.query(__import__("app.models", fromlist=["x"]).InvDevice).one(), "test:operator")
     db.session.commit()
@@ -641,7 +645,7 @@ def test_the_finish_payload_names_a_retired_unit_by_its_number(client, inv, tv_c
         "client_request_id": _rid(), "check_id": opened["check_id"],
         "answers": {str(t.power.id): "NO", str(t.remote.id): "YES"},
         "failed_condition": "RETIRED"}).get_json()
-    assert out["condition"] == "RETIRED" and out["code"] == "TECH00412"
+    assert out["condition"] == "RETIRED" and out["code"] == code
 
 
 def _bound_unit(t, serial, label_actor):
@@ -802,3 +806,18 @@ def test_undo_takes_the_newer_of_a_count_and_a_pick(alloc, inv, shift):
     db.session.flush()
     assert undo_last(shift, now=entry.created_at + timedelta(seconds=1))["undone"] == "pick"
     assert stock_quantity(inv.pens, bin_) == 7 and InvPickEntry.query.count() == 0
+
+
+def test_undone_retirement_gives_the_same_a_number_back(inv, tv_checklist, event, shift):
+    from app.inventory.labels import lookup
+    from app.inventory.unit_station import give_unit_number
+    t, actor = tv_checklist, _actor(shift)
+    code = give_unit_number(t.tv)
+    db.session.commit()
+    check = _fail_and_retire(t, event, actor)
+    assert lookup(code).status == "RETIRED"
+    undo_last(shift, now=_later(check, 5))
+    db.session.commit()
+    row = lookup(code)
+    assert (row.status, row.retired_at, row.entity_id) == ("ACTIVE", None, t.tv.id)
+    assert resolve(code).unit.id == t.tv.id

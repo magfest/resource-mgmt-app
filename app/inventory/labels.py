@@ -164,15 +164,27 @@ def _locked(code: str) -> InvLabelCode | None:
             .with_for_update().populate_existing().one_or_none())
 
 
+def _bind_refusal(code: str, row: InvLabelCode | None) -> str | None:
+    if row is None:
+        return f"{code} was never issued."
+    if row.status == INV_CODE_RETIRED:
+        return f"{code} is retired. Ask an inventory admin."
+    if row.status != INV_CODE_UNASSIGNED:
+        return f"{code} is already in use."
+    return None
+
+
+def bind_refusal(code: str) -> str | None:
+    """Why `code` cannot be bound, or None when it is a printed label waiting. Reads only."""
+    return _bind_refusal(code, lookup(code))
+
+
 def bind(code: str, entity_type: str, entity_id: int) -> None:
     """Bind a printed UNASSIGNED code on its first scan. Does not commit."""
     row = _locked(code)
-    if row is None:
-        raise InventoryError(f"{code} was never issued.")
-    if row.status == INV_CODE_RETIRED:
-        raise InventoryError(f"{code} is retired. Ask an inventory admin.")
-    if row.status != INV_CODE_UNASSIGNED:
-        raise InventoryError(f"{code} is already in use.")
+    refusal = _bind_refusal(code, row)
+    if refusal:
+        raise InventoryError(refusal)
     _check_binding(row.prefix, entity_type, entity_id)
     row.status = INV_CODE_ACTIVE
     row.entity_type, row.entity_id = entity_type, entity_id

@@ -188,15 +188,15 @@ def test_the_units_own_number_is_refused_as_a_serial(client, unit):
         client, unit, "A001")
 
 
-def test_a_new_tag_replaces_the_units_number(client, unit):
+def test_a_new_tag_sits_beside_the_a_number(client, unit):
     login(client, "test:invadmin")
     client.post(f"/inv/admin/units/{unit.id}/identifiers",
                 data={"kind": "MAGFEST_TAG", "value": "TECH412"}, follow_redirects=True)
-    assert resolve("TECH412").kind == KIND_UNIT
-    assert resolve("A001").kind != KIND_UNIT
+    assert resolve("TECH412").unit.id == unit.id
+    assert resolve("A001").unit.id == unit.id
     active = {i.kind for i in db.session.query(InvUnitIdentifier)
               .filter_by(unit_id=unit.id, retired_at=None)}
-    assert active == {"MAGFEST_TAG", "SERIAL", "MAC"}
+    assert active == {"FESTOPS_LABEL", "MAGFEST_TAG", "SERIAL", "MAC"}
 
 
 def _audit(unit):
@@ -217,8 +217,8 @@ def test_each_correction_records_who_and_what_changed(client, inv, unit):
     assert [(a, who) for a, who, _ in events] == [
         ("ADD_CODE", "test:invadmin"), ("ITEM", "test:invadmin"), ("CONDITION", "test:invadmin")]
     codes = events[0][2]["codes"]
-    assert "Label A001" in codes["old"] and "Label A001" not in codes["new"]
-    assert "Asset tag TECH412" in codes["new"]
+    assert "Label A001" in codes["old"] and "Label A001" in codes["new"]
+    assert "Asset tag TECH412" in codes["new"] and "Asset tag TECH412" not in codes["old"]
     assert events[1][2] == {"item": {"old": "Laptop", "new": "Wireless Access Point"}}
     assert events[2][2] == {"condition": {"old": "IN_SERVICE", "new": "REPAIR"}}
     page = client.get(base).get_data(as_text=True)
@@ -528,7 +528,7 @@ def _numbers(unit):
         unit_id=unit.id, retired_at=None, kind="FESTOPS_LABEL")]
 
 
-GIVE = "Give this asset a U- number and print"
+GIVE = "Give this asset an A number and print"
 
 
 def test_admin_gives_an_unnumbered_unit_a_u_number_and_prints(client, bare, printer):

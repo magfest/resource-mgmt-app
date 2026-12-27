@@ -53,7 +53,7 @@ def test_link_attaches_the_tag_prints_and_audits(inv, printer):
     assert answer["name"] == "MAG-PNTR-007" and answer["unit_id"] == unit.id
     job = InvPrintJob.query.one()
     assert job.status == "QUEUED" and job.fields["title"] == "MAG-PNTR-007"
-    assert job.code == "FEST10001"
+    assert job.code == answer["code"] and answer["code"].startswith("A")
     audit = ConfigAuditEvent.query.filter_by(action=ACTION_TAG_LINK).one()
     assert audit.entity_id == str(unit.id)
     assert InvTagLink.query.one().undone_at is None
@@ -70,7 +70,7 @@ def test_audit_names_the_shift(inv, printer):
     assert audit.created_by_user_id == f"shift:{shift.id}"
 
 
-def test_candidates_leave_out_units_that_already_have_a_number(inv):
+def test_candidates_leave_out_units_that_already_have_an_a_number(inv):
     free = _named(inv, "Lobby TV")
     _named(inv, "Lobby Sign")
     tagged = add_unit(inv.laptop, None, ACTOR, [("MAGFEST_TAG", "MT-1")], name="Lobby Tagged")
@@ -80,7 +80,7 @@ def test_candidates_leave_out_units_that_already_have_a_number(inv):
     retired.condition = "RETIRED"
     db.session.commit()
     names = [u.name for u in tag_candidates("lobby")]
-    assert names == ["Lobby Sign", "Lobby TV"]
+    assert names == ["Lobby Sign", "Lobby Tagged", "Lobby TV"]
     assert free.id and tagged.id and labelled.id
 
 
@@ -201,3 +201,33 @@ def test_tag_candidates_load_fields_up_front(inv, printer):
     more = _count_selects(ask)
     assert len(ask()) == 6
     assert more == few
+
+
+def test_linking_a_tag_at_the_unit_station_also_gives_the_a_number(inv, printer):
+    from app.inventory.labels import lookup
+    unit = _named(inv)
+    answer = link_tag(unit.id, "FEST10001", ACTOR, _rid())
+    db.session.commit()
+    code = answer["code"]
+    assert code.startswith("A") and lookup(code).entity_id == unit.id
+    assert resolve(code).unit.id == unit.id and resolve("FEST10001").unit.id == unit.id
+    assert InvPrintJob.query.one().code == code
+
+
+def test_a_tag_links_to_an_asset_that_already_has_its_a_number(inv, printer):
+    from app.inventory.unit_station import give_unit_number
+    unit = _named(inv)
+    code = give_unit_number(unit)
+    db.session.commit()
+    assert link_tag(unit.id, "FEST10002", ACTOR, _rid())["code"] == code
+    with pytest.raises(InventoryError, match="already has FEST10002"):
+        link_tag(unit.id, "FEST10003", ACTOR, _rid())
+
+
+def test_a_rented_asset_links_a_tag_and_gets_no_a_number(inv, printer):
+    unit = _named(inv)
+    unit.ownership = "RENTED"
+    db.session.commit()
+    answer = link_tag(unit.id, "FEST10004", ACTOR, queue_label=False)
+    assert answer["code"] == "FEST10004"
+    assert {i.kind for i in unit.identifiers} == {"MAGFEST_TAG"}

@@ -56,12 +56,12 @@ def _post(client, inv, **kw):
 
 def test_tag_and_serial_create_the_unit_and_queue_its_label(client, rc):
     r = _post(client, rc, tag="FEST00001", serial="S1")
-    assert r["ok"] is True and r["code"] == "FEST00001" and r["station_seen"] is True
+    assert r["ok"] is True and r["code"].startswith("A") and r["station_seen"] is True
     unit = db.session.get(InvUnit, r["unit_id"])
     kinds = {i.kind: i.value for i in unit.identifiers}
-    assert kinds == {"MAGFEST_TAG": "FEST00001", "SERIAL": "S1"}
+    assert kinds == {"FESTOPS_LABEL": r["code"], "MAGFEST_TAG": "FEST00001", "SERIAL": "S1"}
     job = InvPrintJob.query.one()
-    assert job.code == "FEST00001" and job.source == "SCAN" and job.id == r["job_id"]
+    assert job.code == r["code"] and job.source == "SCAN" and job.id == r["job_id"]
     assert job.printed_date is not None and job.unit_id == unit.id
     assert ["Serial", "S1"] in job.fields["rows"]
 
@@ -87,7 +87,7 @@ def test_a_received_unit_is_reported_and_nothing_is_created(client, rc):
     first = _post(client, rc, tag="FEST00001", serial="S1")
     again = _post(client, rc, tag="FEST00002", serial="s1")
     assert again["ok"] is False
-    assert again["already"]["code"] == "FEST00001"
+    assert again["already"]["code"] == first["code"]
     assert again["already"]["unit_id"] == first["unit_id"]
     assert InvUnit.query.count() == 1 and InvPrintJob.query.count() == 1
     from app.models import InvScanRequest
@@ -414,7 +414,7 @@ def test_reprint_queues_a_new_job_with_the_same_fields_and_date(client, rc):
     assert r["ok"] and r == again and InvPrintJob.query.count() == 2
     job = db.session.get(InvPrintJob, r["job_id"])
     assert job.fields == first.fields and job.printed_date == first.printed_date
-    assert job.code == "FEST00001" and job.source == "SCAN"
+    assert job.code == a["code"] and job.source == "SCAN"
 
 
 def test_reprint_refuses_a_retired_unit(client, rc):
@@ -562,3 +562,14 @@ def test_a_scan_during_a_skip_submit_waits_for_the_next_unit(tmp_path):
                    RECEIVE_JS=os.path.abspath(os.path.join(STATIC, "station_receive.js")))
     assert result.returncode == 0, result.stderr
     assert "page ok" in result.stdout
+
+
+def test_receive_gives_a_tagged_asset_an_a_number_too(client, rc):
+    from app.inventory.labels import lookup
+    r = _post(client, rc, tag="FEST00031", serial="S31")
+    code = r["code"]
+    assert code[0] == "A" and len(code) == 4
+    unit = db.session.get(InvUnit, r["unit_id"])
+    assert {i.kind for i in unit.identifiers} == {"FESTOPS_LABEL", "MAGFEST_TAG", "SERIAL"}
+    assert lookup(code).entity_id == unit.id
+    assert InvPrintJob.query.one().code == code

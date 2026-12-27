@@ -186,17 +186,16 @@ def _unit(inv, idents, **kw):
     return unit
 
 
-def test_unit_number_prefers_the_active_tag_and_skips_a_retired_one(inv):
+def test_unit_number_is_the_a_code_and_never_the_tag(inv):
     from app.inventory.printing import unit_number
-    # Only a rented unit can hold both kinds; an owned unit is limited to one number.
     from app.inventory.ledger import add_identifier
-    unit = _unit(inv, [("FESTOPS_LABEL", "A001")], ownership="RENTED")
+    unit = _unit(inv, [("FESTOPS_LABEL", "A001")])
     add_identifier(unit, "MAGFEST_TAG", "FEST00001")
-    assert unit_number(unit) == "FEST00001"
-    for ident in unit.identifiers:
-        if ident.kind == "MAGFEST_TAG":
-            ident.retired_at = T0
     assert unit_number(unit) == "A001"
+    for ident in unit.identifiers:
+        if ident.kind == "FESTOPS_LABEL":
+            ident.retired_at = T0
+    assert unit_number(unit) is None
 
 
 def test_unit_fields_leave_out_blanks_and_pick_the_footer(inv):

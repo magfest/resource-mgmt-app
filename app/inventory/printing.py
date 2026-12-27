@@ -24,7 +24,7 @@ from app.models.constants import (
     INV_JOB_RENTED_UNIT, INV_JOB_SENT, INV_JOB_SIGNIN_CARD, INV_JOB_SOURCE_SCAN, INV_JOB_TYPES,
     INV_JOB_WORDS,
     INV_IDENT_FESTOPS_LABEL,
-    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG,
+    INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG,
     INV_OWNERSHIP_RENTED,
 )
 
@@ -80,12 +80,11 @@ def local_clock(moment: datetime) -> str:
 
 
 def unit_number(unit) -> str | None:
-    """Return the number printed on a unit: its MAGFest tag, else its FestOps label.
+    """Return the A code printed on a unit, or None. A MAGFest tag is never the number.
 
-    Retired identifiers are skipped; a corrected tag must not print again.
+    Retired identifiers are skipped; a replaced code must not print again.
     """
-    return (_active_value(unit, INV_IDENT_MAGFEST_TAG)
-            or _active_value(unit, INV_IDENT_FESTOPS_LABEL))
+    return _active_value(unit, INV_IDENT_FESTOPS_LABEL)
 
 
 def fields_for_unit(unit) -> dict:

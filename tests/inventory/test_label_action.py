@@ -11,7 +11,9 @@ from app.inventory.ledger import (
 from app.inventory.printing import (
     last_job_for, local_today, reprint, reprint_options, request_label,
 )
+from app.inventory.resolver import resolve
 from app.inventory.shifts import start_shift
+from app.inventory.unit_station import give_unit_number
 from app.models import (
     InvPrinter, InvPrintJob, InvPrintRoute, InvUnit, InvUnitIdentifier,
 )
@@ -83,11 +85,11 @@ def test_quick_reprint_copies_the_text_and_keeps_the_original_date(client, lab):
     r = _receive(client, lab, tag="FEST00001", serial="S1")
     first = _age(r["unit_id"])
     answer = _print(client, "S1", "ORIGINAL_DATE")
-    assert answer["ok"] is True and answer["code"] == "FEST00001"
+    assert answer["ok"] is True and answer["code"] == r["code"]
     assert answer["station_seen"] is True and "waiting" in answer
     job = db.session.get(InvPrintJob, answer["job_id"])
     assert job.id != first.id and job.fields == first.fields
-    assert job.code == "FEST00001" and job.printed_date == OLD
+    assert job.code == r["code"] and job.printed_date == OLD
     assert job.unit_id == r["unit_id"] and job.source == "SCAN"
 
 
@@ -97,7 +99,7 @@ def test_quick_reprint_can_use_todays_date(client, lab):
     answer = _print(client, "FEST00001", "TODAY")
     job = db.session.get(InvPrintJob, answer["job_id"])
     assert job.printed_date == local_today() and job.fields == first.fields
-    assert job.code == "FEST00001"
+    assert job.code == r["code"]
 
 
 def test_details_changed_since_the_last_job_is_reported(client, lab):
@@ -118,7 +120,8 @@ def test_details_changed_since_the_last_job_is_reported(client, lab):
 def test_a_changed_number_is_reported_and_the_old_code_is_not_offered(client, lab):
     r = _receive(client, lab, tag="FEST00001", serial="S1")
     unit = db.session.get(InvUnit, r["unit_id"])
-    replace_number(unit, "MAGFEST_TAG", "FEST00002", Actor(user_id="test:admin"))
+    print_codes("A7K2")
+    replace_number(unit, "FESTOPS_LABEL", "A7K2", Actor(user_id="test:admin"))
     db.session.commit()
     opts = _options(client, "S1")
     assert opts["details_changed"] is True and opts["quick_reprint"] is False
@@ -128,15 +131,16 @@ def test_a_changed_number_is_reported_and_the_old_code_is_not_offered(client, la
         assert refused["ok"] is False
     assert InvPrintJob.query.count() == before
     answer = _print(client, "S1", "CURRENT_DETAILS")
-    assert answer["ok"] is True and answer["code"] == "FEST00002"
+    assert answer["ok"] is True and answer["code"] == "A7K2"
     job = db.session.get(InvPrintJob, answer["job_id"])
-    assert job.code == "FEST00002"
+    assert job.code == "A7K2"
 
 
 def test_a_unit_with_no_history_prints_from_current_data(client, lab):
     from app.inventory.ledger import add_unit
     unit = add_unit(lab.laptop, None, Actor(user_id="test:admin"),
                     [("MAGFEST_TAG", "FEST00009"), ("SERIAL", "S9")])
+    give_unit_number(unit)
     db.session.commit()
     opts = _options(client, "FEST00009")
     assert opts["has_history"] is False and opts["quick_reprint"] is False
@@ -212,11 +216,11 @@ def test_an_unknown_tag_creates_the_unit_and_prints(client, lab):
     body = {"client_request_id": _rid(), "tag": "FEST00077", "item_id": lab.laptop.id,
             "serial": "SN77"}
     answer = client.post(f"{BASE}/label/new-tag", json=body).get_json()
-    assert answer["ok"] is True and answer["code"] == "FEST00077"
+    assert answer["ok"] is True and answer["code"].startswith("A")
     unit = db.session.get(InvUnit, answer["unit_id"])
-    assert unit.item_id == lab.laptop.id
+    assert unit.item_id == lab.laptop.id and resolve("FEST00077").unit.id == unit.id
     job = InvPrintJob.query.one()
-    assert job.code == "FEST00077" and ["Serial", "SN77"] in job.fields["rows"]
+    assert job.code == answer["code"] and ["Serial", "SN77"] in job.fields["rows"]
     assert client.post(f"{BASE}/label/new-tag", json={**body, "client_request_id": _rid()}
                        ).get_json()["ok"] is False
     assert InvUnit.query.count() == 1
@@ -304,7 +308,7 @@ def test_an_ambiguous_code_needs_a_matching_unit_id(client, lab):
     wrong = _options(client, "DUP", unit_id=a["unit_id"] + b["unit_id"] + 100)
     assert wrong["ok"] is False
     right = _options(client, "DUP", unit_id=b["unit_id"])
-    assert right["ok"] is True and right["code"] == "FEST00002"
+    assert right["ok"] is True and right["code"] == b["code"]
     answer = _print(client, "DUP", "CURRENT_DETAILS", unit_id=b["unit_id"])
     assert answer["ok"] is True and answer["unit_id"] == b["unit_id"]
     assert _print(client, "DUP", "CURRENT_DETAILS", unit_id=-1)["ok"] is False

@@ -7,6 +7,7 @@ from app import db
 from app.inventory.checks import finish_check, open_check
 from app.inventory.devices import enroll_device
 from app.inventory.ledger import Actor, InventoryError, add_identifier, add_unit, move_unit
+from app.inventory.printing import unit_number
 from app.inventory.receive import label_job
 from app.inventory.unit_station import (
     digit_candidates, finish_unit, give_unit_number, needs_info_label, number_refusal,
@@ -58,6 +59,7 @@ def _units(inv, *names):
 def _numbered(inv, name="TV-X-050"):
     unit = _units(inv, name)[0]
     add_identifier(unit, INV_IDENT_MAGFEST_TAG, "FEST91050")
+    give_unit_number(unit)
     db.session.commit()
     return unit
 
@@ -79,10 +81,16 @@ def test_digits_ignore_non_digit_input(inv):
     assert digit_candidates("3a") == []
 
 
-def test_digits_skip_units_that_have_a_number(inv):
+def test_digits_skip_units_that_have_an_a_number(inv):
     unit = _units(inv, "TV-X-004")[0]
-    add_identifier(unit, INV_IDENT_MAGFEST_TAG, "FEST90004")
+    give_unit_number(unit)
     assert digit_candidates("4") == []
+
+
+def test_digits_find_a_tagged_asset_with_no_a_number(inv):
+    unit = _units(inv, "TV-X-009")[0]
+    add_identifier(unit, INV_IDENT_MAGFEST_TAG, "FEST90009")
+    assert digit_candidates("9") == [unit]
 
 
 def test_digits_skip_units_with_a_u_label_and_retired_units(inv):
@@ -97,9 +105,11 @@ def test_number_refusal_messages(inv):
     unit = _units(inv, "TV-X-007")[0]
     assert number_refusal(unit) is None
     unit.ownership = INV_OWNERSHIP_RENTED
-    assert number_refusal(unit) == "A rented asset cannot be given a U- number."
+    assert number_refusal(unit) == "A rented asset gets no number yet."
     unit.ownership = "OWNED"
     add_identifier(unit, INV_IDENT_MAGFEST_TAG, "FEST90007")
+    assert number_refusal(unit) is None
+    give_unit_number(unit)
     assert number_refusal(unit) == "This asset already has a number."
     unit.condition = INV_CONDITION_RETIRED
     assert number_refusal(unit) == "A retired asset cannot be given a number."
@@ -144,7 +154,7 @@ def test_finish_places_the_unit_home_and_queues_its_label(inv, event, printer, w
     unit = _numbered(inv)
     out = finish_unit(_check(unit, event), {}, ACTOR, home=warehouse)
     assert out["placed"] == "Warehouse" and out["label"] == "queued"
-    assert out["code"] == "FEST91050" and out["name"] == "TV-X-050"
+    assert out["code"] == unit_number(unit) and out["name"] == "TV-X-050"
     assert unit.current_container_id == warehouse.id
 
 
@@ -175,10 +185,11 @@ def test_second_finish_does_not_queue_a_second_label(inv, event, printer, wareho
 
 def test_retired_unit_is_not_placed_and_gets_no_label(inv, event, printer, warehouse):
     unit = _numbered(inv)
+    code = unit_number(unit)
     out = finish_unit(_check(unit, event), {}, ACTOR, home=warehouse,
                       failed_condition=INV_CONDITION_RETIRED)
     assert out["placed"] is None and out["label"] == "none"
-    assert out["code"] == "FEST91050"
+    assert out["code"] == code and unit_number(unit) is None
     assert unit.current_container_id is None
 
 
@@ -287,8 +298,32 @@ def test_unit_card(inv):
     unit = _numbered(inv)
     card = unit_card(unit)
     assert card["unit_id"] == unit.id and card["name"] == "TV-X-050"
-    assert card["type"] == "Laptop" and card["code"] == "FEST91050"
+    assert card["type"] == "Laptop" and card["code"] == unit_number(unit)
     assert set(card) == {"unit_id", "name", "type", "spec", "code", "asset_tag_required"}
     assert card["asset_tag_required"] is False
     unit.item.needs_asset_tag = True
+    # The unit already holds a MAGFest tag, so none is asked for.
+    assert unit_card(unit)["asset_tag_required"] is False
+
+
+def test_give_unit_number_registers_the_code_for_the_unit(inv):
+    from app.inventory.labels import lookup
+    unit = _units(inv, "TV-X-010")[0]
+    code = give_unit_number(unit)
+    row = lookup(code)
+    assert (row.prefix, row.status, row.entity_type, row.entity_id) == ("A", "ACTIVE", "UNIT", unit.id)
+
+
+def test_tag_required_type_no_longer_blocks_an_a_number(inv):
+    unit = _units(inv, "TV-X-011")[0]
+    unit.item.needs_asset_tag = True
+    assert number_refusal(unit) is None
+    assert give_unit_number(unit).startswith("A")
+
+
+def test_a_tagged_asset_is_not_asked_for_another_tag(inv):
+    unit = _units(inv, "TV-X-012")[0]
+    unit.item.needs_asset_tag = True
     assert unit_card(unit)["asset_tag_required"] is True
+    add_identifier(unit, INV_IDENT_MAGFEST_TAG, "FEST90012")
+    assert unit_card(unit)["asset_tag_required"] is False

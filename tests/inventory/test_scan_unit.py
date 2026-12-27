@@ -100,7 +100,10 @@ def laptop_line(inv):
 
 
 def _tagged(inv, name, tag, container=None):
+    """An asset with a MAGFest tag and its A code, as every owned asset has."""
+    from app.inventory.unit_station import give_unit_number
     unit = add_unit(inv.laptop, container, ACTOR, [(INV_IDENT_MAGFEST_TAG, tag)], name=name)
+    give_unit_number(unit)
     db.session.commit()
     return unit
 
@@ -137,7 +140,7 @@ def test_scan_a_numbered_unit_opens_a_check_with_its_card(unit_client, inv, lapt
     answer = post(unit_client, "scan", {"code": "FEST91010"}).json
     assert answer["ok"] is True and answer["unit_id"] == unit.id
     assert [x["prompt"] for x in answer["lines"]] == ["Powers on?"]
-    assert answer["card"]["name"] == "TV-X-010" and answer["card"]["code"] == "FEST91010"
+    assert answer["card"]["name"] == "TV-X-010" and answer["card"]["code"] == unit_number(unit)
     assert InvCheck.query.one().station_code == "UNIT"
 
 
@@ -306,7 +309,7 @@ def test_link_attaches_the_tag_and_opens_the_check_without_a_label(
     a, _ = two_named_units
     answer = link(unit_client, a.id, "FEST91001").json
     assert answer["ok"] and answer["check_id"] and "label" not in answer
-    assert answer["card"]["code"] == "FEST91001"
+    assert answer["card"]["code"] == unit_number(a) and unit_number(a).startswith("A")
     assert InvPrintJob.query.count() == 0
 
 
@@ -328,15 +331,21 @@ def test_give_number_adds_a_u_label_and_records_who(unit_client, two_named_units
     assert again["message"] == "This asset already has a number."
 
 
-def test_give_number_refuses_a_type_that_needs_an_asset_tag(unit_client, two_named_units, inv):
+def test_give_number_works_for_a_type_that_needs_an_asset_tag(unit_client, two_named_units, inv):
     a, _ = two_named_units
     a.item.needs_asset_tag = True
     db.session.commit()
-    answer = post(unit_client, "give-number", {"unit_id": a.id}).json
-    assert answer["ok"] is False
-    assert answer["message"] == "Put an asset tag on it and scan the tag."
-    assert not ConfigAuditEvent.query.filter_by(action="ADD_CODE", entity_id=str(a.id)).count()
     assert post(unit_client, "candidates", {"digits": "3"}).json["candidates"][0]["asset_tag_required"]
+    answer = post(unit_client, "give-number", {"unit_id": a.id}).json
+    assert answer["ok"] and answer["code"].startswith("A")
+
+
+def test_scan_a_tagged_asset_with_no_a_number_asks_for_one(unit_client, inv):
+    unit = add_unit(inv.laptop, None, ACTOR, [(INV_IDENT_MAGFEST_TAG, "FEST91090")], name="TV-X-090")
+    unit.item.needs_asset_tag = True
+    db.session.commit()
+    answer = post(unit_client, "scan", {"code": "FEST91090"}).json
+    assert answer["needs_number"] is True and answer["asset_tag_required"] is False
 
 
 def test_set_aside_closes_the_check(unit_client, inv):
@@ -360,7 +369,7 @@ def test_models_lists_active_serialized_items_by_name(unit_client, inv):
 
 def test_create_with_a_tag_places_the_unit_at_home_and_opens_a_check(unit_client, inv):
     answer = post(unit_client, "create", {"item_id": inv.laptop.id, "tag": "FEST91050"}).json
-    assert answer["ok"] and answer["check_id"] and answer["card"]["code"] == "FEST91050"
+    assert answer["ok"] and answer["check_id"] and answer["card"]["code"].startswith("A")
     assert "label" not in answer and InvPrintJob.query.count() == 0
 
 

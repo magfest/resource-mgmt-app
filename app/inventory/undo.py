@@ -22,6 +22,7 @@ from app.inventory.counts import not_undone
 from app.inventory.last_check import latest_check_rows
 from app.inventory.ledger import (
     NUMBER_KINDS, Actor, InventoryError, _active_numbers, _is_taken, _locked_stock,
+    restore_identifier,
     move_unit, reverse_movement,
     set_condition,
 )
@@ -265,7 +266,7 @@ def _undo_check(check: InvCheck, actor: Actor) -> dict:
         raise InventoryError(refusal)
     try:
         for identifier in retired:
-            identifier.retired_at = None
+            restore_identifier(identifier)
         db.session.flush()
     except IntegrityError as error:
         raise InventoryError(CHANGED) from error

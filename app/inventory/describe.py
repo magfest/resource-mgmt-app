@@ -11,7 +11,7 @@ from app.models.constants import (
 )
 
 # The most recognizable code first: a MAGFest tag is on the gear itself.
-TAG_ORDER = (INV_IDENT_MAGFEST_TAG, INV_IDENT_FESTOPS_LABEL, INV_IDENT_VENDOR_TAG,
+TAG_ORDER = (INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG, INV_IDENT_VENDOR_TAG,
               INV_IDENT_SERIAL, INV_IDENT_MAC)
 
 
