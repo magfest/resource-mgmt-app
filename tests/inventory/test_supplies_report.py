@@ -31,8 +31,8 @@ def _count(item, container, submitted_at, outcome=INV_COUNT_LINE_APPLIED):
 
 @pytest.fixture
 def pens(inv):
-    pallet = make_container(inv, "C-P4", name="Pallet 4")
-    tote = make_container(inv, "C-T2", kind="BIN", name="Tote 2")
+    pallet = make_container(inv, "CP04", name="Pallet 4")
+    tote = make_container(inv, "CT02", kind="BIN", name="Tote 2")
     _stock(inv.pens, pallet, 20)
     _stock(inv.pens, tote, 5, approximate=True)
     db.session.commit()
@@ -45,15 +45,15 @@ def test_totals_across_containers_with_about(pens):
 
 
 def test_item_without_stock_above_zero_is_not_listed(inv):
-    box = make_container(inv, "C-B1", name="Box")
+    box = make_container(inv, "CB01", name="Box")
     _stock(inv.pens, box, 0)
     db.session.commit()
     assert supplies_on_hand() == []
 
 
 def test_places_largest_first(inv):
-    small = make_container(inv, "C-S1", name="Small")
-    big = make_container(inv, "C-B1", name="Big")
+    small = make_container(inv, "CS01", name="Small")
+    big = make_container(inv, "CB01", name="Big")
     _stock(inv.pens, small, 3)
     _stock(inv.pens, big, 30)
     db.session.commit()
@@ -78,7 +78,7 @@ def test_csv_where_cell_and_columns(client, pens):
     response = client.get(URL, query_string={"format": "csv"})
     lines = response.get_data(as_text=True).splitlines()
     assert lines[0] == "Item,Unit of measure,Total,Exact,Last counted,Where"
-    assert lines[1] == 'Blue Pen,each,25,no,,C-P4 Pallet 4: 20; C-T2 Tote 2: about 5'
+    assert lines[1] == 'Blue Pen,each,25,no,,CP04 Pallet 4: 20; CT02 Tote 2: about 5'
     assert "supplies-" in response.headers["Content-Disposition"]
 
 

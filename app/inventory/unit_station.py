@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app import db
 from app.inventory.checks import finish_check, open_check_for, put_away, unit_code
-from app.inventory.labels import PREFIX_UNIT, allocate
+from app.inventory.labels import PREFIX_ASSET, issue
 from app.inventory.ledger import (
     NUMBER_KINDS, Actor, InventoryError, add_identifier, move_unit, savepoint,
 )
@@ -24,7 +24,8 @@ from app.models import (
     InvCheck, InvContainer, InvGearKind, InvUnit, InvUnitIdentifier, InvUnitValue, SupplyItem,
 )
 from app.models.constants import (
-    INV_CHECK_FAILED, INV_CHECK_PASSED, INV_CONDITION_RETIRED, INV_IDENT_FESTOPS_LABEL,
+    INV_CHECK_FAILED, INV_CHECK_PASSED, INV_CODE_ENTITY_UNIT, INV_CONDITION_RETIRED,
+    INV_IDENT_FESTOPS_LABEL,
     INV_JOB_FAILED, INV_OWNERSHIP_OWNED,
 )
 
@@ -93,7 +94,7 @@ def give_unit_number(unit: InvUnit) -> str:
     refusal = number_refusal(unit)
     if refusal:
         raise InventoryError(refusal)
-    code = allocate(PREFIX_UNIT, 1)[0]
+    code = issue(PREFIX_ASSET, INV_CODE_ENTITY_UNIT, unit.id)
     # allocate holds the sequence lock, so a second click reaches add_identifier after
     # the first commits and is refused there; replace_number would swap the number.
     add_identifier(unit, INV_IDENT_FESTOPS_LABEL, code)

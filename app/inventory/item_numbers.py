@@ -1,8 +1,8 @@
-"""Give a count-only Supply item the next I- barcode."""
+"""Give a count-only Supply item its Q label code."""
 from app import db
-from app.inventory.labels import PREFIX_ITEM, allocate
+from app.inventory.labels import PREFIX_ITEM, issue
 from app.models import SupplyItem
-from app.models.constants import CONFIG_AUDIT_UPDATE
+from app.models.constants import CONFIG_AUDIT_UPDATE, INV_CODE_ENTITY_ITEM
 
 
 def give_item_number(item: SupplyItem, user_ctx) -> None:
@@ -17,7 +17,7 @@ def give_item_number(item: SupplyItem, user_ctx) -> None:
     db.session.query(SupplyItem).filter_by(id=item.id).with_for_update().populate_existing().one()
     if item.barcode:
         return
-    item.barcode = allocate(PREFIX_ITEM, 1)[0]
+    item.barcode = issue(PREFIX_ITEM, INV_CODE_ENTITY_ITEM, item.id)
     item.updated_by_user_id = user_ctx.user_id
     log_config_change("supply_item", item.id, CONFIG_AUDIT_UPDATE,
                       {"barcode": {"old": None, "new": item.barcode}}, user_id=user_ctx.user_id)

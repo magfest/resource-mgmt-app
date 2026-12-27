@@ -105,7 +105,7 @@ def test_broken_ignores_the_since_date(inv, smf):
 
 
 def test_no_number_and_unknown_filters(inv, smf):
-    bare, numbered = _unit(inv, "Bare"), _unit(inv, "Numbered", "U-0001")
+    bare, numbered = _unit(inv, "Bare"), _unit(inv, "Numbered", "A001")
     since = since_start(date(2026, 11, 10))
     names = lambda show: {u.name for u in db.session.query(InvUnit).filter(check_filter(show, since))}
     assert names("no_number") == {"Bare"}

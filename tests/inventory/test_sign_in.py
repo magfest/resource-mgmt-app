@@ -88,7 +88,7 @@ def test_card_and_pin_coexist_and_credentials_for_batches(app_ctx):
 
 
 def test_gear_codes_are_not_cards():
-    assert not any(is_card_code(c) for c in ["U-00001", "C-0001", "FEST10001", "OP-1", "", None])
+    assert not any(is_card_code(c) for c in ["A001", "C001", "FEST10001", "OP-1", "", None])
 
 
 def test_can_sign_in(app_ctx):

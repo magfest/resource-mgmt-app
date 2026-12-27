@@ -24,11 +24,11 @@ def _item(inv, name, **kw):
 def test_pool_check_compares_waiting_with_on_hand(alloc, inv):
     boards = _item(inv, "Whiteboard", pick_at_pickup=True)
     ipads = _item(inv, "iPad", pick_at_pickup=True, is_serialized=True)
-    shelf = make_container(inv, "C-0040", kind="BIN")
+    shelf = make_container(inv, "C018", kind="BIN")
     db.session.add(InvStock(item_id=boards.id, container_id=shelf.id, quantity=4))
     for n in range(3):
-        make_asset(ipads, f"U-0000{n}")
-    make_asset(ipads, "U-00009", condition="REPAIR")
+        make_asset(ipads, f"A{n:03d}")
+    make_asset(ipads, "A009", condition="REPAIR")
     supply_order(alloc, alloc.alpha, [(boards, 3), (inv.pens, 10)])
     supply_order(alloc, alloc.beta, [(boards, 2), (ipads, 2)])
     supply_order(alloc, alloc.beta, [(boards, 50)], status="SUBMITTED", kind="SUPPLEMENTARY")
@@ -39,7 +39,7 @@ def test_pool_check_compares_waiting_with_on_hand(alloc, inv):
 
 def test_items_with_no_barcode_on_open_orders(alloc, inv):
     inv.pens.barcode = None
-    stamps = _item(inv, "Stamp", barcode="I-00001")
+    stamps = _item(inv, "Stamp", barcode="Q001")
     boards = _item(inv, "Whiteboard", pick_at_pickup=True)
     first = supply_order(alloc, alloc.alpha, [(inv.pens, 10), (stamps, 2), (boards, 1)])
     second = supply_order(alloc, alloc.beta, [(inv.pens, 5), (inv.laptop, 1)])
@@ -58,7 +58,7 @@ def _job(item, status):
 
 
 def test_numbered_item_without_a_sent_label_stays_listed(alloc, inv):
-    inv.pens.barcode = "I-0001"
+    inv.pens.barcode = "Q001"
     supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
     _job(inv.pens, "QUEUED")
     assert [(r.item.item_name, r.numbered) for r in no_barcode_items(
@@ -66,7 +66,7 @@ def test_numbered_item_without_a_sent_label_stays_listed(alloc, inv):
 
 
 def test_item_leaves_the_list_once_its_label_is_sent(alloc, inv):
-    inv.pens.barcode = "I-0001"
+    inv.pens.barcode = "Q001"
     supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
     _job(inv.pens, "SENT")
     assert no_barcode_items(pick_overview(alloc.event)) == []
@@ -81,11 +81,11 @@ def test_a_maker_barcode_is_never_listed(alloc, inv):
 def test_picked_more_than_ordered(alloc, inv):
     order = supply_order(alloc, alloc.alpha, [(inv.pens, 10), (inv.laptop, 1)])
     pick = pick_for(order)
-    make_container(inv, "C-0050", kind="BIN")
-    pick_scan("C-0050", pick.code, None, PICKER)
-    pick_counted(pick.code, "C-0050", order.lines[0].id, 10, PICKER)
-    make_asset(inv.laptop, "U-00001")
-    pick_scan("U-00001", pick.code, "C-0050", PICKER)
+    make_container(inv, "C01J", kind="BIN")
+    pick_scan("C01J", pick.code, None, PICKER)
+    pick_counted(pick.code, "C01J", order.lines[0].id, 10, PICKER)
+    make_asset(inv.laptop, "A001")
+    pick_scan("A001", pick.code, "C01J", PICKER)
     assert pick_overview(alloc.event)[0].over_picked is False
     pens = db.session.get(SupplyOrderLineDetail, order.lines[0].id)
     pens.quantity_approved = 6
@@ -102,8 +102,8 @@ def test_page_shows_the_extras(client, alloc, inv):
     boards = _item(inv, "Whiteboard", pick_at_pickup=True)
     order = supply_order(alloc, alloc.alpha, [(inv.pens, 10), (boards, 2)])
     pick = pick_for(order)
-    make_container(inv, "C-0050", kind="BIN")
-    pick_scan("C-0050", pick.code, None, PICKER)
+    make_container(inv, "C01J", kind="BIN")
+    pick_scan("C01J", pick.code, None, PICKER)
     db.session.commit()
     login(client, "test:operator")
     page = client.get(f"/inv/picking?event={alloc.event.id}").get_data(as_text=True)

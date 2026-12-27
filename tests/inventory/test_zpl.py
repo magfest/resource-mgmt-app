@@ -16,9 +16,9 @@ def _value_height(zpl, value):
 def test_label_is_3_wide_by_2_tall_on_a_2_in_roll():
     z = render_label(LabelSpec("FEST00001", (("Type", "Laptop"),), "Return to MAGFest FestOps"), 300)
     assert "^PW600" in z and "^LL900" in z
-    assert "^PW406" in render_label(LabelSpec("U-00001", (), None), 203)
-    assert "^LL609" in render_label(LabelSpec("U-00001", (), None), 203)
-    assert "^BY3," in z and "^BY2," in render_label(LabelSpec("U-00001", (), None), 203)
+    assert "^PW406" in render_label(LabelSpec("A001", (), None), 203)
+    assert "^LL609" in render_label(LabelSpec("A001", (), None), 203)
+    assert "^BY3," in z and "^BY2," in render_label(LabelSpec("A001", (), None), 203)
 
 
 def test_the_fullest_label_stays_inside_the_printable_area():
@@ -66,36 +66,36 @@ def test_rented_footer_prints_on_one_line(dpi):
 
 
 def test_a_row_without_a_footer_prints_no_rule():
-    assert "^GB" not in render_label(LabelSpec("C-0001", (("Kind", "Pallet"),), None), 300)
-    assert "^GB" in render_label(LabelSpec("U-00001", (), "Return"), 300)
+    assert "^GB" not in render_label(LabelSpec("C001", (("Kind", "Pallet"),), None), 300)
+    assert "^GB" in render_label(LabelSpec("A001", (), "Return"), 300)
 
 
 def test_caret_and_tilde_in_names_cannot_break_the_label():
-    zpl = render_label(LabelSpec("C-0001", (("Name", "Bin ^XZ~JR"),), "Foot ^XZ"), 300)
+    zpl = render_label(LabelSpec("C001", (("Name", "Bin ^XZ~JR"),), "Foot ^XZ"), 300)
     assert zpl.count("^XA") == 1 and zpl.count("^XZ") == 1
     assert "~JR" not in zpl
 
 
 def test_unsupported_dpi_and_size_are_refused_and_batches_join():
-    spec = LabelSpec("C-0001", (), None)
+    spec = LabelSpec("C001", (), None)
     with pytest.raises(ValueError):
         render_label(spec, 600)
     with pytest.raises(ValueError):
         render_label(spec, 300, 2.25, 1.25)
-    assert render_batch([spec, LabelSpec("C-0002", (), None)], 300).count("^XA") == 2
+    assert render_batch([spec, LabelSpec("C002", (), None)], 300).count("^XA") == 2
 
 
 @pytest.mark.parametrize("dpi,pw,ll,tile_w,tile_h", [(300, 1200, 1800, 600, 900),
                                                       (203, 812, 1218, 406, 609)])
 def test_a_4x6_sheet_holds_the_label_four_times(dpi, pw, ll, tile_w, tile_h):
-    spec = LabelSpec("C-0001", (("Kind", "Box"),), None)
+    spec = LabelSpec("C001", (("Kind", "Box"),), None)
     one = render_label(spec, dpi)
     sheet = render_label(spec, dpi, 4.0, 6.0)
     assert sheet.count("^XA") == 1 and f"^PW{pw}" in sheet and f"^LL{ll}" in sheet
     homes = re.findall(r"\^LH(\d+),(\d+)", sheet)
     assert homes == [("0", "0"), (str(tile_w), "0"), ("0", str(tile_h)),
                      (str(tile_w), str(tile_h))]
-    assert sheet.count("^FDC-0001^FS") == 4 * one.count("^FDC-0001^FS")
+    assert sheet.count("^FDC001^FS") == 4 * one.count("^FDC001^FS")
 
 
 @pytest.mark.parametrize("code", ["", "C-" + "1" * 19, "A>5B", "A^B", "A~B", "CAFÉ-1"])
@@ -114,7 +114,7 @@ def test_a_twenty_character_code_prints_unchanged_and_twenty_one_is_refused():
 
 
 def test_line_breaks_in_names_become_spaces():
-    zpl = render_label(LabelSpec("C-0001", (("Name", "Bin\nA"),), None), 300)
+    zpl = render_label(LabelSpec("C001", (("Name", "Bin\nA"),), None), 300)
     assert "^FDBin A^FS" in zpl
 
 
@@ -132,11 +132,11 @@ def test_title_prints_large_between_number_and_rows():
 
 
 def test_label_without_title_renders_as_before():
-    z = render_label(LabelSpec("U-00001", (("Type", "Laptop"),), "Return"), 300)
+    z = render_label(LabelSpec("A001", (("Type", "Laptop"),), "Return"), 300)
     assert z == "\n".join([
         "^XA", "^CI28", "^PW600", "^LL900", "^LH0,0",
-        "^FO471,282^BY3,3,99^BCR,99,N,N,N^FDU-00001^FS",
-        "^FO396,30^A0R,60,60^FB840,1,0,C^FDU-00001^FS",
+        "^FO471,331^BY3,3,99^BCR,99,N,N,N^FDA001^FS",
+        "^FO396,30^A0R,60,60^FB840,1,0,C^FDA001^FS",
         "^FO336,30^A0R,45,45^FDType^FS",
         "^FO336,30^A0R,45,45^FB840,1,0,R^FDLaptop^FS",
         "^FO81,30^GB6,840,6^FS",
@@ -212,7 +212,7 @@ def _no_field_crosses_the_rule(z):
 @pytest.mark.parametrize("dpi", [203, 300])
 def test_spec_and_date_share_the_last_line_and_the_spec_fits_whole(dpi):
     rows = (("Model", "MFC-L2820DW"), ("Serial", "PF04CKVR"))
-    z = render_label(LabelSpec("U-00001", rows, "Return", "MAG-PNTR-007", SPEC, DATE), dpi)
+    z = render_label(LabelSpec("A001", rows, "Return", "MAG-PNTR-007", SPEC, DATE), dpi)
     span = round(3.0 * dpi) - 2 * round(0.1 * dpi)
     date_x, date_y, date_h, date_w = _just(z, DATE, "R")
     spec_x, spec_y, spec_h, spec_w = _just(z, SPEC, "L")
@@ -230,7 +230,7 @@ def test_spec_and_date_share_the_last_line_and_the_spec_fits_whole(dpi):
 def test_a_long_spec_is_cut_at_the_floor_and_the_date_stays_whole(dpi):
     long = "Laser Printer (" + "X" * 54 + ")"
     assert len(long) == 70
-    z = render_label(LabelSpec("U-00001", (("Serial", "SN1"),), "Return", "T", long, DATE), dpi)
+    z = render_label(LabelSpec("A001", (("Serial", "SN1"),), "Return", "T", long, DATE), dpi)
     assert _just(z, DATE, "R")[2] == round(zpl._ROW_H * dpi)
     spec = re.search(r"\^A0R,(\d+),\d+\^FB\d+,1,0,L\^FD([^^]*)\^FS", z)
     assert int(spec.group(1)) == round(zpl._FOOTER_H * dpi)
@@ -239,7 +239,7 @@ def test_a_long_spec_is_cut_at_the_floor_and_the_date_stays_whole(dpi):
 
 
 def test_a_short_spec_prints_at_row_height():
-    z = render_label(LabelSpec("U-00001", (), None, "T", "Laminator", DATE), 300)
+    z = render_label(LabelSpec("A001", (), None, "T", "Laminator", DATE), 300)
     assert _just(z, "Laminator", "L")[2] == 45
 
 
@@ -256,12 +256,12 @@ def test_titled_label_with_a_last_line_drops_model_then_vendor_tag():
 
 def test_a_long_item_title_wraps_at_full_height():
     name = "Sharpie Fine Point Marker Black"
-    z = render_label(LabelSpec("I-0001", (), None, name, title_lines=3), 300)
+    z = render_label(LabelSpec("Q001", (), None, name, title_lines=3), 300)
     assert re.search(rf"\^A0R,66,66\^FB840,3,0,C\^FD{name}\^FS", z)
 
 
 def test_a_one_line_title_is_unchanged():
-    z = render_label(LabelSpec("U-00001", (), None, "MAG-PNTR-007"), 300)
+    z = render_label(LabelSpec("A001", (), None, "MAG-PNTR-007"), 300)
     assert "^FB840,1,0,C^FDMAG-PNTR-007^FS" in z
 
 
@@ -312,5 +312,5 @@ def test_a_4x2_rule_runs_across_the_label():
 
 
 def test_a_4x6_sheet_still_tiles_the_2x3_label_not_the_4x2():
-    sheet = render_label(LabelSpec("C-0001", (), None), 300, 4.0, 6.0)
+    sheet = render_label(LabelSpec("C001", (), None), 300, 4.0, 6.0)
     assert "^BCR," in sheet and "^BCN," not in sheet

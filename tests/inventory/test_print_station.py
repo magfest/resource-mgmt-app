@@ -23,7 +23,7 @@ def _printer(device, name="Zebra A", dpi=203):
     return printer
 
 
-def _job(printer, code="U-00001", status=INV_JOB_QUEUED):
+def _job(printer, code="A001", status=INV_JOB_QUEUED):
     job = InvPrintJob(printer_id=printer.id, job_type=INV_JOB_OWNED_UNIT, code=code,
                       fields={"rows": [["Type", "Laptop"]], "footer": None},
                       source=INV_JOB_SOURCE_SCAN, status=status)
@@ -76,9 +76,9 @@ def test_collect_does_not_create_a_user_session(app, client, inv):
 def test_printers_report_last_job_and_recent_failures(client, inv):
     device = enrolled_client(client, station_code="PRINT")
     printer = _printer(device)
-    failed = _job(printer, "U-00002", INV_JOB_FAILED)
+    failed = _job(printer, "A002", INV_JOB_FAILED)
     failed.finished_at = datetime.utcnow() - timedelta(minutes=5)
-    old = _job(printer, "U-00003", INV_JOB_FAILED)
+    old = _job(printer, "A003", INV_JOB_FAILED)
     old.finished_at = datetime.utcnow() - timedelta(hours=3)
     db.session.commit()
     row = client.post(COLLECT, json={}).get_json()["printers"][0]
@@ -102,7 +102,7 @@ def test_report_finishes_only_this_stations_job(client, inv):
     device = enrolled_client(client, station_code="PRINT")
     other, _ = enroll_device("Other PC", "test:invadmin", station_code="PRINT")
     mine = _job(_printer(device), status=INV_JOB_CLAIMED)
-    theirs = _job(_printer(other, "Zebra B"), "U-00009", INV_JOB_CLAIMED)
+    theirs = _job(_printer(other, "Zebra B"), "A009", INV_JOB_CLAIMED)
     assert client.post(REPORT, json={"job_id": theirs.id, "ok": True}).status_code == 409
     assert db.session.get(InvPrintJob, theirs.id).status == INV_JOB_CLAIMED
     body = client.post(REPORT, json={"job_id": mine.id, "ok": True}).get_json()
@@ -114,7 +114,7 @@ def test_a_job_that_cannot_render_fails_and_the_rest_go_out(client, inv):
     device = enrolled_client(client, station_code="PRINT")
     printer = _printer(device)
     bad = _job(printer, "badéé")
-    good = _job(printer, "U-00001")
+    good = _job(printer, "A001")
     body = client.post(COLLECT, json={}).get_json()
     assert [j["id"] for j in body["jobs"]] == [good.id]
     bad = db.session.get(InvPrintJob, bad.id)
@@ -125,9 +125,9 @@ def test_a_job_that_cannot_render_fails_and_the_rest_go_out(client, inv):
 def test_a_job_that_fails_to_render_for_another_reason_does_not_stop_the_rest(client, inv):
     device = enrolled_client(client, station_code="PRINT")
     printer = _printer(device)
-    broken = _job(printer, "U-00002")
+    broken = _job(printer, "A002")
     broken.fields = {"rows": [None], "footer": None}
-    good = _job(printer, "U-00001")
+    good = _job(printer, "A001")
     body = client.post(COLLECT, json={}).get_json()
     assert [j["id"] for j in body["jobs"]] == [good.id]
     broken = db.session.get(InvPrintJob, broken.id)
@@ -138,8 +138,8 @@ def test_a_job_that_fails_to_render_for_another_reason_does_not_stop_the_rest(cl
 def test_collect_skips_printers_still_sending(client, inv):
     device = enrolled_client(client, station_code="PRINT")
     busy, free = _printer(device, "Zebra A"), _printer(device, "Zebra B")
-    held = _job(busy, "U-00001")
-    taken = _job(free, "U-00002")
+    held = _job(busy, "A001")
+    taken = _job(free, "A002")
     body = client.post(COLLECT, json={"skip_printer_ids": [busy.id]}).get_json()
     assert [j["id"] for j in body["jobs"]] == [taken.id]
     assert db.session.get(InvPrintJob, held.id).status == INV_JOB_QUEUED
@@ -160,7 +160,7 @@ def test_collect_ignores_skip_values_that_are_not_ints(client, inv):
 def test_the_stale_sweep_covers_a_skipped_printer(client, inv):
     device = enrolled_client(client, station_code="PRINT")
     printer = _printer(device)
-    stale = _job(printer, "U-00001", INV_JOB_CLAIMED)
+    stale = _job(printer, "A001", INV_JOB_CLAIMED)
     stale.claimed_at = datetime.utcnow() - timedelta(minutes=5)
     db.session.commit()
     client.post(COLLECT, json={"skip_printer_ids": [printer.id]})

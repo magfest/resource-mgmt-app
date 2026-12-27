@@ -133,14 +133,14 @@ def test_undo_is_refused_whole_when_a_retired_tag_was_taken(inv, tv_checklist, e
 
 def test_undo_says_what_stays_after_a_put_away(inv, tv_checklist, event, shift):
     t, actor = tv_checklist, _actor(shift)
-    bin2 = make_container(inv, "C-0002", kind="BIN")
+    bin2 = make_container(inv, "C002", kind="BIN")
     check = open_check(t.tv, "UNIT", actor, event)
     finish_check(check, {t.power.id: "YES", t.remote.id: "YES"}, actor)
     from app.inventory.checks import put_away
-    assert put_away(t.tv, "C-0002", actor) is None
+    assert put_away(t.tv, "C002", actor) is None
     db.session.commit()
     answer = undo_last(shift, now=_later(check, 5))
-    assert answer["message"] == "Check of TECH00412 undone. It stays in C-0002."
+    assert answer["message"] == "Check of TECH00412 undone. It stays in C002."
     assert t.tv.current_container_id == bin2.id
 
 
@@ -225,8 +225,8 @@ def test_undo_refuses_when_the_unit_changed_since(inv, tv_checklist, event, shif
 
 def test_a_count_started_after_a_save_leaves_its_undo_open(inv, shift):
     actor = _actor(shift)
-    first = make_container(inv, "C-0010", kind="BIN")
-    second = make_container(inv, "C-0011", kind="BIN")
+    first = make_container(inv, "C00A", kind="BIN")
+    second = make_container(inv, "C00B", kind="BIN")
     db.session.commit()
     count = start_count(first, actor)
     submit_count(count, [CountLineIn(inv.pens.id, kept=20)], actor)
@@ -239,8 +239,8 @@ def test_a_count_started_after_a_save_leaves_its_undo_open(inv, shift):
 
 def test_a_count_submitted_after_a_save_still_closes_its_undo(inv, shift):
     actor = _actor(shift)
-    first = make_container(inv, "C-0010", kind="BIN")
-    second = make_container(inv, "C-0011", kind="BIN")
+    first = make_container(inv, "C00A", kind="BIN")
+    second = make_container(inv, "C00B", kind="BIN")
     db.session.commit()
     count = start_count(first, actor)
     submit_count(count, [CountLineIn(inv.pens.id, kept=20)], actor)
@@ -249,7 +249,7 @@ def test_a_count_submitted_after_a_save_still_closes_its_undo(inv, shift):
     submit_count(later, [CountLineIn(inv.pens.id, kept=3)], actor)
     db.session.commit()
     # The newest count owns the undo; the saved one stays put.
-    assert undo_last(shift, now=_later(later, 5))["message"] == "Count of C-0011 undone."
+    assert undo_last(shift, now=_later(later, 5))["message"] == "Count of C00B undone."
     assert stock_quantity(inv.pens, first) == 20
     with pytest.raises(InventoryError):
         undo_last(shift, now=_later(later, 6))
@@ -257,7 +257,7 @@ def test_a_count_submitted_after_a_save_still_closes_its_undo(inv, shift):
 
 def test_undo_a_count_writes_the_inverse(inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     add_stock(inv.pens, tote, 12, ADMIN)
     db.session.commit()
     count = start_count(tote, actor)
@@ -266,7 +266,7 @@ def test_undo_a_count_writes_the_inverse(inv, shift):
     assert stock_quantity(inv.pens, tote) == 20
     answer = undo_last(shift, now=_later(count, 5))
     db.session.commit()
-    assert answer == {"undone": "count", "message": "Count of C-0010 undone."}
+    assert answer == {"undone": "count", "message": "Count of C00A undone."}
     assert stock_quantity(inv.pens, tote) == 12
     assert find_balance_mismatches() == []
     undo_rows = InvMovement.query.filter_by(note="undo").all()
@@ -275,7 +275,7 @@ def test_undo_a_count_writes_the_inverse(inv, shift):
 
 def test_undo_of_a_partial_recount_leaves_unanswered_items_alone(inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     add_stock(inv.pens, tote, 12, ADMIN)
     tape = inv.pens.__class__(category_id=inv.category.id, item_name="Tape", unit="each")
     db.session.add(tape)
@@ -297,7 +297,7 @@ def test_undo_of_a_partial_recount_leaves_unanswered_items_alone(inv, shift):
 
 def test_undo_a_count_with_a_discard_returns_every_balance(inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     tape = inv.pens.__class__(category_id=inv.category.id, item_name="Tape", unit="each")
     db.session.add(tape)
     db.session.flush()
@@ -320,8 +320,8 @@ def test_undo_a_count_with_a_discard_returns_every_balance(inv, shift):
 
 def test_undo_a_count_is_refused_after_a_later_movement_on_its_pair(inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
-    other = make_container(inv, "C-0011", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
+    other = make_container(inv, "C00B", kind="BIN")
     add_stock(inv.pens, tote, 12, ADMIN)
     db.session.commit()
     count = start_count(tote, actor)
@@ -339,7 +339,7 @@ def test_undo_a_count_is_refused_after_a_later_movement_on_its_pair(inv, shift):
 
 def test_an_undone_count_does_not_end_first_count_blindness(inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     count = start_count(tote, actor)
     submit_count(count, [CountLineIn(inv.pens.id, kept=7)], actor)
     db.session.commit()
@@ -350,7 +350,7 @@ def test_an_undone_count_does_not_end_first_count_blindness(inv, shift):
 
 def test_a_count_cannot_be_undone_twice(client, inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     add_stock(inv.pens, tote, 12, ADMIN)
     db.session.commit()
     count = start_count(tote, actor)
@@ -365,7 +365,7 @@ def test_a_count_cannot_be_undone_twice(client, inv, shift):
 
 def test_an_unchanged_count_is_undone_without_movements(inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     add_stock(inv.pens, tote, 12, ADMIN)
     db.session.commit()
     count = start_count(tote, actor)
@@ -385,7 +385,7 @@ def _post(client, **body):
 
 def test_the_endpoint_undoes_the_last_count_and_a_repeat_id_writes_once(client, inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     add_stock(inv.pens, tote, 12, ADMIN)
     db.session.commit()
     count = start_count(tote, actor)
@@ -401,7 +401,7 @@ def test_the_endpoint_undoes_the_last_count_and_a_repeat_id_writes_once(client, 
 
 def test_the_endpoint_refuses_late_and_says_so(client, inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     db.session.commit()
     count = start_count(tote, actor)
     submit_count(count, [CountLineIn(inv.pens.id, kept=3)], actor)
@@ -425,7 +425,7 @@ def test_the_endpoint_needs_json_a_shift_and_a_scanner(client, inv):
 
 
 def test_an_operator_undoes_only_their_own_work(client, inv):
-    tote = make_container(inv, "C-0010", kind="BIN")
+    tote = make_container(inv, "C00A", kind="BIN")
     db.session.commit()
     mine, theirs = Actor(user_id="test:operator"), Actor(user_id="test:invadmin")
     count = start_count(tote, theirs)
@@ -473,8 +473,8 @@ const tick = () => new Promise(r => setImmediate(r));
 
   // The hardest path: a scan arrives while the undo write is in flight.
   t = 0;
-  ctl.offer({kind: 'count', name: 'C-0010'});
-  assert.equal(ctl.view().text, 'Undo count of C-0010');
+  ctl.offer({kind: 'count', name: 'C00A'});
+  assert.equal(ctl.view().text, 'Undo count of C00A');
   const first = ctl.tap();
   const second = ctl.tap();
   assert.strictEqual(first, second, 'a repeat tap shares the one request');
@@ -487,9 +487,9 @@ const tick = () => new Promise(r => setImmediate(r));
   await tick();
   assert.equal(scanReleased, false, 'the scan does not run before the undo settles');
   assert.equal(ctl.view().visible, false, 'the scan ended the offer');
-  settle({ok: true, message: 'Count of C-0010 undone.'});
+  settle({ok: true, message: 'Count of C00A undone.'});
   const done = await first;
-  assert.deepEqual([done.ok, done.message], [true, 'Count of C-0010 undone.']);
+  assert.deepEqual([done.ok, done.message], [true, 'Count of C00A undone.']);
   await held;
   assert.equal(scanReleased, true);
   assert.equal(ctl.view().visible, false);
@@ -617,7 +617,7 @@ def test_undoing_the_only_check_leaves_the_unit_unchecked(inv, tv_checklist, eve
 
 def test_the_movements_log_names_an_undo(inv, shift):
     actor = _actor(shift)
-    tote = make_container(inv, "C-0011", kind="BIN")
+    tote = make_container(inv, "C00B", kind="BIN")
     add_stock(inv.pens, tote, 12, ADMIN)
     db.session.commit()
     count = start_count(tote, actor)
@@ -627,7 +627,7 @@ def test_the_movements_log_names_an_undo(inv, shift):
     db.session.commit()
     texts = [describe_movement(m) for m in
              InvMovement.query.filter_by(note="undo")]
-    assert texts == [f"Undo: count removed 8 {inv.pens.item_name} from C-0011"]
+    assert texts == [f"Undo: count removed 8 {inv.pens.item_name} from C00B"]
 
 
 def test_the_finish_payload_names_a_retired_unit_by_its_number(client, inv, tv_checklist, event):
@@ -648,7 +648,7 @@ def _bound_unit(t, serial, label_actor):
     from app.inventory import labels
     from app.inventory.ledger import add_identifier
     unit = add_unit(t.tv_item, None, ADMIN, [("SERIAL", serial)])
-    code = labels.allocate(labels.PREFIX_UNIT, 1)[0]
+    code = labels.mint(labels.PREFIX_ASSET, 1)[0]
     db.session.commit()
     add_identifier(unit, "FESTOPS_LABEL", code)
     db.session.commit()
@@ -712,15 +712,15 @@ def test_undoing_a_pass_on_a_found_asset_restores_found(inv, tv_checklist, event
 # ---- picks ----
 
 def _picking(alloc, inv, shift, lines):
-    """A finalized order, its pick, and tote C-0050 active on it, picked by this shift."""
+    """A finalized order, its pick, and tote C01J active on it, picked by this shift."""
     from app.inventory.pick_scan import pick_scan
     from app.inventory.picking import pick_for
     from tests.inventory.helpers import supply_order
     order = supply_order(alloc, alloc.alpha, lines)
     pick = pick_for(order)
-    tote = make_container(inv, "C-0050", kind="BIN")
+    tote = make_container(inv, "C01J", kind="BIN")
     actor = Actor(user_id="test:operator", shift_id=shift.id, device_id=shift.device_id)
-    pick_scan("C-0050", pick.code, None, actor)
+    pick_scan("C01J", pick.code, None, actor)
     db.session.flush()
     return order, pick, tote, actor
 
@@ -735,8 +735,8 @@ def test_undo_removes_the_last_counted_entry(alloc, inv, shift):
     from app.models import InvPickEntry
     order, pick, _, actor = _picking(alloc, inv, shift, [(inv.pens, 40)])
     line_id = order.lines[0].id
-    pick_counted(pick.code, "C-0050", line_id, 15, actor)
-    pick_counted(pick.code, "C-0050", line_id, 5, actor)
+    pick_counted(pick.code, "C01J", line_id, 15, actor)
+    pick_counted(pick.code, "C01J", line_id, 5, actor)
     answer = undo_last(shift, now=_newest_entry().created_at + timedelta(seconds=5))
     assert answer == {"undone": "pick", "message": "Pick of 5 Blue Pen undone."}
     assert [e.quantity for e in InvPickEntry.query.all()] == [15]
@@ -748,14 +748,14 @@ def test_undo_returns_an_asset_and_releases_its_new_reservation(alloc, inv, shif
     from app.models import InvAllocationEvent, InvPickEntry
     from tests.inventory.helpers import make_asset
     _, pick, tote, actor = _picking(alloc, inv, shift, [(inv.laptop, 1)])
-    shelf = make_container(inv, "C-0001", kind="LOCATION")
-    laptop = make_asset(inv.laptop, "U-00001")
+    shelf = make_container(inv, "C001", kind="LOCATION")
+    laptop = make_asset(inv.laptop, "A001")
     laptop.current_container_id = shelf.id
     db.session.flush()
-    pick_scan("U-00001", pick.code, "C-0050", actor)
+    pick_scan("A001", pick.code, "C01J", actor)
     assert laptop.current_container_id == tote.id
     answer = undo_last(shift, now=_newest_entry().created_at + timedelta(seconds=5))
-    assert answer["message"] == "Pick of U-00001 undone. It is back in C-0001."
+    assert answer["message"] == "Pick of A001 undone. It is back in C001."
     assert laptop.current_container_id == shelf.id
     assert current_allocation(laptop.id) is None and InvPickEntry.query.count() == 0
     assert [e.action for e in InvAllocationEvent.query.order_by(InvAllocationEvent.id)] == [
@@ -767,11 +767,11 @@ def test_undo_keeps_a_lead_made_reservation(alloc, inv, shift):
     from app.inventory.pick_scan import pick_scan
     from tests.inventory.helpers import make_allocation, make_asset
     order, pick, _, actor = _picking(alloc, inv, shift, [(alloc.tv, 1)])
-    shelf = make_container(inv, "C-0001", kind="LOCATION")
-    tv = make_asset(alloc.tv, "U-00001")
+    shelf = make_container(inv, "C001", kind="LOCATION")
+    tv = make_asset(alloc.tv, "A001")
     tv.current_container_id = shelf.id
     make_allocation(tv, order.lines[0])
-    pick_scan("U-00001", pick.code, "C-0050", actor)
+    pick_scan("A001", pick.code, "C01J", actor)
     undo_last(shift, now=_newest_entry().created_at + timedelta(seconds=5))
     row = current_allocation(tv.id)
     assert row is not None and row.work_line_id == order.lines[0].id
@@ -781,7 +781,7 @@ def test_undo_after_30_seconds_is_too_late(alloc, inv, shift):
     from app.inventory.pick_scan import pick_counted
     from app.models import InvPickEntry
     order, pick, _, actor = _picking(alloc, inv, shift, [(inv.pens, 40)])
-    pick_counted(pick.code, "C-0050", order.lines[0].id, 15, actor)
+    pick_counted(pick.code, "C01J", order.lines[0].id, 15, actor)
     with pytest.raises(InventoryError, match=TOO_LATE):
         undo_last(shift, now=_newest_entry().created_at + UNDO_WINDOW + timedelta(seconds=1))
     assert InvPickEntry.query.count() == 1
@@ -790,13 +790,13 @@ def test_undo_after_30_seconds_is_too_late(alloc, inv, shift):
 def test_undo_takes_the_newer_of_a_count_and_a_pick(alloc, inv, shift):
     from app.inventory.pick_scan import pick_counted
     from app.models import InvPickEntry
-    bin_ = make_container(inv, "C-0002", kind="BIN")
+    bin_ = make_container(inv, "C002", kind="BIN")
     add_stock(inv.pens, bin_, 5, ADMIN)
     counter = Actor(shift_id=shift.id, device_id=shift.device_id)
     count = start_count(bin_, counter)
     submit_count(count, [CountLineIn(item_id=inv.pens.id, kept=7)], counter)
     order, pick, _, actor = _picking(alloc, inv, shift, [(inv.pens, 40)])
-    pick_counted(pick.code, "C-0050", order.lines[0].id, 15, actor)
+    pick_counted(pick.code, "C01J", order.lines[0].id, 15, actor)
     entry = _newest_entry()
     entry.created_at = count.submitted_at + timedelta(seconds=2)
     db.session.flush()

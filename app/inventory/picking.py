@@ -15,7 +15,7 @@ from sqlalchemy.orm import joinedload
 from app import db
 from app.inventory.checks import unit_code
 from app.inventory.codes import normalize_code
-from app.inventory.labels import PREFIX_ITEM
+from app.inventory.labels import PREFIX_ITEM, shape
 from app.inventory.ledger import InventoryError
 from app.models import (
     Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
@@ -637,7 +637,8 @@ def no_barcode_items(rows: list[OrderRow]) -> list[NoBarcodeRow]:
 
 
 def _is_item_number(code: str) -> bool:
-    return code.upper().startswith(f"{PREFIX_ITEM}-")
+    code = code.upper()
+    return code.startswith(PREFIX_ITEM) and shape(code) == code
 
 
 # Orders whose shortfall is known: someone has started picking them.

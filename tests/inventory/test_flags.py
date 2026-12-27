@@ -64,7 +64,7 @@ def test_station_flag_reaches_look_up_and_a_lead_clears_it(client, inv, device):
 
 def test_flag_needs_exactly_one_subject_and_a_known_reason(inv):
     unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "S1")])
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     with pytest.raises(InventoryError):
         raise_flag(ACTOR, "LOOKUP", "DAMAGED")
     with pytest.raises(InventoryError):
@@ -85,13 +85,13 @@ def test_reason_words_cover_every_reason_and_match_look_up():
 
 def test_shelf_short_reason_is_accepted_at_every_station(inv):
     shelf = make_container(inv, "L-0001", kind="LOCATION")
-    tote = make_container(inv, "C-0050", kind="BIN")
+    tote = make_container(inv, "C01J", kind="BIN")
     assert raise_flag(ACTOR, "LOOKUP", "SHELF_SHORT", container=shelf).note is None
     assert raise_flag(ACTOR, "PICK", "SHELF_SHORT", container=tote).reason == "SHELF_SHORT"
 
 
 def test_an_item_an_unused_label_and_an_unknown_code_point_to_the_container(client, inv, device):
-    unused = labels.allocate(labels.PREFIX_UNIT, 1)[0]
+    unused = labels.mint(labels.PREFIX_ASSET, 1)[0]
     inv.pens.barcode = "PENBAR"
     db.session.commit()
     for code in ("PENBAR", unused, "nothing-here"):
@@ -105,12 +105,12 @@ def test_a_retired_unit_and_an_inactive_container_can_be_flagged(client, inv, de
     unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "OLD1")])
     unit_id = unit.id
     set_condition(unit, INV_CONDITION_RETIRED)
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     tote.is_active = False
     db.session.commit()
     # Retiring a unit retires its identifiers, so only its id still names it.
     assert _post(client, unit_id=unit_id, reason="DAMAGED")["ok"] is True
-    assert _post(client, code="C-0001", reason="DAMAGED")["ok"] is True
+    assert _post(client, code="C001", reason="DAMAGED")["ok"] is True
     assert InvFlag.query.count() == 2
 
 
@@ -326,9 +326,9 @@ function make(opts) {
 
   // With a subject the flow offers it; with none it asks for a scan.
   let t = make();
-  t.flow.open({code: 'C-1', label: 'C-0001'});
+  t.flow.open({code: 'C001', label: 'C001'});
   assert.strictEqual(t.last().step, 'offer');
-  assert.strictEqual(t.last().label, 'C-0001');
+  assert.strictEqual(t.last().label, 'C001');
   t.flow.cancel();
   assert.strictEqual(t.flow.isOpen(), false);
   t = make();
@@ -380,7 +380,7 @@ function make(opts) {
 
   // Scan something else from the offer screen takes the next scan as the subject.
   const swap = make();
-  swap.flow.open({code: 'C-1', label: 'C-0001'});
+  swap.flow.open({code: 'C001', label: 'C001'});
   swap.flow.scanElse();
   assert.strictEqual(swap.last().step, 'scan');
   await swap.flow.scan('S9');
@@ -388,13 +388,13 @@ function make(opts) {
 
   // A scan on the offer screen picks the scanned thing instead of the offered one.
   const offered = make();
-  offered.flow.open({code: 'C-1', label: 'C-0001'});
+  offered.flow.open({code: 'C001', label: 'C001'});
   await offered.flow.scan('S8');
   assert.strictEqual(offered.last().label, 'Thing S8');
 
   // Three reasons save at once with no note; the save reuses one id per subject and reason.
   const save = make();
-  save.flow.open({code: 'C-1', label: 'C-0001'});
+  save.flow.open({code: 'C001', label: 'C001'});
   save.flow.useSubject();
   assert.strictEqual(save.last().step, 'reason');
   await save.flow.pickReason('DAMAGED');
@@ -407,7 +407,7 @@ function make(opts) {
   const ids = [];
   let ok = false;
   const retry = make({save: (p, id) => { ids.push(id); return Promise.resolve(ok ? {ok: true} : {ok: false, message: 'That is already flagged.'}); }});
-  retry.flow.open({code: 'C-1', label: 'C-0001'});
+  retry.flow.open({code: 'C001', label: 'C001'});
   retry.flow.useSubject();
   await retry.flow.pickReason('DAMAGED');
   assert.strictEqual(retry.last().step, 'reason');
@@ -419,7 +419,7 @@ function make(opts) {
 
   // Other asks for a note, requires it, and cancel at the note returns to the reasons.
   const other = make();
-  other.flow.open({code: 'C-1', label: 'C-0001'});
+  other.flow.open({code: 'C001', label: 'C001'});
   other.flow.useSubject();
   await other.flow.pickReason('OTHER');
   assert.strictEqual(other.last().step, 'note');
@@ -442,7 +442,7 @@ function make(opts) {
 
   // A need-name or fatal answer closes the flow without a message of its own.
   const gone = make({save: () => Promise.resolve({ok: false, need_name: true})});
-  gone.flow.open({code: 'C-1', label: 'C-0001'});
+  gone.flow.open({code: 'C001', label: 'C001'});
   gone.flow.useSubject();
   await gone.flow.pickReason('DAMAGED');
   assert.strictEqual(gone.last().done.saved, false);
@@ -450,7 +450,7 @@ function make(opts) {
 
   // A write the volunteer cancelled stays on the reasons with the shell's words.
   const cancelled = make({save: () => Promise.resolve({ok: false, cancelled: true, message: 'Not saved.'})});
-  cancelled.flow.open({code: 'C-1', label: 'C-0001'});
+  cancelled.flow.open({code: 'C001', label: 'C001'});
   cancelled.flow.useSubject();
   await cancelled.flow.pickReason('DAMAGED');
   assert.strictEqual(cancelled.last().step, 'reason');
@@ -459,7 +459,7 @@ function make(opts) {
   // Taps while a save is in flight do nothing.
   let finish;
   const busy = make({save: () => new Promise(r => { finish = () => r({ok: true}); })});
-  busy.flow.open({code: 'C-1', label: 'C-0001'});
+  busy.flow.open({code: 'C001', label: 'C001'});
   busy.flow.useSubject();
   const saving = busy.flow.pickReason('DAMAGED');
   const again = await busy.flow.pickReason('DAMAGED');
@@ -547,7 +547,7 @@ function submit(wrap) { wrap.handlers.submit({preventDefault() {}}); }
 let a = ask({noScans: true});
 assert.deepStrictEqual(a.wrap.scrolled, [{block: 'end'}], 'focus scrolls the box above the keyboard');
 ['b', 'bo', 'box', 'box '].forEach((v) => type(a.input, v, 200));
-type(a.input, 'box C-0050', 200);
+type(a.input, 'box C01J', 200);
 assert.strictEqual(a.input.value, 'box ');
 assert.ok(a.shown().includes(SCAN));
 submit(a.wrap);

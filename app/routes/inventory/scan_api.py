@@ -12,7 +12,6 @@ from app import csrf, db
 from app.inventory import labels
 from app.inventory.cards import candidate_card, card_for, default_event
 from app.inventory.checks import NO_EVENT, active_check_items, unit_code
-from app.inventory.codes import normalize_code
 from app.inventory.flags import FLAG_WORDS, find_subject, hold_flag, raise_flag, send_held_flag
 from app.inventory.counts import (
     SERIALIZED_REFUSAL, CountLineIn, browse_categories, browse_items, count_payload,
@@ -217,7 +216,7 @@ def _json_body() -> dict:
 
 def _can_create_tag(code: str) -> bool:
     """Only a printable code that is not a label or a sign-in card can become an asset tag."""
-    return (bool(code) and labels.parse(code) is None and not is_card_code(code)
+    return (bool(code) and not labels.is_label(code) and not is_card_code(code)
             and can_print_code(code))
 
 
@@ -283,11 +282,9 @@ def scan_container_create():
         raw_code = data.get("label_code")
         if not isinstance(raw_code, str):
             raise InventoryError("Scan a C- label for a container.")
-        code = normalize_code(raw_code)
-        parsed = labels.parse(code)
-        if parsed is None or parsed[0] != labels.PREFIX_CONTAINER:
+        code = labels.label_code(raw_code)
+        if code is None or code[0] not in labels.CONTAINER_PREFIXES:
             raise InventoryError("Scan a C- label for a container.")
-        code = labels.format_code(*parsed)
         if resolve(code).kind != KIND_UNUSED:
             raise InventoryError(f"{code} is not an unused container label.")
         kind_id = data.get("kind_id")
@@ -537,7 +534,7 @@ def scan_count_start():
     def start() -> dict:
         actor = scan_actor()
         resolution = resolve(_optional_text(data, "container_code"))
-        if resolution.kind == KIND_UNUSED and resolution.prefix == labels.PREFIX_CONTAINER:
+        if resolution.kind == KIND_UNUSED and resolution.prefix in labels.CONTAINER_PREFIXES:
             principal = g.scan_principal
             home = principal.device.home_container if principal.is_device else None
             kinds = (db.session.query(InvContainerKind).filter_by(is_active=True)
@@ -578,7 +575,7 @@ def _countable_items(data: dict, container_refusal: str, asset_refusal: str) -> 
     resolution = resolve(_optional_text(data, "code"))
     kind = resolution.kind
     if kind in (KIND_CONTAINER, KIND_UNUSED) and \
-            (resolution.prefix in (None, labels.PREFIX_CONTAINER)):
+            (resolution.prefix is None or resolution.prefix in labels.CONTAINER_PREFIXES):
         raise InventoryError(container_refusal)
     if kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)

@@ -233,7 +233,7 @@ def _require_serial_shape(raw: str, normalized: str) -> None:
     """
     if is_card_code(normalized):
         raise InventoryError(SIGN_IN_CARD)
-    if labels.parse(normalized) is not None or _is_a_number(normalized):
+    if labels.is_label(normalized) or _is_a_number(normalized):
         raise InventoryError(f"{raw} is an asset number, not a serial number. Scan the SERIAL.")
     if resolve(raw).kind == KIND_ITEM:
         raise InventoryError("That is the item barcode. Scan the serial number (S/N).")

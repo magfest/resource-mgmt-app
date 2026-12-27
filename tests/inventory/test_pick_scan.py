@@ -22,10 +22,10 @@ def _lines(order):
 
 
 def _open(alloc, inv, lines, dept=None, event=None):
-    """A finalized order with its pick, and an empty tote C-0050 on the order's event."""
+    """A finalized order with its pick, and an empty tote C01J on the order's event."""
     order = supply_order(alloc, dept or alloc.alpha, lines, event=event)
     pick = pick_for(order)
-    tote = make_container(inv, "C-0050", kind="BIN")
+    tote = make_container(inv, "C01J", kind="BIN")
     db.session.flush()
     return order, pick, tote
 
@@ -52,66 +52,66 @@ def test_placeholder_item_scan_is_refused(alloc, inv):
     inv.pens.is_placeholder = True
     order, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(pick, tote)
-    inv.pens.barcode = "I-0042"
+    inv.pens.barcode = "Q01A"
     db.session.flush()
     with pytest.raises(InventoryError, match="Blue Pen is not picked here."):
-        pick_scan("I-0042", pick.code, code, PICKER)
+        pick_scan("Q01A", pick.code, code, PICKER)
 
 
 def test_tote_on_no_order_needs_an_order_first(alloc, inv):
     _open(alloc, inv, [(inv.pens, 40)])
     with pytest.raises(InventoryError, match="Scan an order first"):
-        pick_scan("C-0050", None, None, PICKER)
+        pick_scan("C01J", None, None, PICKER)
 
 
 def test_tote_joins_open_order_and_becomes_active(alloc, inv):
     order, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
-    answer = pick_scan("c-50", pick.code, None, PICKER)
-    assert answer["tote"] == "C-0050" and answer["message"] == "C-0050 added to this order."
+    answer = pick_scan("c01j", pick.code, None, PICKER)
+    assert answer["tote"] == "C01J" and answer["message"] == "C01J added to this order."
     row = InvPickTote.query.one()
     assert (row.pick_id, row.container_id, row.event_cycle_id) == (
         pick.id, tote.id, alloc.event.id)
     assert pick.last_write_at is not None
     # Scanned again with no order open, the tote reopens its order.
-    again = pick_scan("C-0050", None, None, PICKER)
-    assert again["order"]["public_id"] == order.public_id and again["tote"] == "C-0050"
-    assert again["message"] == "Order open. Destination Loc: C-0050."
-    assert pick_scan("C-0050", pick.code, None, PICKER)["message"] == "Destination Loc: C-0050."
+    again = pick_scan("C01J", None, None, PICKER)
+    assert again["order"]["public_id"] == order.public_id and again["tote"] == "C01J"
+    assert again["message"] == "Order open. Destination Loc: C01J."
+    assert pick_scan("C01J", pick.code, None, PICKER)["message"] == "Destination Loc: C01J."
 
 
 def _two_orders(alloc, inv):
-    """Order A picking into C-0050 with one pen in it, and order B owning tote C-0051."""
+    """Order A picking into C01J with one pen in it, and order B owning tote C01K."""
     inv.pens.barcode = "PEN-123"
     first, a_pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(a_pick, tote)
     pick_counted(a_pick.code, code, _lines(first)[0].id, 1, PICKER)
     b_pick = pick_for(supply_order(alloc, alloc.beta, [(inv.pens, 5)]))
-    make_container(inv, "C-0051", kind="BIN")
-    pick_scan("C-0051", b_pick.code, None, PICKER)
+    make_container(inv, "C01K", kind="BIN")
+    pick_scan("C01K", b_pick.code, None, PICKER)
     return a_pick, b_pick
 
 
 def test_tote_of_another_order_switches(alloc, inv):
     a_pick, b_pick = _two_orders(alloc, inv)
-    answer = pick_scan("C-0051", a_pick.code, "C-0050", PICKER)
-    assert answer["order"]["public_id"] == b_pick.code and answer["tote"] == "C-0051"
+    answer = pick_scan("C01K", a_pick.code, "C01J", PICKER)
+    assert answer["order"]["public_id"] == b_pick.code and answer["tote"] == "C01K"
     assert answer["message"] == (
-        f"Switched to {b_pick.code}. Destination Loc: C-0051. {a_pick.code} is still open.")
+        f"Switched to {b_pick.code}. Destination Loc: C01K. {a_pick.code} is still open.")
     assert InvPickTote.query.count() == 2
 
 
 def test_order_label_switch_names_the_open_order(alloc, inv):
     a_pick, b_pick = _two_orders(alloc, inv)
-    answer = pick_scan(b_pick.code, a_pick.code, "C-0050", PICKER)
-    assert answer["tote"] == "C-0051"
+    answer = pick_scan(b_pick.code, a_pick.code, "C01J", PICKER)
+    assert answer["tote"] == "C01K"
     assert answer["message"] == (
-        f"Switched to {b_pick.code}. Destination Loc: C-0051. {a_pick.code} is still open.")
+        f"Switched to {b_pick.code}. Destination Loc: C01K. {a_pick.code} is still open.")
 
 
 def test_switch_to_an_order_with_no_tote_leaves_the_instruction_to_the_heading(alloc, inv):
     a_pick, _ = _two_orders(alloc, inv)
     c_pick = pick_for(supply_order(alloc, alloc.beta, [(inv.pens, 2)]))
-    answer = pick_scan(c_pick.code, a_pick.code, "C-0050", PICKER)
+    answer = pick_scan(c_pick.code, a_pick.code, "C01J", PICKER)
     assert answer["tote"] is None
     assert answer["message"] == f"Switched to {c_pick.code}. {a_pick.code} is still open."
 
@@ -127,15 +127,15 @@ def test_reopening_an_order_with_one_tote_makes_it_active(alloc, inv):
     _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     _active(pick, tote)
     answer = pick_scan(pick.code, None, None, PICKER)
-    assert answer["tote"] == "C-0050"
-    assert answer["message"] == "Order open. Destination Loc: C-0050."
+    assert answer["tote"] == "C01J"
+    assert answer["message"] == "Order open. Destination Loc: C01J."
 
 
 def test_reopening_an_order_with_two_totes_asks_for_one(alloc, inv):
     _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     _active(pick, tote)
-    make_container(inv, "C-0051", kind="BIN")
-    pick_scan("C-0051", pick.code, "C-0050", PICKER)
+    make_container(inv, "C01K", kind="BIN")
+    pick_scan("C01K", pick.code, "C01J", PICKER)
     answer = pick_scan(pick.code, None, None, PICKER)
     assert answer["tote"] is None and answer["message"] == "Order open."
 
@@ -147,9 +147,9 @@ def test_refusals_say_what_to_do(alloc, inv):
                        match=re.escape(f"{pick.code} is open. Scan a tote for it.")):
         pick_scan("PEN-123", pick.code, None, PICKER)
     code = _active(pick, tote)
-    make_asset(alloc.tv, "U-00009")
+    make_asset(alloc.tv, "A009")
     with pytest.raises(InventoryError, match=r"^Not on this order\. Put it back\.$"):
-        pick_scan("U-00009", pick.code, code, PICKER)
+        pick_scan("A009", pick.code, code, PICKER)
 
 
 def test_unknown_digits_get_the_maker_barcode_message(alloc, inv):
@@ -170,18 +170,18 @@ def test_messages_say_into_and_picked(alloc, inv):
     order, pick, tote = _open(alloc, inv, [(inv.pens, 40), (alloc.tv, 1)])
     code = _active(pick, tote)
     counted = pick_counted(pick.code, code, _lines(order)[0].id, 2, PICKER)
-    assert counted["message"] == "2 Blue Pen into C-0050. 2 of 40 picked."
-    make_allocation(make_asset(alloc.tv, "U-00009"), _lines(order)[1])
-    asset = pick_scan("U-00009", pick.code, code, PICKER)
+    assert counted["message"] == "2 Blue Pen into C01J. 2 of 40 picked."
+    make_allocation(make_asset(alloc.tv, "A009"), _lines(order)[1])
+    asset = pick_scan("A009", pick.code, code, PICKER)
     words = asset["order"]["lines"][1]["words"]
-    assert asset["message"] == f"{words} U-00009 into C-0050. 1 of 1 picked."
+    assert asset["message"] == f"{words} A009 into C01J. 1 of 1 picked."
 
 
 def test_tote_from_an_earlier_event_is_free(alloc, inv):
     _, old_pick, tote = _open(alloc, inv, [(inv.pens, 4)], event=alloc.other_event)
     _active(old_pick, tote)
     new_pick = pick_for(supply_order(alloc, alloc.alpha, [(inv.pens, 40)]))
-    assert pick_scan("C-0050", new_pick.code, None, PICKER)["tote"] == "C-0050"
+    assert pick_scan("C01J", new_pick.code, None, PICKER)["tote"] == "C01J"
     assert InvPickTote.query.count() == 2
 
 
@@ -256,13 +256,13 @@ def test_full_single_line_says_already_picked(alloc, inv):
 
 def test_reserved_line_takes_only_its_assets(alloc, inv):
     order, pick, tote = _open(alloc, inv, [(alloc.tv, 1)])
-    reserved = make_asset(alloc.tv, "U-00001")
-    other = make_asset(alloc.tv, "U-00002")
+    reserved = make_asset(alloc.tv, "A001")
+    other = make_asset(alloc.tv, "A002")
     make_allocation(reserved, _lines(order)[0])
     code = _active(pick, tote)
-    with pytest.raises(InventoryError, match="Not this one: take U-00001"):
-        pick_scan("U-00002", pick.code, code, PICKER)
-    answer = pick_scan("U-00001", pick.code, code, PICKER)
+    with pytest.raises(InventoryError, match="Not this one: take A001"):
+        pick_scan("A002", pick.code, code, PICKER)
+    answer = pick_scan("A001", pick.code, code, PICKER)
     assert answer["order"]["lines"][0]["picked"] == 1
     entry = InvPickEntry.query.one()
     assert entry.unit_id == reserved.id and entry.allocation_created is False
@@ -271,9 +271,9 @@ def test_reserved_line_takes_only_its_assets(alloc, inv):
 
 def test_unreserved_pick_creates_a_reservation(alloc, inv):
     order, pick, tote = _open(alloc, inv, [(inv.laptop, 2)])
-    laptop = make_asset(inv.laptop, "U-00001")
+    laptop = make_asset(inv.laptop, "A001")
     code = _active(pick, tote)
-    pick_scan("U-00001", pick.code, code, PICKER)
+    pick_scan("A001", pick.code, code, PICKER)
     row = current_allocation(laptop.id)
     assert row is not None and row.work_line_id == _lines(order)[0].id
     assert InvPickEntry.query.one().allocation_created is True
@@ -282,61 +282,61 @@ def test_unreserved_pick_creates_a_reservation(alloc, inv):
 def test_leads_reserve_item_waits_for_a_lead(alloc, inv):
     # The TV is marked leads reserve: 1 reserved fills its slot, the other slot waits.
     order, pick, tote = _open(alloc, inv, [(alloc.tv, 2)])
-    reserved = make_asset(alloc.tv, "U-00001")
-    make_asset(alloc.tv, "U-00002")
+    reserved = make_asset(alloc.tv, "A001")
+    make_asset(alloc.tv, "A002")
     make_allocation(reserved, _lines(order)[0])
     code = _active(pick, tote)
     with pytest.raises(InventoryError, match="Ask a lead to reserve these first"):
-        pick_scan("U-00002", pick.code, code, PICKER)
-    pick_scan("U-00001", pick.code, code, PICKER)
+        pick_scan("A002", pick.code, code, PICKER)
+    pick_scan("A001", pick.code, code, PICKER)
     assert InvAllocation.query.count() == 1
 
 
 def test_asset_on_another_pick_is_refused(alloc, inv):
     first, pick, tote = _open(alloc, inv, [(inv.laptop, 1)])
-    make_asset(inv.laptop, "U-00001")
+    make_asset(inv.laptop, "A001")
     code = _active(pick, tote)
-    pick_scan("U-00001", pick.code, code, PICKER)
-    with pytest.raises(InventoryError, match=f"{first.public_id} in C-0050"):
-        pick_scan("U-00001", pick.code, code, PICKER)
+    pick_scan("A001", pick.code, code, PICKER)
+    with pytest.raises(InventoryError, match=f"{first.public_id} in C01J"):
+        pick_scan("A001", pick.code, code, PICKER)
     second = pick_for(supply_order(alloc, alloc.beta, [(inv.laptop, 1)]))
-    other_tote = make_container(inv, "C-0051", kind="BIN")
-    pick_scan("C-0051", second.code, None, PICKER)
-    with pytest.raises(InventoryError, match=f"{first.public_id} in C-0050"):
-        pick_scan("U-00001", second.code, other_tote.label_code, PICKER)
+    other_tote = make_container(inv, "C01K", kind="BIN")
+    pick_scan("C01K", second.code, None, PICKER)
+    with pytest.raises(InventoryError, match=f"{first.public_id} in C01J"):
+        pick_scan("A001", second.code, other_tote.label_code, PICKER)
     assert InvPickEntry.query.count() == 1
 
 
 def test_failed_check_is_refused_unchecked_is_accepted(alloc, inv):
     _, pick, tote = _open(alloc, inv, [(inv.laptop, 3)])
-    failed = make_asset(inv.laptop, "U-00001")
-    make_asset(inv.laptop, "U-00002")
-    repair = make_asset(inv.laptop, "U-00003", condition=INV_CONDITION_REPAIR)
+    failed = make_asset(inv.laptop, "A001")
+    make_asset(inv.laptop, "A002")
+    repair = make_asset(inv.laptop, "A003", condition=INV_CONDITION_REPAIR)
     db.session.add(InvPrepStatus(unit_id=failed.id, event_cycle_id=alloc.event.id,
                                  status=INV_PREP_FAILED_CHECK))
     db.session.flush()
     code = _active(pick, tote)
     with pytest.raises(InventoryError, match="Failed its check"):
-        pick_scan("U-00001", pick.code, code, PICKER)
+        pick_scan("A001", pick.code, code, PICKER)
     with pytest.raises(InventoryError, match="is in repair"):
         pick_scan(repair.identifiers[0].value, pick.code, code, PICKER)
-    assert pick_scan("U-00002", pick.code, code, PICKER)["order"]["lines"][0]["picked"] == 1
+    assert pick_scan("A002", pick.code, code, PICKER)["order"]["lines"][0]["picked"] == 1
     # A later passing check clears the failure.
     db.session.add(InvPrepStatus(unit_id=failed.id, event_cycle_id=alloc.event.id,
                                  status=INV_PREP_CHECKED))
     db.session.flush()
-    assert pick_scan("U-00001", pick.code, code, PICKER)["order"]["lines"][0]["picked"] == 2
+    assert pick_scan("A001", pick.code, code, PICKER)["order"]["lines"][0]["picked"] == 2
 
 
 def test_picked_asset_moves_into_the_tote(alloc, inv):
     _, pick, tote = _open(alloc, inv, [(inv.laptop, 1)])
-    shelf = make_container(inv, "C-0001", kind="LOCATION")
-    laptop = make_asset(inv.laptop, "U-00001")
+    shelf = make_container(inv, "C001", kind="LOCATION")
+    laptop = make_asset(inv.laptop, "A001")
     laptop.current_container_id = shelf.id
     db.session.flush()
     code = _active(pick, tote)
-    answer = pick_scan("U-00001", pick.code, code, PICKER)
-    assert answer["message"] == "Laptop U-00001 into C-0050. 1 of 1 picked."
+    answer = pick_scan("A001", pick.code, code, PICKER)
+    assert answer["message"] == "Laptop A001 into C01J. 1 of 1 picked."
     assert laptop.current_container_id == tote.id
     assert InvPickEntry.query.one().from_container_id == shelf.id
     move = InvMovement.query.filter_by(unit_id=laptop.id).order_by(InvMovement.id.desc()).first()
@@ -351,7 +351,7 @@ def test_reopened_order_is_refused_and_entries_stay(alloc, inv):
     order.status = "SUBMITTED"
     db.session.flush()
     for scan in (lambda: pick_scan(order.public_id, None, None, PICKER),
-                 lambda: pick_scan("C-0050", None, None, PICKER),
+                 lambda: pick_scan("C01J", None, None, PICKER),
                  lambda: pick_counted(pick.code, code, line_id, 5, PICKER)):
         with pytest.raises(InventoryError, match=REOPENED):
             scan()
@@ -364,7 +364,7 @@ def test_reopened_order_is_refused_and_entries_stay(alloc, inv):
 
 
 def test_stock_counts_never_change(alloc, inv):
-    shelf = make_container(inv, "C-0001", kind="LOCATION")
+    shelf = make_container(inv, "C001", kind="LOCATION")
     add_stock(inv.pens, shelf, 100, PICKER)
     order, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(pick, tote)
@@ -387,10 +387,10 @@ def test_payload_counts_untagged_units(alloc, inv):
 
 def test_order_payload_lists_reserved_codes_still_to_take(alloc, inv):
     order, pick, tote = _open(alloc, inv, [(alloc.tv, 2)])
-    first = make_asset(alloc.tv, "U-00001")
-    second = make_asset(alloc.tv, "U-00002")
+    first = make_asset(alloc.tv, "A001")
+    second = make_asset(alloc.tv, "A002")
     make_allocation(first, _lines(order)[0])
     make_allocation(second, _lines(order)[0])
     code = _active(pick, tote)
-    pick_scan("U-00001", pick.code, code, PICKER)
-    assert order_payload(pick)["lines"][0]["take"] == ["U-00002"]
+    pick_scan("A001", pick.code, code, PICKER)
+    assert order_payload(pick)["lines"][0]["take"] == ["A002"]

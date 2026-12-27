@@ -7,5 +7,7 @@
         data-browse-url="{{ url_for('inventory.scan_count_browse') }}"
         data-keep-alive-url="{{ url_for('inventory.scan_count_keepalive') }}"
         data-submit-url="{{ url_for('inventory.scan_count_submit') }}"
+        data-label-alphabet="{{ label_alphabet }}" data-label-length="{{ label_length }}"
+        data-container-prefixes="{{ container_prefixes }}"
         data-container-url="{{ url_for('inventory.scan_container_create') }}"></script>
 {% endblock %}

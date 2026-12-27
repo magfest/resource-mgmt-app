@@ -38,7 +38,7 @@ def tv_checklist(inv, event):
     remote = InvCheckItem(item_id=tv_item.id, position=1, prompt="Remote present?",
                           missing_means="NOTE", is_active=True)
     db.session.add_all([power, remote])
-    where = make_container(inv, "C-0001", kind="BIN")
+    where = make_container(inv, "C001", kind="BIN")
     tv = add_unit(tv_item, where, ACTOR, [("MAGFEST_TAG", "TECH00412"), ("SERIAL", "SN4471")])
     tv2 = add_unit(tv_item, where, ACTOR, [("MAGFEST_TAG", "TECH00413")])
     printer = add_unit(printer_item, where, ACTOR,

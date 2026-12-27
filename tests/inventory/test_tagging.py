@@ -15,7 +15,7 @@ from app.models import (
     ConfigAuditEvent, InvPrinter, InvPrintJob, InvPrintRoute, InvTagLink, InvUnit,
 )
 from app.models.constants import INV_JOB_OWNED_UNIT
-from tests.inventory.helpers import make_container
+from tests.inventory.helpers import print_codes, make_container
 
 ACTOR = Actor(shift_id=None, user_id="test:operator")
 _n = [0]
@@ -74,7 +74,7 @@ def test_candidates_leave_out_units_that_already_have_a_number(inv):
     free = _named(inv, "Lobby TV")
     _named(inv, "Lobby Sign")
     tagged = add_unit(inv.laptop, None, ACTOR, [("MAGFEST_TAG", "MT-1")], name="Lobby Tagged")
-    labelled = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "U-00001")],
+    labelled = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "A001")],
                         name="Lobby Labelled")
     retired = _named(inv, "Lobby Gone")
     retired.condition = "RETIRED"
@@ -114,8 +114,9 @@ def test_a_unit_with_an_mt_tag_is_refused(inv, printer):
 
 def test_a_label_shaped_or_held_tag_is_refused_with_receive_messages(inv, printer):
     a, b = _named(inv, "A unit"), _named(inv, "B unit")
+    print_codes("A001")
     with pytest.raises(InventoryError, match="That is a label"):
-        link_tag(a.id, "U-00001", ACTOR)
+        link_tag(a.id, "A001", ACTOR)
     link_tag(a.id, "FEST10001", ACTOR)
     db.session.commit()
     with pytest.raises(InventoryError):

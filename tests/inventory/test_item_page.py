@@ -4,7 +4,8 @@ import re
 import pytest
 
 from app import db
-from app.models import ConfigAuditEvent, InvLabelSequence, InvUnit, SupplyItem
+from app.inventory.labels import shape
+from app.models import ConfigAuditEvent, InvLabelCode, InvUnit, SupplyItem
 from app.inventory.ledger import Actor, add_stock
 from app.models.constants import INV_JOB_ITEM
 from tests.inventory.helpers import (
@@ -60,7 +61,7 @@ def test_missing_item_is_404(client, inv):
 
 
 def test_header_shows_on_hand_total_for_counted_item(client, inv):
-    add_stock(inv.pens, make_container(inv, "C-0001", kind="BIN"), 7,
+    add_stock(inv.pens, make_container(inv, "C001", kind="BIN"), 7,
               Actor(user_id="test:invadmin"))
     db.session.commit()
     login(client, "test:operator")
@@ -138,7 +139,7 @@ def test_operator_cannot_save_about(client, inv):
 
 
 def test_tracking_refused_while_stock_is_counted(client, inv):
-    add_stock(inv.pens, make_container(inv, "C-0001", kind="BIN"), 4,
+    add_stock(inv.pens, make_container(inv, "C001", kind="BIN"), 4,
               Actor(user_id="test:invadmin"))
     db.session.commit()
     login(client, "test:invadmin")
@@ -464,7 +465,7 @@ def test_unticking_the_switch_clears_the_service(client, alloc):
 
 
 def test_unticking_the_switch_is_refused_while_allocated(client, alloc):
-    make_allocation(make_asset(alloc.printer, "U-0001"), supply_line(alloc, alloc.alpha, 1))
+    make_allocation(make_asset(alloc.printer, "A001"), supply_line(alloc, alloc.alpha, 1))
     db.session.commit()
     login(client, "test:invadmin")
     resp = _about(client, alloc.printer, is_serialized="1",
@@ -492,7 +493,7 @@ def test_an_unknown_service_is_refused(client, alloc):
 
 
 def test_switch_off_is_refused_while_assets_are_allocated(client, alloc):
-    for label in ("U-0001", "U-0002"):
+    for label in ("A001", "A002"):
         make_allocation(make_asset(alloc.tv, label), supply_line(alloc, alloc.alpha, 2))
     db.session.commit()
     login(client, "test:invadmin")
@@ -504,7 +505,7 @@ def test_switch_off_is_refused_while_assets_are_allocated(client, alloc):
 
 
 def test_service_change_is_refused_while_an_asset_is_allocated(client, alloc):
-    make_allocation(make_asset(alloc.printer, "U-0001"), supply_line(alloc, alloc.alpha, 1))
+    make_allocation(make_asset(alloc.printer, "A001"), supply_line(alloc, alloc.alpha, 1))
     db.session.commit()
     login(client, "test:invadmin")
     resp = _about(client, alloc.printer, is_serialized="1", needs_pre_allocation="1",
@@ -543,7 +544,7 @@ def test_about_tab_shows_the_switch_as_text_to_a_reader(client, alloc):
 
 
 def test_deactivating_is_refused_while_assets_are_allocated(client, alloc):
-    make_allocation(make_asset(alloc.tv, "U-0001"), supply_line(alloc, alloc.alpha, 2))
+    make_allocation(make_asset(alloc.tv, "A001"), supply_line(alloc, alloc.alpha, 2))
     db.session.commit()
     login(client, "test:invadmin")
     resp = client.post(f"/inv/admin/items/{alloc.tv.id}/about", data={
@@ -563,18 +564,21 @@ def test_an_admin_gives_a_barcodeless_item_the_next_i_number(client, inv):
     login(client, "test:invadmin")
     html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
     db.session.refresh(inv.pens)
-    assert inv.pens.barcode == "I-0001"
-    assert "^FDI-0001^FS" in html and "Blue Pen" in html and "Send to print queue" in html
+    code = inv.pens.barcode
+    assert code[0] == "Q" and shape(code) == code
+    assert f"^FD{code}^FS" in html and "Blue Pen" in html and "Send to print queue" in html
     assert db.session.query(ConfigAuditEvent).filter_by(entity_id=str(inv.pens.id)).count() == 1
 
 
 def test_a_second_press_reuses_the_number(client, inv):
     login(client, "test:invadmin")
     client.post(LABEL.format(inv.pens.id))
+    db.session.refresh(inv.pens)
+    first = inv.pens.barcode
     client.post(LABEL.format(inv.pens.id))
     db.session.refresh(inv.pens)
-    assert inv.pens.barcode == "I-0001"
-    assert db.session.get(InvLabelSequence, "I").next_value == 2
+    assert inv.pens.barcode == first
+    assert InvLabelCode.query.filter_by(prefix="Q").count() == 1
 
 
 def test_an_item_with_a_upc_prints_the_upc(client, inv):
@@ -583,7 +587,7 @@ def test_an_item_with_a_upc_prints_the_upc(client, inv):
     login(client, "test:operator")
     html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
     assert "^FD012345678905^FS" in html
-    assert db.session.get(InvLabelSequence, "I") is None
+    assert InvLabelCode.query.count() == 0
 
 
 def test_an_operator_cannot_assign_a_number(client, inv):
@@ -622,7 +626,7 @@ def test_the_print_label_button_shows_to_who_can_use_it(client, inv):
     assert "Print label" not in client.get(url).get_data(as_text=True)
     login(client, "test:invadmin")
     assert "Print label" in client.get(url).get_data(as_text=True)
-    inv.pens.barcode = "I-0007"
+    inv.pens.barcode = "Q007"
     db.session.commit()
     login(client, "test:operator")
     assert "Print label" in client.get(url).get_data(as_text=True)
@@ -637,7 +641,7 @@ def test_a_stale_on_hand_form_cannot_erase_a_new_barcode(client, inv):
                            data={"pack_size": "12", "barcode": "", "barcode_was": ""},
                            follow_redirects=True)
     db.session.refresh(inv.pens)
-    assert inv.pens.barcode == "I-0001" and inv.pens.pack_size is None
+    assert inv.pens.barcode and inv.pens.pack_size is None
     assert "barcode changed since this page loaded" in response.get_data(as_text=True)
 
 

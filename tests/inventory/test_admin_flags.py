@@ -9,7 +9,7 @@ ACTOR = Actor(user_id="test:invadmin")
 
 
 def _flag(inv, reason="DAMAGED", note="Cracked case"):
-    unit = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "U-0001")])
+    unit = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "A001")])
     flag = raise_flag(ACTOR, "COUNT", reason, unit=unit, note=note)
     db.session.commit()
     return unit, flag
@@ -24,7 +24,7 @@ def test_raised_flag_shows_and_operator_resolves_it(client, inv):
     unit, flag = _flag(inv)
     login(client, "test:operator")
     page = client.get("/inv/admin/flags").get_data(as_text=True)
-    assert "Cracked case" in page and "Damaged" in page and "U-0001" in page
+    assert "Cracked case" in page and "Damaged" in page and "A001" in page
     assert f"/inv/admin/units/{unit.id}" in page
     _resolve(client, flag, "Replaced\r\nthe case")
     row = db.session.get(InvFlag, flag.id)
@@ -35,12 +35,12 @@ def test_raised_flag_shows_and_operator_resolves_it(client, inv):
 
 
 def test_container_flag_links_to_the_container_page(client, inv):
-    box = make_container(inv, "C-0001", kind="BIN")
+    box = make_container(inv, "C001", kind="BIN")
     raise_flag(ACTOR, "COUNT", "OTHER", container=box, note="Wet")
     db.session.commit()
     login(client, "test:operator")
     page = client.get("/inv/admin/flags").get_data(as_text=True)
-    assert "C-0001" in page and "Wet" in page
+    assert "C001" in page and "Wet" in page
 
 
 def test_blank_note_is_refused(client, inv):

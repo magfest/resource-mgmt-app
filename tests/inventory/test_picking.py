@@ -20,7 +20,7 @@ def _line_for(order, item):
     return next(line for line in order.lines if line.supply_detail.item_id == item.id)
 
 
-def _tote(inv, pick, code="C-0050"):
+def _tote(inv, pick, code="C01J"):
     tote = InvPickTote(pick_id=pick.id, container_id=make_container(inv, code, kind="BIN").id,
                        event_cycle_id=pick.event_cycle_id)
     db.session.add(tote)
@@ -96,7 +96,7 @@ def test_placeholder_with_entries_is_never_short(alloc, inv):
 
 def test_reserved_units_ride_on_their_line(alloc, inv):
     order = supply_order(alloc, alloc.alpha, [(alloc.tv, 2)])
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     make_allocation(unit, _line_for(order, alloc.tv))
     assert order_lines(order, None)[0].reserved == (unit,)
 

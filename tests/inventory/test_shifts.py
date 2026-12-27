@@ -10,7 +10,7 @@ from app.inventory.people import actor_name, names_for
 from app.inventory.shifts import current_shift, end_shift, end_user_shifts, start_shift
 from app.inventory.sign_in import new_card, new_pin
 from app.models import InvDevice, InvShift, User, UserRole
-from app.inventory.labels import allocate
+from app.inventory.labels import mint
 from app.routes.inventory.scan_auth import ScanPrincipal, scan_actor
 from tests.inventory.helpers import enrolled_client, login
 
@@ -126,7 +126,7 @@ def test_an_idle_shift_answers_a_write_with_need_name_and_keeps_the_close(client
     device = enrolled_client(client, station_code="COUNT")
     shift_id = _idle_shift(device)
     r = client.post("/inv/scan/api/container", json={
-        "client_request_id": "n-1", "label_code": allocate("C", 1)[0],
+        "client_request_id": "n-1", "label_code": mint("C", 1)[0],
         "kind_id": inv.kinds["BIN"].id}).get_json()
     assert r == {"ok": False, "message": "Sign in first.", "need_name": True}
     db.session.rollback()
@@ -152,7 +152,7 @@ def test_a_refusal_does_not_touch_the_shift(client, inv):
     db.session.commit()
     before = shift.last_activity_at
     r = client.post("/inv/scan/api/container", json={"client_request_id": "t-1",
-                                                     "label_code": "C-0099", "kind_id": 1})
+                                                     "label_code": "C033", "kind_id": 1})
     assert r.get_json()["ok"] is False
     db.session.rollback()
     assert db.session.get(InvShift, shift.id).last_activity_at == before

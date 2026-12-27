@@ -129,7 +129,7 @@ def scan_unit_scan():
                 return {"needs_number": True, "card": unit_card(unit),
                         "asset_tag_required": unit.item.needs_asset_tag}
             return _begin(unit, actor, _check_event(), again=data.get("again") is True)
-        if kind == KIND_UNUSED and resolution.prefix == labels.PREFIX_UNIT:
+        if kind == KIND_UNUSED and resolution.prefix == labels.PREFIX_ASSET:
             raise InventoryError(UNUSED_U_LABEL)
         if kind == KIND_UNKNOWN:
             try:

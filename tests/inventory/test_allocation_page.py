@@ -44,13 +44,13 @@ def test_page_shows_shortfall_lines_and_assets(client, alloc):
     supply_line(alloc, alloc.alpha, 4, approved=2, notes="one 4K")
     supply_line(alloc, alloc.beta, 2)
     for i in range(1, 4):
-        make_asset(alloc.tv, f"U-000{i}", name=f"Lobby TV {i}")
+        make_asset(alloc.tv, f"A{i:03d}", name=f"Lobby TV {i}")
     db.session.commit()
     login(client, "test:techopsadmin")
     page = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id)
     assert "Test TV: 6 requested · 2 approved · 0 allocated · 3 free" in page
     assert "Free means in service and allocated to nothing, for any event." in page
-    assert "U-0001" in page and "Lobby TV 1" in page and "Not allocated" in page
+    assert "A001" in page and "Lobby TV 1" in page and "Not allocated" in page
     lines = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id, tab="lines")
     assert "one 4K" in lines and "0 of 4 allocated" in lines and "not reviewed" in lines
     assert "<table" not in page
@@ -77,34 +77,34 @@ def test_empty_states(client, inv):
 
 def test_unallocated_only_hides_allocated_assets(client, alloc):
     line = supply_line(alloc, alloc.alpha, 2)
-    make_allocation(make_asset(alloc.tv, "U-0001"), line)
-    make_asset(alloc.tv, "U-0002")
+    make_allocation(make_asset(alloc.tv, "A001"), line)
+    make_asset(alloc.tv, "A002")
     db.session.commit()
     login(client, "test:admin")
     page = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id, show="unallocated")
     assets = page.split("Allocation views")[1]
-    assert "U-0002" in assets and "U-0001" not in assets
-    assert "U-0001" in _page(client, alloc, event=alloc.event.id, item=alloc.tv.id)
+    assert "A002" in assets and "A001" not in assets
+    assert "A001" in _page(client, alloc, event=alloc.event.id, item=alloc.tv.id)
 
 
 def test_an_allocated_asset_in_repair_still_lists_with_its_warning(client, alloc):
     line = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
-    held = make_asset(alloc.tv, "U-0001")
+    held = make_asset(alloc.tv, "A001")
     make_allocation(held, line, words="one 4K")
-    make_asset(alloc.tv, "U-0002", condition="REPAIR")
+    make_asset(alloc.tv, "A002", condition="REPAIR")
     held.condition = "REPAIR"
     db.session.commit()
     login(client, "test:admin")
     page = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id)
     assert _selected(page, held) == [(str(line.id), "Alpha Team · SUP-1 line 1 · one 4K · 1 left")]
-    assert "U-0001 is in repair" in page
-    assert "U-0002" not in page
+    assert "A001 is in repair" in page
+    assert "A002" not in page
 
 
 def test_an_allocation_for_another_event_names_it(client, alloc):
     other = supply_line(alloc, alloc.alpha, 2, event=alloc.other_event, notes="one 4K")
     supply_line(alloc, alloc.beta, 1)
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     make_allocation(unit, other, words="one 4K")
     db.session.commit()
     login(client, "test:admin")
@@ -187,19 +187,19 @@ def test_a_printer_item_without_supply_lines_shows_only_its_service(client, allo
 
 def test_each_line_lists_the_asset_numbers_allocated_to_it(client, alloc):
     line = supply_line(alloc, alloc.alpha, 3, notes="one 4K")
-    make_allocation(make_asset(alloc.tv, "U-0001"), line)
-    make_allocation(make_asset(alloc.tv, "U-0002"), line)
+    make_allocation(make_asset(alloc.tv, "A001"), line)
+    make_allocation(make_asset(alloc.tv, "A002"), line)
     db.session.commit()
     login(client, "test:admin")
     block = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id, tab="lines")
-    assert "U-0001, U-0002" in block
+    assert "A001, A002" in block
 
 
 def test_a_removed_line_marks_its_asset_row_and_a_live_line_does_not(client, alloc):
     gone = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
     live = supply_line(alloc, alloc.beta, 2)
-    make_allocation(make_asset(alloc.tv, "U-0001"), gone)
-    make_allocation(make_asset(alloc.tv, "U-0002"), live)
+    make_allocation(make_asset(alloc.tv, "A001"), gone)
+    make_allocation(make_asset(alloc.tv, "A002"), live)
     db.session.commit()
     login(client, "test:admin")
     page = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id)
@@ -209,8 +209,8 @@ def test_a_removed_line_marks_its_asset_row_and_a_live_line_does_not(client, all
     page = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id)
     rows = page.split("Allocation views")[1].split("<li>")
     row_of = lambda number: next(r for r in rows if f"<strong>{number}</strong>" in r)
-    assert "Line changed: removed" in row_of("U-0001")
-    assert "Line changed: removed" not in row_of("U-0002")
+    assert "Line changed: removed" in row_of("A001")
+    assert "Line changed: removed" not in row_of("A002")
 
 
 NOTE_120 = "Four wall-mounted televisions for the registration hall, with brackets, power strips and a spare remote, " \
@@ -223,13 +223,13 @@ def _lines_page(client, alloc, **args):
 
 def test_lines_tab_shows_order_line_full_note_and_numbers(client, alloc):
     line = supply_line(alloc, alloc.alpha, 4, notes=NOTE_120)
-    make_allocation(make_asset(alloc.tv, "U-0001"), line)
+    make_allocation(make_asset(alloc.tv, "A001"), line)
     db.session.commit()
     login(client, "test:admin")
     page = _lines_page(client, alloc)
     assert len(NOTE_120) == 120 and NOTE_120 in page
     assert "TST27-ALPHA-SUP-1 · line 1" in page
-    assert "Requested 4 · Approved not reviewed · 1 of 4 allocated · 3 short · U-0001" in page
+    assert "Requested 4 · Approved not reviewed · 1 of 4 allocated · 3 short · A001" in page
     assert "Alpha Team · 1 line · 1 of 4 allocated · 3 short" in page
     assert "Department lines (1)" in page and "Assets (1)" in page
     assert "<table" not in page
@@ -238,7 +238,7 @@ def test_lines_tab_shows_order_line_full_note_and_numbers(client, alloc):
 def test_department_heading_counts_removed_rows_apart(client, alloc):
     supply_line(alloc, alloc.alpha, 2)
     # The deleted line was for another item, so only the REMOVED row reaches the TV's lines.
-    row = make_allocation(make_asset(alloc.tv, "U-0001"),
+    row = make_allocation(make_asset(alloc.tv, "A001"),
                           supply_line(alloc, alloc.alpha, 1, item=alloc.printer), "Gone TVs")
     row.work_line_id = None
     db.session.commit()
@@ -258,7 +258,7 @@ def test_lines_tab_says_no_note(client, alloc):
 def test_lines_tab_filters_by_department_and_show(client, alloc):
     supply_line(alloc, alloc.alpha, 2)
     full = supply_line(alloc, alloc.beta, 1, notes="beta full")
-    make_allocation(make_asset(alloc.tv, "U-0001"), full)
+    make_allocation(make_asset(alloc.tv, "A001"), full)
     db.session.commit()
     login(client, "test:admin")
     page = _lines_page(client, alloc, dept=alloc.beta.id)
@@ -293,12 +293,12 @@ def test_tabs_carry_filters(client, alloc):
 
 
 def test_unknown_tab_means_assets(client, alloc):
-    make_asset(alloc.tv, "U-0001")
+    make_asset(alloc.tv, "A001")
     supply_line(alloc, alloc.alpha, 2)
     db.session.commit()
     login(client, "test:admin")
     page = _page(client, alloc, event=alloc.event.id, item=alloc.tv.id, tab="junk")
-    assert "U-0001" in page and "TST27-ALPHA-SUP-1" not in page
+    assert "A001" in page and "TST27-ALPHA-SUP-1" not in page
 
 
 def test_lines_tab_escapes_notes(client, alloc):
@@ -310,13 +310,13 @@ def test_lines_tab_escapes_notes(client, alloc):
 
 
 def test_removed_row_shows_saved_words_pill_and_asset(client, alloc):
-    row = make_allocation(make_asset(alloc.tv, "U-0001"), supply_line(alloc, alloc.alpha, 1),
+    row = make_allocation(make_asset(alloc.tv, "A001"), supply_line(alloc, alloc.alpha, 1),
                           "Gone TVs")
     row.work_line_id = None
     db.session.commit()
     login(client, "test:admin")
     page = _lines_page(client, alloc)
-    assert "Gone TVs" in page and "Line changed: removed" in page and "U-0001" in page
+    assert "Gone TVs" in page and "Line changed: removed" in page and "A001" in page
 
 
 def test_lines_tab_runs_in_a_fixed_number_of_selects(client, alloc):
@@ -347,9 +347,9 @@ def test_lines_tab_runs_in_a_fixed_number_of_selects(client, alloc):
 
 def test_each_asset_row_has_a_line_select_set_to_its_line(client, alloc):
     line = supply_line(alloc, alloc.alpha, 2, notes="any")
-    held = make_asset(alloc.tv, "U-0001")
+    held = make_asset(alloc.tv, "A001")
     make_allocation(held, line, words="any")
-    free = make_asset(alloc.tv, "U-0002")
+    free = make_asset(alloc.tv, "A002")
     db.session.commit()
     login(client, "test:admin")
     page = _assets_page(client, alloc)
@@ -367,9 +367,9 @@ def test_each_asset_row_has_a_line_select_set_to_its_line(client, alloc):
 
 def test_a_full_current_line_and_a_removed_line_still_show_as_selected(client, alloc):
     full = supply_line(alloc, alloc.alpha, 1, notes="one only")
-    a = make_asset(alloc.tv, "U-0001")
+    a = make_asset(alloc.tv, "A001")
     make_allocation(a, full, words="one only")
-    b = make_asset(alloc.tv, "U-0002")
+    b = make_asset(alloc.tv, "A002")
     row = make_allocation(b, supply_line(alloc, alloc.beta, 1), words="Gone TVs")
     row.work_line_id = None
     db.session.commit()
@@ -384,7 +384,7 @@ def test_a_full_current_line_and_a_removed_line_still_show_as_selected(client, a
 def test_a_warned_asset_offers_only_its_line_and_not_allocated(client, alloc):
     line = supply_line(alloc, alloc.alpha, 2, notes="any")
     supply_line(alloc, alloc.beta, 2, notes="other room")
-    held = make_asset(alloc.tv, "U-0001")
+    held = make_asset(alloc.tv, "A001")
     make_allocation(held, line, words="any")
     held.condition = "REPAIR"
     db.session.commit()
@@ -398,16 +398,16 @@ def test_department_filter_narrows_assets_and_choices(client, alloc):
     mine_line = supply_line(alloc, alloc.alpha, 3, notes="alpha wants")
     theirs_line = supply_line(alloc, alloc.beta, 3, notes="beta wants")
     other = supply_line(alloc, alloc.alpha, 2, event=alloc.other_event)
-    make_allocation(make_asset(alloc.tv, "U-0001"), mine_line)
-    make_allocation(make_asset(alloc.tv, "U-0002"), theirs_line)
-    make_allocation(make_asset(alloc.tv, "U-0003"), other)
-    make_asset(alloc.tv, "U-0004")
+    make_allocation(make_asset(alloc.tv, "A001"), mine_line)
+    make_allocation(make_asset(alloc.tv, "A002"), theirs_line)
+    make_allocation(make_asset(alloc.tv, "A003"), other)
+    make_asset(alloc.tv, "A004")
     db.session.commit()
     login(client, "test:admin")
     page = _assets_page(client, alloc, dept=alloc.alpha.id)
     assets = page.split("Allocation views")[1]
-    assert "U-0001" in assets and "U-0004" in assets
-    assert "U-0002" not in assets and "U-0003" not in assets
+    assert "A001" in assets and "A004" in assets
+    assert "A002" not in assets and "A003" not in assets
     assert "beta wants" not in assets and "alpha wants" in assets
     assert "Assets (2)" in page
     assert "Assets (4)" in _assets_page(client, alloc)
@@ -417,7 +417,7 @@ def test_a_refused_save_keeps_every_pick(client, alloc):
     room = supply_line(alloc, alloc.alpha, 2, notes="room")
     held_line = supply_line(alloc, alloc.beta, 2, notes="held")
     full = supply_line(alloc, alloc.beta, 1, notes="full")
-    u1, u2, u3, u4 = (make_asset(alloc.tv, f"U-000{i}") for i in (1, 2, 3, 4))
+    u1, u2, u3, u4 = (make_asset(alloc.tv, f"A{i:03d}") for i in (1, 2, 3, 4))
     make_allocation(u2, held_line)
     make_allocation(u4, full)
     db.session.commit()
@@ -444,8 +444,8 @@ def test_a_refused_save_keeps_every_pick(client, alloc):
 
 def test_show_buttons_after_a_refused_save_read_the_page(client, alloc):
     full = supply_line(alloc, alloc.alpha, 1, notes="full")
-    make_allocation(make_asset(alloc.tv, "U-0001"), full)
-    unit = make_asset(alloc.tv, "U-0002")
+    make_allocation(make_asset(alloc.tv, "A001"), full)
+    unit = make_asset(alloc.tv, "A002")
     db.session.commit()
     login(client, "test:admin")
     response = client.post("/inv/allocation/save", data={
@@ -458,7 +458,7 @@ def test_show_buttons_after_a_refused_save_read_the_page(client, alloc):
 
 def test_row_never_shows_only_a_number(client, alloc):
     supply_line(alloc, alloc.alpha, 1)
-    make_asset(alloc.tv, "U-0001")
+    make_asset(alloc.tv, "A001")
     db.session.commit()
     login(client, "test:admin")
     assert '<div class="muted alloc-label">Test TV</div>' in _assets_page(client, alloc)
@@ -466,9 +466,9 @@ def test_row_never_shows_only_a_number(client, alloc):
 
 def test_readers_see_text_and_no_selects(client, alloc):
     line = supply_line(alloc, alloc.alpha, 2, notes="any")
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     make_allocation(unit, line, words="any")
-    make_asset(alloc.tv, "U-0002")
+    make_asset(alloc.tv, "A002")
     db.session.commit()
     login(client, "test:operator")
     page = _assets_page(client, alloc)
@@ -483,7 +483,7 @@ def test_readers_see_text_and_no_selects(client, alloc):
 
 def test_the_page_has_no_inline_handlers(client, alloc):
     supply_line(alloc, alloc.alpha, 2, notes="any")
-    make_asset(alloc.tv, "U-0001")
+    make_asset(alloc.tv, "A001")
     db.session.commit()
     login(client, "test:admin")
     page = _assets_page(client, alloc)
@@ -502,7 +502,7 @@ def test_the_picker_and_action_routes_are_gone(client, alloc):
 
 def test_dropdown_escapes_notes(client, alloc):
     supply_line(alloc, alloc.alpha, 2, notes="<b>4 TVs</b>")
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     db.session.commit()
     login(client, "test:admin")
     page = _assets_page(client, alloc)
@@ -528,7 +528,7 @@ def _tv_with_fields(alloc):
         ("RESOLUTION", "Resolution", INV_FIELD_CHOICE, ["1080p", "4k"])])
     alloc.tv.gear_kind_id = kind.id
     db.session.flush()
-    unit = make_asset(alloc.tv, "U-0001", name="MAG-TV-131")
+    unit = make_asset(alloc.tv, "A001", name="MAG-TV-131")
     brand, size, resolution = kind.fields
     set_unit_value(unit, brand, "TCL S571 Series")
     set_unit_value(unit, size, "58")
@@ -558,9 +558,9 @@ def test_a_list_of_several_items_names_the_item_before_its_details(client, alloc
                        techops_service_type_id=alloc.printer_service.id)
     db.session.add(other)
     db.session.flush()
-    named = make_asset(other, "U-0002", name="MAG-LP-001")
+    named = make_asset(other, "A002", name="MAG-LP-001")
     set_unit_value(named, kind.fields[0], "Zebra ZD421")
-    bare = make_asset(alloc.printer, "U-0003")
+    bare = make_asset(alloc.printer, "A003")
     db.session.commit()
     login(client, "test:admin")
     page = _page(client, alloc, event=alloc.event.id, service=alloc.printer_service.id)
@@ -586,7 +586,7 @@ def test_asset_number_links_to_the_asset_page_for_operators_only(client, alloc):
 
 def test_asset_heading_escapes_the_asset_name(client, alloc):
     supply_line(alloc, alloc.alpha, 1)
-    make_asset(alloc.tv, "U-0001", name='<b>A&B "TV"</b>')
+    make_asset(alloc.tv, "A001", name='<b>A&B "TV"</b>')
     db.session.commit()
     login(client, "test:operator")
     page = _assets_page(client, alloc)
@@ -598,7 +598,7 @@ def test_printer_rows_name_the_order_they_are_picked_on(client, alloc, inv):
     on_order = techops_line(alloc, alloc.alpha, line_status="APPROVED")
     alone = techops_line(alloc, alloc.beta, line_status="APPROVED")
     supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
-    make_asset(alloc.printer, "U-0001")
+    make_asset(alloc.printer, "A001")
     db.session.commit()
     login(client, "test:admin")
     page = html.unescape(_page(client, alloc, event=alloc.event.id,

@@ -46,7 +46,7 @@ def printer(inv):
 
 @pytest.fixture
 def warehouse(inv):
-    return make_container(inv, "C-WH01", kind="LOCATION", name="Warehouse")
+    return make_container(inv, "CW01", kind="LOCATION", name="Warehouse")
 
 
 def _units(inv, *names):
@@ -87,7 +87,7 @@ def test_digits_skip_units_that_have_a_number(inv):
 
 def test_digits_skip_units_with_a_u_label_and_retired_units(inv):
     labelled, retired = _units(inv, "TV-X-005", "TV-X-006")
-    add_identifier(labelled, INV_IDENT_FESTOPS_LABEL, "U-000005")
+    add_identifier(labelled, INV_IDENT_FESTOPS_LABEL, "A005")
     retired.condition = INV_CONDITION_RETIRED
     db.session.commit()
     assert digit_candidates("5") == [] and digit_candidates("6") == []
@@ -108,7 +108,7 @@ def test_number_refusal_messages(inv):
 def test_give_unit_number_adds_a_u_label_once(inv):
     unit = _units(inv, "TV-X-008")[0]
     code = give_unit_number(unit)
-    assert code.startswith("U-")
+    assert code[0] == "A" and len(code) == 4
     with pytest.raises(InventoryError, match="already has a number"):
         give_unit_number(unit)
 
@@ -149,7 +149,7 @@ def test_finish_places_the_unit_home_and_queues_its_label(inv, event, printer, w
 
 
 def test_finish_keeps_a_unit_already_on_a_pallet_inside_home(inv, event, printer, warehouse):
-    pallet = make_container(inv, "C-PL05", parent=warehouse)
+    pallet = make_container(inv, "CP05", parent=warehouse)
     unit = _numbered(inv)
     finish_unit(_check(unit, event), {}, ACTOR, home=warehouse)
     move_unit(unit, pallet, ACTOR)
@@ -159,7 +159,7 @@ def test_finish_keeps_a_unit_already_on_a_pallet_inside_home(inv, event, printer
 
 
 def test_finish_moves_a_unit_from_outside_home(inv, event, printer, warehouse):
-    elsewhere = make_container(inv, "C-WH02", kind="LOCATION", name="Other site")
+    elsewhere = make_container(inv, "CW02", kind="LOCATION", name="Other site")
     unit = _numbered(inv)
     move_unit(unit, elsewhere, ACTOR)
     finish_unit(_check(unit, event), {}, ACTOR, home=warehouse)
@@ -223,34 +223,34 @@ def _finished(inv, event, name, tag):
 
 def test_place_last_puts_the_last_unit_on_the_pallet(inv, event):
     unit = _finished(inv, event, "TV-X-060", "FEST91060")
-    pallet = make_container(inv, "C-0002", name="Pallet 1")
-    assert place_last(ACTOR, "C-0002", unit.id) == "Pallet 1"
+    pallet = make_container(inv, "C002", name="Pallet 1")
+    assert place_last(ACTOR, "C002", unit.id) == "Pallet 1"
     assert unit.current_container_id == pallet.id
 
 
 def test_place_last_refuses_a_unit_that_is_not_the_last_one(inv, event):
     first = _finished(inv, event, "TV-X-061", "FEST91061")
     _finished(inv, event, "TV-X-062", "FEST91062")
-    make_container(inv, "C-0002")
+    make_container(inv, "C002")
     with pytest.raises(InventoryError, match="Scan the asset again"):
-        place_last(ACTOR, "C-0002", first.id)
+        place_last(ACTOR, "C002", first.id)
 
 
 def test_place_last_refuses_once_the_next_unit_is_open(inv, event):
     first = _finished(inv, event, "TV-X-066", "FEST91066")
     second = _units(inv, "TV-X-067")[0]
     _check(second, event)
-    make_container(inv, "C-0002")
+    make_container(inv, "C002")
     with pytest.raises(InventoryError, match="Scan the asset again"):
-        place_last(ACTOR, "C-0002", first.id)
+        place_last(ACTOR, "C002", first.id)
     assert first.current_container_id is None
 
 
 def test_place_last_refuses_a_unit_another_scanner_finished(inv, event):
     unit = _finished(inv, event, "TV-X-068", "FEST91068")
-    make_container(inv, "C-0002")
+    make_container(inv, "C002")
     with pytest.raises(InventoryError, match="Scan the asset again"):
-        place_last(Actor(user_id="test:invadmin"), "C-0002", unit.id)
+        place_last(Actor(user_id="test:invadmin"), "C002", unit.id)
     assert unit.current_container_id is None
 
 
@@ -259,22 +259,22 @@ def test_place_last_ignores_a_voided_check(inv, event):
     second = _finished(inv, event, "TV-X-064", "FEST91064")
     InvCheck.query.filter_by(unit_id=second.id).one().status = INV_CHECK_VOIDED
     db.session.commit()
-    make_container(inv, "C-0002")
-    place_last(ACTOR, "C-0002", first.id)
+    make_container(inv, "C002")
+    place_last(ACTOR, "C002", first.id)
 
 
 def test_place_last_refuses_a_retired_unit(inv, event):
     unit = _numbered(inv)
     finish_unit(_check(unit, event), {}, ACTOR, home=None, failed_condition=INV_CONDITION_RETIRED)
-    make_container(inv, "C-0002")
+    make_container(inv, "C002")
     with pytest.raises(InventoryError, match="A retired asset is not placed."):
-        place_last(ACTOR, "C-0002", unit.id)
+        place_last(ACTOR, "C002", unit.id)
 
 
 def test_place_last_raises_the_container_refusal(inv, event):
     unit = _finished(inv, event, "TV-X-065", "FEST91065")
     with pytest.raises(InventoryError):
-        place_last(ACTOR, "C-9999", unit.id)
+        place_last(ACTOR, "C9RF", unit.id)
 
 
 def test_open_check_needs_no_check_station(inv, event):

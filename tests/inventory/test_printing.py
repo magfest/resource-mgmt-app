@@ -190,18 +190,18 @@ def test_unit_number_prefers_the_active_tag_and_skips_a_retired_one(inv):
     from app.inventory.printing import unit_number
     # Only a rented unit can hold both kinds; an owned unit is limited to one number.
     from app.inventory.ledger import add_identifier
-    unit = _unit(inv, [("FESTOPS_LABEL", "U-00001")], ownership="RENTED")
+    unit = _unit(inv, [("FESTOPS_LABEL", "A001")], ownership="RENTED")
     add_identifier(unit, "MAGFEST_TAG", "FEST00001")
     assert unit_number(unit) == "FEST00001"
     for ident in unit.identifiers:
         if ident.kind == "MAGFEST_TAG":
             ident.retired_at = T0
-    assert unit_number(unit) == "U-00001"
+    assert unit_number(unit) == "A001"
 
 
 def test_unit_fields_leave_out_blanks_and_pick_the_footer(inv):
     from app.inventory.printing import FOOTER_OWNED, FOOTER_RENTED, fields_for_unit
-    owned = _unit(inv, [("FESTOPS_LABEL", "U-00001")])
+    owned = _unit(inv, [("FESTOPS_LABEL", "A001")])
     assert fields_for_unit(owned) == {"rows": [["Item", "Laptop"]], "footer": FOOTER_OWNED}
     rented = _unit(inv, [("FESTOPS_LABEL", "R-00038"), ("VENDOR_TAG", "A0038"),
                          ("SERIAL", "SN1")], ownership="RENTED", vendor_name="Vendor A")
@@ -230,8 +230,8 @@ def test_item_labels_title_the_item_name(inv):
 def test_container_and_item_fields_carry_no_footer(inv):
     from app.inventory.printing import fields_for_container, fields_for_item
     from tests.inventory.helpers import make_container
-    named = make_container(inv, "C-0001", name="Main")
-    plain = make_container(inv, "C-0002")
+    named = make_container(inv, "C001", name="Main")
+    plain = make_container(inv, "C002")
     assert fields_for_container(named) == {"rows": [["Kind", "Pallet"], ["Name", "Main"]],
                                            "footer": None}
     assert fields_for_container(plain)["rows"] == [["Kind", "Pallet"]]
@@ -266,7 +266,7 @@ def _gear_unit(inv, name=None):
     inv.laptop.gear_kind_id = kind.id
     db.session.flush()
     db.session.refresh(inv.laptop)
-    unit = _unit(inv, [("FESTOPS_LABEL", "U-00001")])
+    unit = _unit(inv, [("FESTOPS_LABEL", "A001")])
     set_unit_value(unit, kind.fields[0], "Sony")
     if name:
         set_unit_name(unit, name)
@@ -298,7 +298,7 @@ def test_renaming_a_unit_counts_as_changed_details(inv):
     unit = _gear_unit(inv, "MAG-TV-001")
     device = _station()
     _printer("Zebra", device, INV_JOB_OWNED_UNIT)
-    request_label(INV_JOB_OWNED_UNIT, "U-00001", fields_for_unit(unit), NO_ONE,
+    request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(unit), NO_ONE,
                   INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7), unit=unit)
     assert reprint_options(unit)["details_changed"] is False
     set_unit_name(unit, "MAG-TV-002")
@@ -311,7 +311,7 @@ def test_render_job_prints_the_title(inv):
     unit = _gear_unit(inv, "MAG-TV-001")
     # The shared helper makes 2 x 1 in printers, which render_label refuses.
     _printer("Zebra", _station(), INV_JOB_OWNED_UNIT).height_in = 3
-    job = request_label(INV_JOB_OWNED_UNIT, "U-00001", fields_for_unit(unit), NO_ONE,
+    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(unit), NO_ONE,
                         INV_JOB_SOURCE_SCAN)
     assert "^FDMAG-TV-001^FS" in render_job(job)
 
@@ -376,11 +376,11 @@ SPEC_LINE = "Laser Printer (BW, USB, DUPLEX)"
 def test_named_printer_label_matches_the_approved_layout(inv, printer):
     from datetime import date
     from app.inventory.printing import fields_for_unit
-    unit = _named_printer(inv, [("FESTOPS_LABEL", "U-00001"), ("SERIAL", "PF04CKVR")])
+    unit = _named_printer(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "PF04CKVR")])
     fields = fields_for_unit(unit)
     assert fields["rows"] == [["Model", "MFC-L2820DW"], ["Serial", "PF04CKVR"]]
     assert fields["spec"] == "Laser Printer (BW, USB, DUPLEX)"
-    job = request_label(INV_JOB_OWNED_UNIT, "U-00001", fields, NO_ONE,
+    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields, NO_ONE,
                         INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
     z, texts = _printed_rows(job)
     assert {"MAG-PNTR-007", "Model", "MFC-L2820DW", "Serial", "PF04CKVR", SPEC_LINE,
@@ -410,11 +410,11 @@ def test_named_rented_unit_keeps_serial_and_last_line(inv, printer):
 def test_unnamed_label_is_unchanged(inv, printer):
     from datetime import date
     from app.inventory.printing import fields_for_unit
-    unit = _unit(inv, [("FESTOPS_LABEL", "U-00001"), ("SERIAL", "SN1")])
+    unit = _unit(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "SN1")])
     fields = fields_for_unit(unit)
     assert fields == {"rows": [["Item", "Laptop"], ["Serial", "SN1"]],
                       "footer": "Return to MAGFest FestOps"}
-    job = request_label(INV_JOB_OWNED_UNIT, "U-00001", fields, NO_ONE,
+    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields, NO_ONE,
                         INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
     _, texts = _printed_rows(job)
     assert {"Item", "Laptop", "Serial", "SN1", "Printed", "2026-11-07"} <= texts
@@ -423,12 +423,12 @@ def test_unnamed_label_is_unchanged(inv, printer):
 def test_label_has_no_middle_dot(inv, printer):
     from datetime import date
     from app.inventory.printing import fields_for_unit, render_job
-    named = _named_printer(inv, [("FESTOPS_LABEL", "U-00001"), ("SERIAL", "PF04CKVR")])
-    job = request_label(INV_JOB_OWNED_UNIT, "U-00001", fields_for_unit(named), NO_ONE,
+    named = _named_printer(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "PF04CKVR")])
+    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(named), NO_ONE,
                         INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
     assert "\u00b7" not in render_job(job)
     named.name = None
-    plain = request_label(INV_JOB_OWNED_UNIT, "U-00001", fields_for_unit(named), NO_ONE,
+    plain = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(named), NO_ONE,
                           INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
     z = render_job(plain)
     assert "\u00b7" not in z and "^FDMFC-L2820DW, Black and white, Yes^FS" in z
@@ -439,7 +439,7 @@ def test_a_job_stored_before_spec_lines_prints_as_before(inv, printer):
     from app.inventory.printing import render_job
     fields = {"rows": [["Type", "Laptop"], ["Serial", "SN1"]], "footer": None,
               "title": "MAG-TV-001"}
-    job = request_label(INV_JOB_OWNED_UNIT, "U-00001", fields, NO_ONE,
+    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields, NO_ONE,
                         INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
     z = render_job(job)
     assert "^FDPrinted^FS" in z and "^FD2026-11-07^FS" in z and "2026/11/07" not in z
@@ -450,8 +450,8 @@ def test_an_original_date_reprint_of_a_named_unit_keeps_the_original_date(inv, p
     from app.inventory.printing import (
         REPRINT_ORIGINAL_DATE, fields_for_unit, render_job, reprint,
     )
-    unit = _named_printer(inv, [("FESTOPS_LABEL", "U-00001"), ("SERIAL", "PF04CKVR")])
-    request_label(INV_JOB_OWNED_UNIT, "U-00001", fields_for_unit(unit), NO_ONE,
+    unit = _named_printer(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "PF04CKVR")])
+    request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(unit), NO_ONE,
                   INV_JOB_SOURCE_SCAN, printed_date=date(2026, 10, 2), unit=unit)
     again = reprint(unit, REPRINT_ORIGINAL_DATE, NO_ONE)
     assert again.printed_date == date(2026, 10, 2)

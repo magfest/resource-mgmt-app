@@ -19,7 +19,7 @@ from app.models.constants import (
     INV_JOB_CANCELLED, INV_JOB_CONTAINER, INV_JOB_ITEM, INV_JOB_OWNED_UNIT,
     INV_JOB_SOURCE_SCAN,
 )
-from tests.inventory.helpers import enrolled_client, make_container
+from tests.inventory.helpers import print_codes, enrolled_client, make_container
 
 BASE = "/inv/scan/api"
 OLD = date(2026, 11, 2)
@@ -224,7 +224,9 @@ def test_an_unknown_tag_creates_the_unit_and_prints(client, lab):
 
 def test_new_tag_refuses_a_code_that_is_not_unknown_or_not_printable(client, lab):
     _receive(client, lab, tag="FEST00001", serial="S1")
-    for tag in ("S1", "FEST00001", "U-00001", "bad^tag"):
+    print_codes("A001")
+    db.session.commit()
+    for tag in ("S1", "FEST00001", "A001", "bad^tag"):
         body = {"client_request_id": _rid(), "tag": tag, "item_id": lab.laptop.id}
         assert client.post(f"{BASE}/label/new-tag", json=body).get_json()["ok"] is False
     assert InvUnit.query.count() == 1
@@ -253,7 +255,7 @@ def test_new_tag_refuses_a_sign_in_card_as_the_serial(client, lab):
 
 def test_an_unused_label_is_not_a_tag(client, lab):
     from app.inventory import labels
-    code = labels.allocate("U", 1)[0]
+    code = labels.mint("A", 1)[0]
     db.session.commit()
     answer = _options(client, code)
     assert answer["ok"] is False
@@ -264,37 +266,34 @@ def test_an_unused_label_is_not_a_tag(client, lab):
 
 
 def test_a_container_reprints_with_no_date(client, lab):
-    box = make_container(lab, "C-0001", name="Dock bin")
+    box = make_container(lab, "C001", name="Dock bin")
     db.session.commit()
-    from app.inventory import labels
-    labels.allocate("C", 1)
-    db.session.commit()
-    opts = _options(client, "C-0001")
+    opts = _options(client, "C001")
     assert opts["ok"] is True and opts["kind"] == "CONTAINER"
-    answer = _print(client, "C-0001", "CURRENT_DETAILS")
+    answer = _print(client, "C001", "CURRENT_DETAILS")
     job = db.session.get(InvPrintJob, answer["job_id"])
     assert answer["ok"] is True and job.printed_date is None
     assert job.container_id == box.id and job.job_type == INV_JOB_CONTAINER
     assert ["Name", "Dock bin"] in job.fields["rows"]
-    again = _print(client, "C-0001", "CURRENT_DETAILS")
+    again = _print(client, "C001", "CURRENT_DETAILS")
     assert again["ok"] is True and InvPrintJob.query.count() == 2
 
 
 def test_an_item_prints_from_current_data_with_no_date(client, lab):
-    lab.pens.barcode = "I-0001"
+    lab.pens.barcode = "Q001"
     db.session.commit()
-    answer = _print(client, "I-0001", "CURRENT_DETAILS")
+    answer = _print(client, "Q001", "CURRENT_DETAILS")
     job = db.session.get(InvPrintJob, answer["job_id"])
     assert answer["ok"] is True and job.job_type == INV_JOB_ITEM
-    assert job.printed_date is None and job.code == "I-0001"
+    assert job.printed_date is None and job.code == "Q001"
 
 
 def test_an_inactive_container_still_prints(client, lab):
-    box = make_container(lab, "C-0002")
+    box = make_container(lab, "C002")
     box.is_active = False
     db.session.commit()
-    assert _options(client, "C-0002")["inactive"] is True
-    assert _print(client, "C-0002", "CURRENT_DETAILS")["ok"] is True
+    assert _options(client, "C002")["inactive"] is True
+    assert _print(client, "C002", "CURRENT_DETAILS")["ok"] is True
 
 
 def test_an_ambiguous_code_needs_a_matching_unit_id(client, lab):

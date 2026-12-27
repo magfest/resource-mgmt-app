@@ -11,7 +11,7 @@ def test_admin_adds_a_kind_with_a_derived_code(client, inv):
 
 
 def test_a_kind_in_use_can_be_deactivated_and_still_lists(client, inv):
-    make_container(inv, "C-0001")
+    make_container(inv, "C001")
     pallet = inv.kinds["PALLET"]
     login(client, "test:invadmin")
     client.post(f"/inv/admin/kinds/{pallet.id}", data={

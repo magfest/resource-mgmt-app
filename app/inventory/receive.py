@@ -22,7 +22,7 @@ from app.inventory.zpl import can_print_code
 from app.models import InvContainer, InvMovement, InvPrintJob, InvUnit, InvUnitIdentifier
 from app.models.constants import (
     INV_ACTION_ADD, INV_CONDITION_RETIRED, INV_JOB_CLAIMED, INV_JOB_FAILED,
-    INV_JOB_SENT, INV_IDENT_FESTOPS_LABEL,
+    INV_JOB_SENT, INV_IDENT_FESTOPS_LABEL, INV_CODE_ENTITY_UNIT,
     INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_JOB_OWNED_UNIT,
     INV_JOB_QUEUED, INV_JOB_SOURCE_SCAN, INV_OWNERSHIP_OWNED,
 )
@@ -130,7 +130,7 @@ def check_tag(tag: str) -> None:
     """
     if is_card_code(tag):
         raise InventoryError(SIGN_IN_CARD)
-    if labels.parse(tag) is not None:
+    if labels.is_label(tag):
         raise InventoryError(LABEL_SHAPED)
     if not can_print_code(tag):
         raise InventoryError(NOT_PRINTABLE)
@@ -182,7 +182,8 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
     if tag:
         identifiers.append((INV_IDENT_MAGFEST_TAG, tag))
     else:
-        identifiers.append((INV_IDENT_FESTOPS_LABEL, labels.allocate(labels.PREFIX_UNIT, 1)[0]))
+        new_code = labels.mint(labels.PREFIX_ASSET, 1)[0]
+        identifiers.append((INV_IDENT_FESTOPS_LABEL, new_code))
     if serial:
         identifiers.append((INV_IDENT_SERIAL, serial))
     try:
@@ -195,6 +196,8 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
         if held:
             raise AlreadyReceived(held) from None
         raise
+    if not tag:
+        labels.bind(new_code, INV_CODE_ENTITY_UNIT, unit.id)
     if not queue_label:
         return {"code": unit_number(unit), "unit_id": unit.id}
     return label_answer(unit, label_job(unit, actor, client_request_id))

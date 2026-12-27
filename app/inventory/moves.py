@@ -11,7 +11,7 @@ from __future__ import annotations
 from app import db
 from app.inventory import labels
 from app.inventory.checks import unit_code
-from app.inventory.codes import SIGN_IN_CARD, normalize_code
+from app.inventory.codes import SIGN_IN_CARD
 from app.inventory.counts import MAX_QUANTITY, TOO_LARGE, usual_items
 from app.inventory.flags import raise_flag
 from app.inventory.ledger import (
@@ -138,7 +138,7 @@ def move_scan(code: str | None, destination: InvContainer | None, actor: Actor,
     if kind == KIND_CARD:
         raise InventoryError(SIGN_IN_CARD)
     if kind == KIND_UNUSED:
-        if resolution.prefix == labels.PREFIX_CONTAINER:
+        if resolution.prefix in labels.CONTAINER_PREFIXES:
             return _unused_label(resolution.code, destination, home)
         raise InventoryError(NOTHING_ATTACHED)
     if kind == KIND_CONTAINER:
@@ -168,10 +168,9 @@ def move_create(label_code: str | None, kind: InvContainerKind | None,
     """
     if not isinstance(label_code, str):
         raise InventoryError(NOT_A_CONTAINER_LABEL)
-    parsed = labels.parse(normalize_code(label_code))
-    if parsed is None or parsed[0] != labels.PREFIX_CONTAINER:
+    code = labels.label_code(label_code)
+    if code is None or code[0] not in labels.CONTAINER_PREFIXES:
         raise InventoryError(NOT_A_CONTAINER_LABEL)
-    code = labels.format_code(*parsed)
     if resolve(code).kind != KIND_UNUSED:
         raise InventoryError(f"{code} is not an unused container label.")
     if kind is None or not kind.is_active:

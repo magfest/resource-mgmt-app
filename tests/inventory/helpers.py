@@ -52,7 +52,7 @@ def enrolled_client(client, name="Scanner 1", station_code="LOOKUP", home_contai
     from app.models import InvContainer, InvContainerKind, InvEnrollCode
     if station_code == "UNIT" and home_container is None:
         kind = db.session.query(InvContainerKind).filter_by(code="LOCATION").first()
-        home_container = InvContainer(label_code="C-UHOME", kind_id=kind.id, name="Unit home")
+        home_container = InvContainer(label_code="CHM1", kind_id=kind.id, name="Unit home")
         db.session.add(home_container)
         db.session.flush()
     raw = create_enroll_code(name, "test:invadmin", station_code=station_code,
@@ -187,3 +187,12 @@ def make_allocation(unit, line, words="invented words"):
     db.session.add(row)
     db.session.flush()
     return row
+
+
+def print_codes(*codes):
+    """Register `codes` as printed and unbound, as a label batch leaves them."""
+    from app.models import InvLabelCode
+    for code in codes:
+        db.session.add(InvLabelCode(code=code, prefix=code[0], status="UNASSIGNED"))
+    db.session.flush()
+    return list(codes)

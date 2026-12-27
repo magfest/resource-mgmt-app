@@ -19,7 +19,7 @@ from app.models import (
     InvPrintRoute, InvPrepStatus, SupplyItem,
 )
 from app.models.constants import INV_IDENT_MAGFEST_TAG, INV_JOB_OWNED_UNIT
-from tests.inventory.helpers import enrolled_client, login, make_container
+from tests.inventory.helpers import print_codes, enrolled_client, login, make_container
 
 ACTOR = Actor(user_id="test:invadmin")
 BASE = "/inv/scan/api/unit/"
@@ -61,7 +61,7 @@ def printer(inv):
 
 @pytest.fixture
 def home(inv):
-    box = make_container(inv, "C-HOME", kind="LOCATION", name="Warehouse")
+    box = make_container(inv, "CH0M", kind="LOCATION", name="Warehouse")
     db.session.commit()
     return box
 
@@ -255,7 +255,7 @@ def test_scan_a_retired_assets_tag_is_refused(unit_client, inv):
 
 def test_scan_unused_u_label_is_refused(unit_client):
     from app.inventory import labels
-    code = labels.allocate(labels.PREFIX_UNIT, 1)[0]
+    code = labels.mint(labels.PREFIX_ASSET, 1)[0]
     db.session.commit()
     answer = post(unit_client, "scan", {"code": code}).json
     assert answer["message"] == (
@@ -263,30 +263,32 @@ def test_scan_unused_u_label_is_refused(unit_client):
 
 
 def test_scan_anything_else_is_refused(unit_client):
-    answer = post(unit_client, "scan", {"code": "C-9999"}).json
+    print_codes("C9RF")
+    db.session.commit()
+    answer = post(unit_client, "scan", {"code": "C9RF"}).json
     assert answer["message"] == "No asset has that number. Tap No number on it to find the asset."
 
 
 def test_scan_a_pallet_without_a_last_unit_is_refused(unit_client, inv):
-    make_container(inv, "C-0201", kind="PALLET", name="Pallet 1")
+    make_container(inv, "C069", kind="PALLET", name="Pallet 1")
     db.session.commit()
-    assert post(unit_client, "scan", {"code": "C-0201"}).json["message"] == (
+    assert post(unit_client, "scan", {"code": "C069"}).json["message"] == (
         "Scan an asset first, then where it's going.")
 
 
 def test_scan_a_pallet_places_the_last_unit(unit_client, inv, home, laptop_line):
-    pallet = make_container(inv, "C-0202", kind="PALLET", name="Pallet 2")
+    pallet = make_container(inv, "C06A", kind="PALLET", name="Pallet 2")
     unit = _tagged(inv, "TV-X-030", "FEST91030")
     db.session.commit()
     check = post(unit_client, "scan", {"code": "FEST91030"}).json
     done = post(unit_client, "finish", {"check_id": check["check_id"],
                                         "answers": {str(laptop_line.id): "YES"}}).json
     assert done["placed"] == "Warehouse" and done["card"]["unit_id"] == unit.id
-    answer = post(unit_client, "scan", {"code": "C-0202", "last_unit_id": unit.id}).json
+    answer = post(unit_client, "scan", {"code": "C06A", "last_unit_id": unit.id}).json
     assert answer["placed"] == "Pallet 2" and answer["card"]["unit_id"] == unit.id
     db.session.expire_all()
     assert unit.current_container_id == pallet.id
-    wrong = post(unit_client, "scan", {"code": "C-0202", "last_unit_id": unit.id + 99}).json
+    wrong = post(unit_client, "scan", {"code": "C06A", "last_unit_id": unit.id + 99}).json
     assert wrong["ok"] is False
 
 
@@ -319,7 +321,7 @@ def test_link_refuses_a_tag_held_by_another_unit(unit_client, two_named_units):
 def test_give_number_adds_a_u_label_and_records_who(unit_client, two_named_units):
     a, _ = two_named_units
     answer = post(unit_client, "give-number", {"unit_id": a.id}).json
-    assert answer["ok"] and answer["code"].startswith("U-") and answer["check_id"]
+    assert answer["ok"] and answer["code"].startswith("A") and answer["check_id"]
     row = ConfigAuditEvent.query.filter_by(action="ADD_CODE", entity_id=str(a.id)).one()
     assert row.created_by_user_id == "test:operator"
     again = post(unit_client, "give-number", {"unit_id": a.id}).json
@@ -373,7 +375,7 @@ def test_create_refuses_a_tag_another_unit_holds_and_names_it(unit_client, inv):
 
 def test_create_without_a_tag_gives_a_generated_number(unit_client, inv):
     answer = post(unit_client, "create", {"item_id": inv.laptop.id}).json
-    assert answer["ok"] and answer["card"]["code"].startswith("U-") and answer["check_id"]
+    assert answer["ok"] and answer["card"]["code"].startswith("A") and answer["check_id"]
 
 
 def test_create_without_a_tag_is_refused_when_the_model_needs_one(unit_client, inv):
@@ -589,7 +591,7 @@ async function finishOne(id) {
 }
 async function palletSends() {
   reply['/scan'] = () => ({ok: false, message: 'x'});
-  await opts.onScan('C-0201'); await tick();
+  await opts.onScan('C069'); await tick();
   return writes.filter(w => w.path === '/scan').pop().body.last_unit_id;
 }
 async function scanAnswers(answer) {

@@ -18,23 +18,23 @@ from tests.inventory.helpers import make_container
 
 
 def test_stock_cannot_go_negative(inv):
-    bin_ = make_container(inv, "C-0001", kind="BIN")
+    bin_ = make_container(inv, "C001", kind="BIN")
     db.session.add(InvStock(item_id=inv.pens.id, container_id=bin_.id, quantity=-1))
     with pytest.raises(IntegrityError):
         db.session.flush()
 
 
 def test_two_active_festops_labels_cannot_share_a_value(inv):
-    pallet = make_container(inv, "C-0001")
+    pallet = make_container(inv, "C001")
     a = InvUnit(item_id=inv.laptop.id, current_container_id=pallet.id)
     b = InvUnit(item_id=inv.laptop.id, current_container_id=pallet.id)
     db.session.add_all([a, b])
     db.session.flush()
 
     db.session.add(InvUnitIdentifier(unit_id=a.id, kind=INV_IDENT_FESTOPS_LABEL,
-                                     value="U-00001", normalized_value="U-00001"))
+                                     value="A001", normalized_value="A001"))
     db.session.add(InvUnitIdentifier(unit_id=b.id, kind=INV_IDENT_FESTOPS_LABEL,
-                                     value="U-00001", normalized_value="U-00001"))
+                                     value="A001", normalized_value="A001"))
     with pytest.raises(IntegrityError):
         db.session.flush()
 
@@ -56,7 +56,7 @@ def _event(code="SMF27"):
 
 
 def _two_units(inv):
-    pallet = make_container(inv, "C-0001")
+    pallet = make_container(inv, "C001")
     a = InvUnit(item_id=inv.laptop.id, current_container_id=pallet.id)
     b = InvUnit(item_id=inv.laptop.id, current_container_id=pallet.id)
     db.session.add_all([a, b])
@@ -148,7 +148,7 @@ def test_a_check_answers_each_line_once(inv):
 
 
 def test_discarded_quantity_must_be_positive(inv):
-    bin_ = make_container(inv, "C-0002", kind="BIN")
+    bin_ = make_container(inv, "C002", kind="BIN")
     count = InvCount(container_id=bin_.id)
     db.session.add(count)
     db.session.flush()
@@ -182,7 +182,7 @@ def test_prep_status_requires_an_event(inv):
 
 
 def test_model_defaults_apply_to_new_rows(inv):
-    bin_ = make_container(inv, "C-0003", kind="BIN")
+    bin_ = make_container(inv, "C003", kind="BIN")
     device = InvDevice(name="S", token_hash="g" * 64, enrolled_by_user_id="test:admin")
     stock = InvStock(item_id=inv.pens.id, container_id=bin_.id, quantity=1)
     db.session.add_all([device, stock])
@@ -195,7 +195,7 @@ def test_model_defaults_apply_to_new_rows(inv):
 
 
 def test_server_defaults_fill_columns_a_raw_insert_omits(inv):
-    bin_ = make_container(inv, "C-0003", kind="BIN")
+    bin_ = make_container(inv, "C003", kind="BIN")
     db.session.execute(text(
         "INSERT INTO inv_devices (name, token_hash, enrolled_by_user_id, enrolled_at) "
         "VALUES ('S', :h, 'test:admin', CURRENT_TIMESTAMP)"), {"h": "g" * 64})
@@ -211,7 +211,7 @@ def test_server_defaults_fill_columns_a_raw_insert_omits(inv):
 
 def test_a_flag_names_exactly_one_subject(inv):
     unit, _ = _two_units(inv)
-    tote = make_container(inv, "C-0004", kind="BIN")
+    tote = make_container(inv, "C004", kind="BIN")
     db.session.add(InvFlag(unit_id=unit.id, station_code=INV_STATION_COUNT, reason="OTHER"))
     db.session.flush()
 

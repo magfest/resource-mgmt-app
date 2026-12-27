@@ -12,7 +12,10 @@ from flask import flash, redirect, request, url_for
 
 from app import db
 from app.inventory.codes import normalize_code
-from app.inventory.labels import MAX_BATCH, PREFIX_CONTAINER, PREFIX_ITEM, PREFIX_UNIT, allocate, parse, was_issued
+from app.inventory.labels import (
+    CONTAINER_PREFIXES, MAX_BATCH, PREFIX_ASSET, PREFIX_CONTAINER, PREFIX_EXPENDABLE,
+    PREFIX_ITEM, PREFIX_PLACE, PREFIX_RENTAL, PREFIXES, label_code, lookup, mint,
+)
 from app.inventory.printing import (
     fields_for_container, fields_for_item, fields_for_unit, is_sheet, label_spec, local_today,
     request_label, sheet_printers, unit_number,
@@ -23,7 +26,7 @@ from app.inventory.zpl import (
 from app.models import InvContainer, InvPrinter, InvUnitIdentifier, SupplyItem
 from app.inventory.ledger import InventoryError
 from app.models.constants import (
-    INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG, INV_JOB_CONTAINER, INV_JOB_ITEM,
+    INV_CODE_UNASSIGNED, INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG, INV_JOB_CONTAINER, INV_JOB_ITEM,
     INV_JOB_OWNED_UNIT, INV_JOB_RENTED_UNIT, INV_JOB_SOURCE_BATCH, INV_OWNERSHIP_RENTED,
 )
 
@@ -75,41 +78,47 @@ class _Found:
 
 def _find(code: str) -> _Found | None:
     """Return the label for an existing code, or None when nothing holds it."""
-    parsed = parse(code)
-    if parsed is not None and parsed[0] == PREFIX_CONTAINER:
-        c = db.session.query(InvContainer).filter_by(label_code=code).first()
-        return _Found(code, INV_JOB_CONTAINER, fields_for_container(c), container=c) if c else None
-    if parsed is not None and parsed[0] == PREFIX_ITEM:
-        item = db.session.query(SupplyItem).filter_by(barcode=code).first()
-        return _Found(code, INV_JOB_ITEM, fields_for_item(item)) if item else None
+    labelled = label_code(code)
+    if labelled is not None and labelled[0] in CONTAINER_PREFIXES:
+        c = db.session.query(InvContainer).filter_by(label_code=labelled).first()
+        return _Found(labelled, INV_JOB_CONTAINER, fields_for_container(c), container=c) if c else None
+    if labelled is not None and labelled[0] == PREFIX_ITEM:
+        item = (db.session.query(SupplyItem)
+                .filter((SupplyItem.label_code == labelled) | (SupplyItem.barcode == labelled))
+                .first())
+        return _Found(labelled, INV_JOB_ITEM, fields_for_item(item)) if item else None
+    code = labelled or code
     ident = db.session.query(InvUnitIdentifier).filter(
         InvUnitIdentifier.kind.in_((INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG)),
         InvUnitIdentifier.normalized_value == code,
         InvUnitIdentifier.retired_at.is_(None)).first()
     if ident is None:
-        # A manufacturer UPC on a count-only item has no I- prefix.
+        # A maker barcode on a count-only item.
         item = db.session.query(SupplyItem).filter_by(barcode=code).first()
         return _Found(code, INV_JOB_ITEM, fields_for_item(item)) if item else None
-    if ident:
-        unit = ident.unit
-        job_type = (INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED
-                    else INV_JOB_OWNED_UNIT)
-        return _Found(unit_number(unit) or code, job_type, fields_for_unit(unit),
-                      printed=True, unit=unit)
-    return None
+    unit = ident.unit
+    job_type = (INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED
+                else INV_JOB_OWNED_UNIT)
+    return _Found(unit_number(unit) or code, job_type, fields_for_unit(unit),
+                  printed=True, unit=unit)
 
 
 _BLANK = {"rows": [], "footer": None}
-_JOB_TYPE_BY_PREFIX = {PREFIX_UNIT: INV_JOB_OWNED_UNIT, PREFIX_CONTAINER: INV_JOB_CONTAINER,
-                       PREFIX_ITEM: INV_JOB_ITEM}
+# Unbound codes print on the stock their route already feeds; no route of their own.
+_JOB_TYPE_BY_PREFIX = {PREFIX_CONTAINER: INV_JOB_CONTAINER, PREFIX_PLACE: INV_JOB_CONTAINER,
+                       PREFIX_ITEM: INV_JOB_ITEM, PREFIX_ASSET: INV_JOB_OWNED_UNIT,
+                       PREFIX_EXPENDABLE: INV_JOB_OWNED_UNIT, PREFIX_RENTAL: INV_JOB_RENTED_UNIT}
 
 
 def _find_or_reserved(code: str) -> _Found | None:
-    """Like _find, but a reserved code with no record yet gets a blank label."""
+    """Like _find, but a printed code with no record yet gets a blank label."""
     found = _find(code)
-    if found is not None or not was_issued(code):
+    if found is not None:
         return found
-    return _Found(code, _JOB_TYPE_BY_PREFIX[parse(code)[0]], dict(_BLANK))
+    row = lookup(label_code(code))
+    if row is None or row.status != INV_CODE_UNASSIGNED:
+        return None
+    return _Found(row.code, _JOB_TYPE_BY_PREFIX[row.prefix], dict(_BLANK))
 
 
 def _spec_for(code: str) -> LabelSpec | None:
@@ -172,10 +181,15 @@ def labels():
 def new_labels():
     prefix = request.form.get("prefix")
     count = request.form.get("count", type=int) or 0
-    if prefix not in (PREFIX_CONTAINER, PREFIX_UNIT, PREFIX_ITEM) or not 1 <= count <= MAX_BATCH:
+    if prefix not in PREFIXES or not 1 <= count <= MAX_BATCH:
         flash(f"Choose what the label is for and 1 to {MAX_BATCH} labels.", "error")
         return redirect(url_for("inventory.labels"))
-    codes = allocate(prefix, count)
+    try:
+        codes = mint(prefix, count)
+    except InventoryError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return redirect(url_for("inventory.labels"))
     db.session.commit()
     return _batch_page([LabelSpec(c, (), None) for c in codes], _dpi())
 

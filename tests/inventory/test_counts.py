@@ -17,7 +17,7 @@ from app.inventory.shifts import start_shift
 from app.models import (
     InvContainer, InvCount, InvCountLine, InvDevice, InvMovement, InvStationItem, InvStock,
 )
-from tests.inventory.helpers import enrolled_client, make_container
+from tests.inventory.helpers import print_codes, enrolled_client, make_container
 
 ACTOR = Actor(user_id="test:invadmin")
 START = "/inv/scan/api/count/start"
@@ -34,7 +34,7 @@ def _rid():
 
 
 def test_first_count_is_blind_and_the_second_shows_expected(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     first = start_count(tote, ACTOR)
     assert count_payload(first)["blind"] is True
     submit_count(first, [CountLineIn(inv.pens.id, kept=20)], ACTOR)
@@ -44,13 +44,13 @@ def test_first_count_is_blind_and_the_second_shows_expected(inv):
 
 
 def test_an_unsubmitted_count_does_not_end_blindness(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     start_count(tote, ACTOR)
     assert count_payload(start_count(tote, ACTOR))["blind"] is True
 
 
 def test_discard_records_found_then_thrown_out(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     c = start_count(tote, ACTOR)
     submit_count(c, [CountLineIn(inv.pens.id, kept=20, discarded=5, discard_reason="DRIED_OUT")],
                  ACTOR)
@@ -64,7 +64,7 @@ def test_discard_records_found_then_thrown_out(inv):
 
 
 def test_adjusts_are_written_before_discards_across_lines(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     other = inv.pens.__class__(category_id=inv.category.id, item_name="Tape", unit="each")
     db.session.add(other)
     db.session.flush()
@@ -89,7 +89,7 @@ def _line(count, item):
 
 def _held_three(inv):
     from datetime import datetime
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     tape, glue = _tape(inv, tote, 4), _tape(inv, tote, 6, "Glue")
     add_stock(inv.pens, tote, 10, ACTOR)
     first = start_count(tote, ACTOR)
@@ -132,7 +132,7 @@ def test_everything_else_matches_lines_are_answered_and_dated(inv):
 
 
 def test_a_count_with_nothing_touched_is_refused(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     add_stock(inv.pens, tote, 4, ACTOR)
     first = start_count(tote, ACTOR)
     with pytest.raises(InventoryError, match="Count at least one item first."):
@@ -148,8 +148,8 @@ def test_blindness_stays_ended_after_a_partial_recount(inv):
 
 
 def test_stale_line_is_refused_and_applied_lines_stay(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
-    spare = make_container(inv, "C-0002", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
+    spare = make_container(inv, "C002", kind="BIN")
     tape = inv.pens.__class__(category_id=inv.category.id, item_name="Tape", unit="each")
     db.session.add(tape)
     db.session.flush()
@@ -167,7 +167,7 @@ def test_stale_line_is_refused_and_applied_lines_stay(inv):
 
 
 def test_serialized_items_negative_numbers_and_bad_reasons_are_refused(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     c = start_count(tote, ACTOR)
     with pytest.raises(InventoryError, match="own station"):
         submit_count(c, [CountLineIn(inv.laptop.id, kept=1)], ACTOR)
@@ -181,7 +181,7 @@ def test_serialized_items_negative_numbers_and_bad_reasons_are_refused(inv):
 
 
 def test_a_finished_count_cannot_be_submitted_again(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     c = start_count(tote, ACTOR)
     submit_count(c, [CountLineIn(inv.pens.id, kept=1)], ACTOR)
     with pytest.raises(InventoryError, match="finished"):
@@ -189,7 +189,7 @@ def test_a_finished_count_cannot_be_submitted_again(inv):
 
 
 def test_the_approximate_flag_is_stored_and_a_later_exact_count_clears_it(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     submit_count(start_count(tote, ACTOR),
                  [CountLineIn(inv.pens.id, kept=200, is_approximate=True)], ACTOR)
     assert InvCountLine.query.one().is_approximate is True
@@ -203,7 +203,7 @@ def test_usual_items_list_station_items_with_pack_size(inv):
     db.session.add(InvStationItem(station_code="COUNT", item_id=inv.pens.id, position=1))
     db.session.add(InvStationItem(station_code="COUNT", item_id=inv.laptop.id, position=2))
     db.session.flush()
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     usual = count_payload(start_count(tote, ACTOR))["usual"]
     assert usual == [{"item_id": inv.pens.id, "name": "Blue Pen", "pack_size": 12,
                       "prompt": "Count each one, or tap Packs of 12."}]
@@ -226,7 +226,7 @@ def test_count_prompt_is_short_without_a_real_pack_size(inv, size):
 
 @pytest.fixture
 def ct(client, inv):
-    home = make_container(inv, "C-0100", kind="LOCATION", name="Warehouse")
+    home = make_container(inv, "C034", kind="LOCATION", name="Warehouse")
     db.session.commit()
     device = enrolled_client(client, station_code="COUNT")
     device.home_container_id = home.id
@@ -245,10 +245,10 @@ def _submit(client, count_id, lines, rid=None):
 
 
 def test_start_answers_blind_with_no_expected_numbers_anywhere(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     add_stock(ct.pens, tote, 37, ACTOR)
     db.session.commit()
-    answer = _start(client, "C-0001")
+    answer = _start(client, "C001")
     assert answer["ok"] is True and answer["blind"] is True and answer["lines"] == []
     assert answer["held"] == [{"item_id": ct.pens.id, "name": "Blue Pen",
                                "pack_size": ct.pens.pack_size,
@@ -259,30 +259,30 @@ def test_start_answers_blind_with_no_expected_numbers_anywhere(client, ct):
 
 
 def test_second_count_start_shows_expected(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     submit_count(start_count(tote, ACTOR), [CountLineIn(ct.pens.id, kept=20)], ACTOR)
     db.session.commit()
-    answer = _start(client, "C-0001")
+    answer = _start(client, "C001")
     assert answer["blind"] is False and answer["lines"][0]["expected"] == 20
 
 
 def test_start_refuses_inactive_containers_units_and_unknown_codes(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     tote.is_active = False
     db.session.commit()
-    assert "inactive" in _start(client, "C-0001")["message"]
-    assert _start(client, "C-9999")["ok"] is False
+    assert "inactive" in _start(client, "C001")["message"]
+    assert _start(client, "C9RF")["ok"] is False
     before = InvCount.query.count()
     assert _start(client, "")["ok"] is False
     assert InvCount.query.count() == before
 
 
 def test_unused_container_label_returns_kinds_and_the_home_without_writing(client, ct):
-    labels.allocate("C", 1)  # C-0001 issued
+    print_codes("C001")
     before = InvContainer.query.count()
-    answer = _start(client, "C-0001")
+    answer = _start(client, "C001")
     assert answer["ok"] is True and answer["unused"] is True
-    assert answer["home"] == "C-0100 Warehouse"
+    assert answer["home"] == "C034 Warehouse"
     assert {k["name"] for k in answer["kinds"]} == {"Location", "Pallet", "Bin"}
     assert InvContainer.query.count() == before and InvCount.query.count() == 0
 
@@ -290,26 +290,25 @@ def test_unused_container_label_returns_kinds_and_the_home_without_writing(clien
 def test_unused_label_with_no_home_container_says_so(client, ct):
     InvDevice.query.one().home_container_id = None
     db.session.commit()
-    labels.allocate("C", 1)
-    assert _start(client, "C-0001")["home"] is None
+    print_codes("C001")
+    assert _start(client, "C001")["home"] is None
 
 
 def test_creating_the_container_then_starting_a_count(client, ct):
-    labels.allocate("C", 1)
+    print_codes("C001")
     kind = ct.kinds["BIN"]
     made = client.post("/inv/scan/api/container", json={
-        "client_request_id": _rid(), "label_code": "C-0001", "kind_id": kind.id}).get_json()
+        "client_request_id": _rid(), "label_code": "C001", "kind_id": kind.id}).get_json()
     assert made["ok"] is True
-    assert _start(client, "C-0001")["blind"] is True
-    assert InvContainer.query.filter_by(label_code="C-0001").one().parent.label_code == "C-0100"
+    assert _start(client, "C001")["blind"] is True
+    assert InvContainer.query.filter_by(label_code="C001").one().parent.label_code == "C034"
 
 
 def test_find_resolves_items_and_refuses_units_and_serialized(client, ct):
-    labels.allocate("I", 1)
-    ct.pens.barcode = "I-0001"
+    ct.pens.barcode = "Q001"
     ct.laptop.barcode = "999"
     db.session.commit()
-    ok = client.post(FIND, json={"code": "I-0001"}).get_json()
+    ok = client.post(FIND, json={"code": "Q001"}).get_json()
     assert ok["ok"] is True and ok["items"] == [
         {"id": ct.pens.id, "name": "Blue Pen", "pack_size": None,
          "prompt": "Count each one."}]
@@ -322,16 +321,16 @@ def test_find_resolves_items_and_refuses_units_and_serialized(client, ct):
 
 
 def test_find_during_a_count_refuses_a_container_scan(client, ct):
-    make_container(ct, "C-0001", kind="BIN")
+    make_container(ct, "C001", kind="BIN")
     db.session.commit()
-    answer = client.post(FIND, json={"code": "C-0001"}).get_json()
+    answer = client.post(FIND, json={"code": "C001"}).get_json()
     assert answer["ok"] is False and "count" in answer["message"].lower()
 
 
 def test_submit_applies_and_a_repeat_request_writes_once(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     db.session.commit()
-    count_id = _start(client, "C-0001")["count_id"]
+    count_id = _start(client, "C001")["count_id"]
     lines = [{"item_id": ct.pens.id, "kept": 20, "discarded": 5, "discard_reason": "BROKEN"}]
     first = _submit(client, count_id, lines, rid="same")
     again = _submit(client, count_id, lines, rid="same")
@@ -342,10 +341,10 @@ def test_submit_applies_and_a_repeat_request_writes_once(client, ct):
 
 
 def test_submit_saves_the_touched_line_and_leaves_the_rest(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     add_stock(ct.pens, tote, 4, ACTOR)
     db.session.commit()
-    count_id = _start(client, "C-0001")["count_id"]
+    count_id = _start(client, "C001")["count_id"]
     empty = _submit(client, count_id, [])
     assert empty["ok"] is False and empty["message"] == "Count at least one item first."
     assert InvCount.query.one().submitted_at is None
@@ -358,11 +357,11 @@ def test_submit_saves_the_touched_line_and_leaves_the_rest(client, ct):
 
 
 def test_submit_reports_stale_by_name(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
-    spare = make_container(ct, "C-0002", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
+    spare = make_container(ct, "C002", kind="BIN")
     add_stock(ct.pens, spare, 5, ACTOR)
     db.session.commit()
-    count_id = _start(client, "C-0001")["count_id"]
+    count_id = _start(client, "C001")["count_id"]
     move_stock(ct.pens, spare, tote, 1, ACTOR)
     db.session.commit()
     answer = _submit(client, count_id, [{"item_id": ct.pens.id, "kept": 9}])
@@ -371,9 +370,9 @@ def test_submit_reports_stale_by_name(client, ct):
 
 
 def test_another_device_cannot_submit_this_count(client, ct):
-    make_container(ct, "C-0001", kind="BIN")
+    make_container(ct, "C001", kind="BIN")
     db.session.commit()
-    count_id = _start(client, "C-0001")["count_id"]
+    count_id = _start(client, "C001")["count_id"]
     from app.inventory.devices import enroll_device
     other, _ = enroll_device("Scanner 2", "test:invadmin", station_code="COUNT")
     db.session.get(InvCount, count_id).device_id = other.id
@@ -384,9 +383,9 @@ def test_another_device_cannot_submit_this_count(client, ct):
 
 def test_the_same_user_in_a_browser_cannot_submit_a_scanner_count(app, client, ct):
     from tests.inventory.helpers import login
-    make_container(ct, "C-0001", kind="BIN")
+    make_container(ct, "C001", kind="BIN")
     db.session.commit()
-    count_id = _start(client, "C-0001")["count_id"]
+    count_id = _start(client, "C001")["count_id"]
     assert db.session.get(InvCount, count_id).user_id == "test:operator"
     browser = app.test_client()
     login(browser, "test:operator")
@@ -397,11 +396,11 @@ def test_the_same_user_in_a_browser_cannot_submit_a_scanner_count(app, client, c
 
 
 def test_submit_needs_a_name_first(client, inv):
-    make_container(inv, "C-0001", kind="BIN")
+    make_container(inv, "C001", kind="BIN")
     db.session.commit()
     device = enrolled_client(client, station_code="COUNT")
     answer = client.post(START, json={"client_request_id": _rid(),
-                                      "container_code": "C-0001"}).get_json()
+                                      "container_code": "C001"}).get_json()
     assert answer["ok"] is False and answer.get("need_name") is True
     assert device.station_code == "COUNT"
 
@@ -424,15 +423,15 @@ def test_a_signed_in_operator_may_use_the_station(client, inv):
     from tests.inventory.helpers import login
     login(client, "test:operator")
     assert client.get("/inv/scan/count").status_code == 200
-    make_container(inv, "C-0001", kind="BIN")
+    make_container(inv, "C001", kind="BIN")
     db.session.commit()
-    assert _start(client, "C-0001")["ok"] is True
+    assert _start(client, "C001")["ok"] is True
 
 
 def test_a_second_submit_of_a_finished_count_is_refused_marked_and_writes_nothing(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     db.session.commit()
-    count_id = _start(client, "C-0001")["count_id"]
+    count_id = _start(client, "C001")["count_id"]
     assert _submit(client, count_id, [{"item_id": ct.pens.id, "kept": 5}])["ok"] is True
     moves = InvMovement.query.count()
     again = _submit(client, count_id, [{"item_id": ct.pens.id, "kept": 9}])
@@ -441,15 +440,15 @@ def test_a_second_submit_of_a_finished_count_is_refused_marked_and_writes_nothin
 
 
 def test_other_refusals_are_not_marked_finished(client, ct):
-    make_container(ct, "C-0001", kind="BIN")
+    make_container(ct, "C001", kind="BIN")
     db.session.commit()
-    count_id = _start(client, "C-0001")["count_id"]
+    count_id = _start(client, "C001")["count_id"]
     answer = _submit(client, count_id, [{"item_id": ct.pens.id, "kept": -1}])
     assert answer["ok"] is False and "finished" not in answer
 
 
 def test_a_quantity_above_the_limit_is_refused(inv):
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     c = start_count(tote, ACTOR)
     with pytest.raises(InventoryError, match="too large"):
         submit_count(c, [CountLineIn(inv.pens.id, kept=100001)], ACTOR)
@@ -461,20 +460,20 @@ def test_a_quantity_above_the_limit_is_refused(inv):
 
 
 def test_the_count_start_answer_carries_each_held_items_pack_size(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     ct.pens.pack_size = 12
     add_stock(ct.pens, tote, 24, ACTOR)
     db.session.commit()
-    answer = _start(client, "C-0001")
+    answer = _start(client, "C001")
     assert answer["held"][0]["pack_size"] == 12
 
 
 def test_count_routes_refuse_a_device_on_another_station(client, ct):
-    make_container(ct, "C-0001", kind="BIN")
+    make_container(ct, "C001", kind="BIN")
     device = InvDevice.query.one()
     device.station_code = "RECEIVE"
     db.session.commit()
-    assert _start(client, "C-0001")["ok"] is False
+    assert _start(client, "C001")["ok"] is False
     assert client.post(FIND, json={"q": "pen"}).get_json()["ok"] is False
     assert client.post(SUBMIT, json={"client_request_id": _rid(), "count_id": 1,
                                      "lines": []}).get_json()["ok"] is False
@@ -482,7 +481,7 @@ def test_count_routes_refuse_a_device_on_another_station(client, ct):
     assert InvCount.query.count() == 0
     device.station_code = "LOOKUP"
     db.session.commit()
-    assert _start(client, "C-0001")["ok"] is True
+    assert _start(client, "C001")["ok"] is True
 
 
 def test_keepalive_extends_the_open_shift(client, ct):
@@ -498,7 +497,7 @@ def test_keepalive_extends_the_open_shift(client, ct):
 
 def test_the_second_count_dates_each_line_in_local_time(inv):
     from datetime import datetime
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     first = start_count(tote, ACTOR)
     submit_count(first, [CountLineIn(inv.pens.id, kept=20)], ACTOR)
     first.submitted_at = datetime(2026, 11, 8, 2, 23)  # 9:23 PM on Nov 7 in New York
@@ -509,8 +508,8 @@ def test_the_second_count_dates_each_line_in_local_time(inv):
 
 def test_a_stale_line_keeps_the_earlier_date(inv):
     from datetime import datetime
-    tote = make_container(inv, "C-0001", kind="BIN")
-    spare = make_container(inv, "C-0002", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
+    spare = make_container(inv, "C002", kind="BIN")
     add_stock(inv.pens, spare, 9, ACTOR)
     old = start_count(tote, ACTOR)
     submit_count(old, [CountLineIn(inv.pens.id, kept=5)], ACTOR)
@@ -530,7 +529,7 @@ def test_a_second_count_payload_compiles_for_postgres(inv):
     import re
     from sqlalchemy import event
     from sqlalchemy.dialects import postgresql
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     submit_count(start_count(tote, ACTOR), [CountLineIn(inv.pens.id, kept=5)], ACTOR)
     second = start_count(tote, ACTOR)
     compiled = []
@@ -550,7 +549,7 @@ def test_a_second_count_payload_compiles_for_postgres(inv):
 
 def test_the_date_comes_from_the_latest_submitted_count_with_that_item(inv):
     from datetime import datetime
-    tote = make_container(inv, "C-0001", kind="BIN")
+    tote = make_container(inv, "C001", kind="BIN")
     old = start_count(tote, ACTOR)
     submit_count(old, [CountLineIn(inv.pens.id, kept=5)], ACTOR)
     old.submitted_at = datetime(2026, 11, 1, 15, 5)
@@ -564,10 +563,10 @@ def test_the_date_comes_from_the_latest_submitted_count_with_that_item(inv):
 
 
 def test_a_blind_payload_carries_no_expected_number_and_no_date(client, ct):
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     add_stock(ct.pens, tote, 37, ACTOR)
     db.session.commit()
-    answer = _start(client, "C-0001")
+    answer = _start(client, "C001")
     assert answer["blind"] is True
     body = json.dumps(answer)
     assert "expected" not in body and "last_counted" not in body
@@ -592,7 +591,7 @@ def test_browse_lists_categories_with_countable_items_only(client, ct):
 
 def test_browse_lists_a_categorys_active_items_by_name_without_quantities(client, ct):
     from app.models import SupplyItem
-    tote = make_container(ct, "C-0001", kind="BIN")
+    tote = make_container(ct, "C001", kind="BIN")
     ct.pens.pack_size = 12
     add_stock(ct.pens, tote, 37, ACTOR)
     db.session.add_all([
@@ -645,7 +644,7 @@ STATIC = os.path.join(os.path.dirname(__file__), "..", "..", "app", "static", "i
 FLOW_SCRIPT = r"""
 const assert = require('assert');
 const c = require(process.env.COUNT_JS);
-const st = c.createCount({count_id: 7, code: 'C-0001', name: '', blind: true,
+const st = c.createCount({count_id: 7, code: 'C001', name: '', blind: true,
   held: [{item_id: 1, name: 'Pens'}, {item_id: 2, name: 'Tape'}], lines: [], usual: []});
 assert.deepEqual(st.untouched().map((h) => h.name), ['Pens', 'Tape']);
 st.setLine({id: 1, name: 'Pens'}, 20, false);
@@ -670,7 +669,7 @@ console.log('flow ok');
 REST_SCRIPT = r"""
 const assert = require('assert');
 const c = require(process.env.COUNT_JS);
-const st = c.createCount({count_id: 1, code: 'C-1', blind: false,
+const st = c.createCount({count_id: 1, code: 'C001', blind: false,
   held: [{item_id: 1, name: 'Pens'}, {item_id: 2, name: 'Tape'}, {item_id: 3, name: 'Glue'}],
   lines: [{item_id: 1, expected: 20}, {item_id: 2, expected: 5}, {item_id: 3, expected: 9}]});
 assert.equal(st.canMatchRest(), true);
@@ -680,7 +679,7 @@ assert.equal(st.canMatchRest(), false, 'nothing is left to confirm');
 assert.deepEqual(st.payload().map((l) => [l.item_id, l.kept]), [[1, 18], [2, 5], [3, 9]]);
 st.markNone(3);   // an answered line can be changed afterwards
 assert.equal(st.line(3).kept, 0);
-const blind = c.createCount({count_id: 2, code: 'C-2', blind: true,
+const blind = c.createCount({count_id: 2, code: 'C002', blind: true,
   held: [{item_id: 1, name: 'Pens'}], lines: []});
 assert.equal(blind.canMatchRest(), false, 'a blind count has no expected numbers');
 console.log('rest ok');
@@ -707,7 +706,8 @@ function find(n, label) { return all(n, []).find((x) => x.tag === 'button' && x.
 const panel = new Node('div');
 globalThis.document = {
   currentScript: {dataset: {startUrl: '/start', submitUrl: '/submit', findUrl: '/find',
-                            containerUrl: '/container'}},
+                            containerUrl: '/container',
+                            labelAlphabet: '0123456789ABCDEFGHJKMNPQRSTVWXYZ', labelLength: '4', containerPrefixes: 'CP'}},
   getElementById: (id) => id === 'panel' ? panel : new Node('input'),
   createElement: (t) => new Node(t)
 };
@@ -726,11 +726,12 @@ globalThis.InvScan = {
   requestId: (() => { let n = 0; return () => 'rid-' + (++n); })(),
   feedback() {}, showMessage: (t) => messages.push(t),
   numberPad: (opts, cb) => { padCb = cb; },
+  labelCode: require(process.env.SCAN_JS).labelCode,
   askText: (l, cb) => cb(null),
   choose: (opts, pick) => { panel.textContent = ''; },
   read: (path, body) => {
     reads.push([path, body]);
-    if (body.code === 'I-1') {
+    if (body.code === 'Q001') {
       return Promise.resolve({ok: true, items: [{id: 1, name: 'Pens', pack_size: null}]});
     }
     return Promise.resolve({ok: false, message: 'nope'});
@@ -741,15 +742,15 @@ globalThis.confirm = () => globalThis.confirmAnswer;
 globalThis.confirmAnswer = true;
 require(process.env.COUNT_JS);
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const startAnswer = {ok: true, count_id: 5, code: 'C-0001', name: '', blind: true,
+const startAnswer = {ok: true, count_id: 5, code: 'C001', name: '', blind: true,
   held: [{item_id: 1, name: 'Pens', pack_size: 12}], lines: [], usual: []};
 """
 
 REST_PAGE_SCRIPT = PAGE_PRELUDE + r"""
 (async () => {
-  const started = onScan('C-0001');
+  const started = onScan('C001');
   await tick();
-  writes[0].resolve({ok: true, count_id: 5, code: 'C-0001', name: '', blind: false,
+  writes[0].resolve({ok: true, count_id: 5, code: 'C001', name: '', blind: false,
     held: [{item_id: 1, name: 'Pens'}, {item_id: 2, name: 'Tape'}], usual: [],
     lines: [{item_id: 1, expected: 20}, {item_id: 2, expected: 5}]});
   await started;
@@ -769,17 +770,17 @@ REST_PAGE_SCRIPT = PAGE_PRELUDE + r"""
 
 PAGE_SCRIPT = PAGE_PRELUDE + r"""
 (async () => {
-  const first = onScan('C-0001');
+  const first = onScan('C001');
   await tick();
   assert.equal(writes.length, 1);
-  writes[0].resolve({ok: true, count_id: 5, code: 'C-0001', name: '', blind: true,
+  writes[0].resolve({ok: true, count_id: 5, code: 'C001', name: '', blind: true,
     held: [{item_id: 1, name: 'Pens'}, {item_id: 2, name: 'Tape'}], lines: [], usual: []});
   assert.equal((await first).ok, true, 'a started count finished something');
   assert.equal(leaveHold(), false, 'no unsent lines yet');
 
   // Recounting one item twice in a row: neither item scan reports ok, so the repeat guard stays empty.
   for (let i = 0; i < 2; i++) {
-    const r = await onScan('I-1');
+    const r = await onScan('Q001');
     assert.equal(r.ok, false);
     padCb({quantity: 10 + i, about: false});
   }
@@ -793,7 +794,7 @@ PAGE_SCRIPT = PAGE_PRELUDE + r"""
   await tick();
   assert.equal(writes.length, 2);
   const rid = writes[1].rid;
-  const during = onScan('I-1');
+  const during = onScan('Q001');
   find(panel, 'Submit count (1 line)').handlers.click();
   await tick();
   assert.equal(writes.length, 2, 'a second tap does not send a second submit');
@@ -817,13 +818,13 @@ FINISHED_SCRIPT = PAGE_PRELUDE + r"""
   // A held item's Count button opens the pad with that item's real pack size.
   let pad = null;
   globalThis.InvScan.numberPad = (opts, cb) => { pad = opts; };
-  const started = onScan('C-0001');
+  const started = onScan('C001');
   await tick();
   writes[0].resolve(startAnswer);
   await started;
   find(panel, 'Count').handlers.click();
   assert.equal(pad.packSize, 12);
-  assert.deepEqual(pad.lines, ['Pens', 'Current Loc: C-0001'],
+  assert.deepEqual(pad.lines, ['Pens', 'Current Loc: C001'],
     'the pad names the item and where it is, as Pick and Move do');
   assert.equal(messages[messages.length - 1], 'Count each one.');
   assert.equal(all(panel, []).filter((x) => x.className === 'cnt-head').length, 1,
@@ -841,7 +842,7 @@ FINISHED_SCRIPT = PAGE_PRELUDE + r"""
     'This count was already saved. Scan where you are counting to count again.');
   assert.ok(texts(panel).includes('Count: scan where you are counting to start.'));
   assert.equal(leaveHold(), false);
-  const next = onScan('C-0002');
+  const next = onScan('C002');
   await tick();
   assert.equal(writes[2].path, '/start', 'a container scan starts a new count');
   writes[2].resolve(startAnswer);
@@ -866,12 +867,12 @@ FINISHED_SCRIPT = PAGE_PRELUDE + r"""
 
 BROWSE_SCRIPT = PAGE_PRELUDE + r"""
 (async () => {
-  const started = onScan('C-0001');
+  const started = onScan('C001');
   await tick();
   writes[0].resolve(startAnswer);
   await started;
   const heads = () => texts(panel);
-  assert.ok(heads().includes('First count: C-0001'), 'blind header names the job');
+  assert.ok(heads().includes('First count: C001'), 'blind header names the job');
   assert.ok(find(panel, 'Browse') && find(panel, 'Search'));
 
   const chosen = [];
@@ -913,10 +914,10 @@ BROWSE_SCRIPT = PAGE_PRELUDE + r"""
 HEADER_SCRIPT = r"""
 const assert = require('assert');
 const c = require(process.env.COUNT_JS);
-assert.equal(c.headTitle({blind: true, code: 'C-0010', name: 'SupplyOps Pallet 1'}),
-  'First count: C-0010 SupplyOps Pallet 1');
-assert.equal(c.headTitle({blind: false, code: 'C-0010', name: ''}), 'Recount: C-0010');
-const st = c.createCount({count_id: 1, code: 'C-1', blind: false,
+assert.equal(c.headTitle({blind: true, code: 'C00A', name: 'SupplyOps Pallet 1'}),
+  'First count: C00A SupplyOps Pallet 1');
+assert.equal(c.headTitle({blind: false, code: 'C00A', name: ''}), 'Recount: C00A');
+const st = c.createCount({count_id: 1, code: 'C001', blind: false,
   held: [{item_id: 1, name: 'Pens'}], lines: [{item_id: 1, expected: 20, last_counted: 'Nov 7, 9:23 PM'}]});
 assert.equal(c.heldNote(st.expectedFor(1), st.lastCountedFor(1)), '20 on Nov 7, 9:23 PM');
 assert.equal(c.heldNote(20, null), '20');
@@ -963,38 +964,38 @@ const counted = async (code, id) => {   // opens a count on `code` and counts on
   const s = onScan(code); await tick();
   writes[writes.length - 1].resolve({...startAnswer, count_id: id, code});
   await s;
-  await onScan('I-1'); padCb({quantity: 3, about: false});
+  await onScan('Q001'); padCb({quantity: 3, about: false});
 };
 """
 
 SWITCH_SCRIPT = PAGE_PRELUDE + SWITCH_HEAD + r"""
 (async () => {
-  const opened = onScan('C-0001'); await tick();
-  writes[0].resolve({...startAnswer, count_id: 5, code: 'C-0001'});
+  const opened = onScan('C001'); await tick();
+  writes[0].resolve({...startAnswer, count_id: 5, code: 'C001'});
   await opened;
-  const empty = onScan('C-0002'); await tick();
+  const empty = onScan('C002'); await tick();
   assert.equal(writes.length, 2);
   assert.equal(writes[1].path, '/start');
-  assert.equal(writes[1].body.container_code, 'C-0002');
+  assert.equal(writes[1].body.container_code, 'C002');
   assert.equal(chose, null, 'an empty count is dropped without asking');
-  writes[1].resolve({...startAnswer, count_id: 6, code: 'C-0002'});
+  writes[1].resolve({...startAnswer, count_id: 6, code: 'C002'});
   await empty;
-  await onScan('I-1'); padCb({quantity: 3, about: false});
+  await onScan('Q001'); padCb({quantity: 3, about: false});
 
   const before = writes.length;
-  assert.equal((await onScan('C-0002')).ok, false);
+  assert.equal((await onScan('C002')).ok, false);
   assert.equal(writes.length, before);
-  assert.equal(messages[messages.length - 1], 'You are counting C-0002 now.');
+  assert.equal(messages[messages.length - 1], 'You are counting C002 now.');
 
-  assert.equal((await onScan('C-0003')).ok, false);
+  assert.equal((await onScan('C003')).ok, false);
   assert.equal(writes.length, before);
-  assert.deepEqual(chose.labels, ['Save and start C-0003', 'Keep counting C-0002']);
-  assert.equal(chose.note, 'Save this count of C-0002 and start C-0003?');
+  assert.deepEqual(chose.labels, ['Save and start C003', 'Keep counting C002']);
+  assert.equal(chose.note, 'Save this count of C002 and start C003?');
   chose.pick('stay');
   assert.equal(writes.length, before);
-  assert.ok(texts(panel).includes('First count: C-0002'));
+  assert.ok(texts(panel).includes('First count: C002'));
 
-  await onScan('C-0003');
+  await onScan('C003');
   chose.pick('go'); await tick();
   assert.equal(writes[before].path, '/submit');
   assert.equal(writes[before].body.count_id, 6);
@@ -1002,15 +1003,15 @@ SWITCH_SCRIPT = PAGE_PRELUDE + SWITCH_HEAD + r"""
   writes[before].resolve({ok: true, applied: 1, stale: []});
   await tick();
   assert.equal(writes[before + 1].path, '/start');
-  assert.equal(writes[before + 1].body.container_code, 'C-0003');
+  assert.equal(writes[before + 1].body.container_code, 'C003');
   assert.equal(globalThis.offered, undefined, 'the undo waits for the start');
-  writes[before + 1].resolve({...startAnswer, count_id: 7, code: 'C-0003'});
+  writes[before + 1].resolve({...startAnswer, count_id: 7, code: 'C003'});
   await tick(); await tick();
   assert.equal(globalThis.offered.kind, 'count');
-  assert.equal(globalThis.offered.name, 'C-0002');
-  assert.ok(texts(panel).includes('First count: C-0003'));
+  assert.equal(globalThis.offered.name, 'C002');
+  assert.ok(texts(panel).includes('First count: C003'));
   globalThis.offered.onUndone();
-  assert.ok(texts(panel).includes('First count: C-0003'));
+  assert.ok(texts(panel).includes('First count: C003'));
   console.log('switch ok');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -1018,8 +1019,8 @@ SWITCH_SCRIPT = PAGE_PRELUDE + SWITCH_HEAD + r"""
 
 SWITCH_STALE_SCRIPT = PAGE_PRELUDE + SWITCH_HEAD + r"""
 (async () => {
-  await counted('C-0002', 6);
-  await onScan('C-0003');
+  await counted('C002', 6);
+  await onScan('C003');
   chose.pick('go'); await tick();
   const n = writes.length;
   writes[n - 1].resolve({ok: true, applied: 0, stale: ['Pens']});
@@ -1027,22 +1028,22 @@ SWITCH_STALE_SCRIPT = PAGE_PRELUDE + SWITCH_HEAD + r"""
   assert.equal(writes.length, n, 'a stale save starts nothing');
   const last = messages[messages.length - 1];
   assert.ok(last.indexOf('Pens changed while you counted. Count it again.') >= 0);
-  assert.ok(last.indexOf('Scan C-0003 again to start it.') >= 0);
-  assert.equal(globalThis.offered.name, 'C-0002');
+  assert.ok(last.indexOf('Scan C003 again to start it.') >= 0);
+  assert.equal(globalThis.offered.name, 'C002');
 
   globalThis.offered = undefined;
-  await counted('C-0004', 8);
-  await onScan('C-0005');
+  await counted('C004', 8);
+  await onScan('C005');
   chose.pick('go'); await tick();
   const m = writes.length;
   writes[m - 1].resolve({ok: true, applied: 1, stale: []});
   await tick();
-  writes[m].resolve({ok: true, unused: true, code: 'C-0005', home: 'C-0100 Warehouse',
+  writes[m].resolve({ok: true, unused: true, code: 'C005', home: 'C034 Warehouse',
     kinds: [{id: 2, name: 'Pallet'}]});
   await tick(); await tick();
   assert.deepEqual(chose.labels, ['Pallet']);
-  assert.ok(chose.note.startsWith('C-0005 is a new label. Pick what it is.'));
-  assert.equal(globalThis.offered.name, 'C-0004');
+  assert.ok(chose.note.startsWith('C005 is a new label. Pick what it is.'));
+  assert.equal(globalThis.offered.name, 'C004');
   console.log('switch stale ok');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -1054,7 +1055,8 @@ def _node(tmp_path, script, name):
     path.write_text(script)
     return subprocess.run(
         ["node", str(path)], capture_output=True, text=True,
-        env={**os.environ, "COUNT_JS": os.path.abspath(os.path.join(STATIC, "station_count.js"))})
+        env={**os.environ, "COUNT_JS": os.path.abspath(os.path.join(STATIC, "station_count.js")),
+             "SCAN_JS": os.path.abspath(os.path.join(STATIC, "scan.js"))})
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

@@ -22,9 +22,9 @@ def _removed(alloc, label, words="Gone TVs"):
 def test_short_count_and_needs_a_lead(alloc):
     a = supply_line(alloc, alloc.alpha, 4, approved=2)
     b = supply_line(alloc, alloc.alpha, 4)
-    make_allocation(make_asset(alloc.tv, "U-0001"), a)
-    make_allocation(make_asset(alloc.tv, "U-0002"), b)
-    _removed(alloc, "U-0003")
+    make_allocation(make_asset(alloc.tv, "A001"), a)
+    make_allocation(make_asset(alloc.tv, "A002"), b)
+    _removed(alloc, "A003")
     by_id = {l.work_line_id: l for l in _lines(alloc)}
     assert short_count(by_id[a.id]) == 1
     assert short_count(by_id[b.id]) == 3
@@ -36,8 +36,8 @@ def test_short_count_and_needs_a_lead(alloc):
 def test_filter_lines_default_is_still_short(alloc):
     full = supply_line(alloc, alloc.alpha, 1, notes="full one")
     short = supply_line(alloc, alloc.alpha, 2)
-    make_allocation(make_asset(alloc.tv, "U-0001"), full)
-    _removed(alloc, "U-0002")
+    make_allocation(make_asset(alloc.tv, "A001"), full)
+    _removed(alloc, "A002")
     lines = _lines(alloc)
     ids = lambda got: {l.work_line_id for l in got}
     assert full.id not in ids(filter_lines(lines, None, "short"))
@@ -53,9 +53,9 @@ def test_group_by_department_subtotals(alloc):
     supply_line(alloc, alloc.beta, 1)
     first = supply_line(alloc, alloc.alpha, 4)
     second = supply_line(alloc, alloc.alpha, 2)
-    make_allocation(make_asset(alloc.tv, "U-0001"), first)
-    make_allocation(make_asset(alloc.tv, "U-0002"), second)
-    make_allocation(make_asset(alloc.tv, "U-0003"), second)
+    make_allocation(make_asset(alloc.tv, "A001"), first)
+    make_allocation(make_asset(alloc.tv, "A002"), second)
+    make_allocation(make_asset(alloc.tv, "A003"), second)
     groups = group_by_department(_lines(alloc))
     assert [g.name for g in groups] == ["Alpha Team", "Beta Team"]
     alpha = groups[0]
@@ -65,7 +65,7 @@ def test_group_by_department_subtotals(alloc):
 
 def test_group_counts_removed_rows_apart(alloc):
     supply_line(alloc, alloc.alpha, 2)
-    row = make_allocation(make_asset(alloc.tv, "U-0001"),
+    row = make_allocation(make_asset(alloc.tv, "A001"),
                           supply_line(alloc, alloc.alpha, 1, item=alloc.printer), "Gone TVs")
     row.work_line_id = None
     [alpha] = group_by_department(_lines(alloc))
@@ -82,16 +82,16 @@ def test_short_order():
 
 def test_asset_choices_group_open_lines_with_room(alloc):
     full = supply_line(alloc, alloc.beta, 1, notes="beta full")
-    make_allocation(make_asset(alloc.tv, "U-0001"), full)
+    make_allocation(make_asset(alloc.tv, "A001"), full)
     room = supply_line(alloc, alloc.alpha, 4, notes="4 TVs, we don't care which")
-    make_allocation(make_asset(alloc.tv, "U-0002"), room)
+    make_allocation(make_asset(alloc.tv, "A002"), room)
     long = supply_line(alloc, alloc.alpha, 2, notes="x" * 41)
     exact = supply_line(alloc, alloc.alpha, 2, notes="y" * 40)
     bare = supply_line(alloc, alloc.alpha, 1)
     rejected = supply_line(alloc, alloc.alpha, 2, line_status="REJECTED", notes="no thanks")
-    make_allocation(make_asset(alloc.tv, "U-0003"), rejected)
+    make_allocation(make_asset(alloc.tv, "A003"), rejected)
     beta_room = supply_line(alloc, alloc.beta, 2, notes="beta open")
-    _removed(alloc, "U-0004")
+    _removed(alloc, "A004")
     lines = _lines(alloc)
     groups = asset_choices(lines, None)
     assert [g.department for g in groups] == ["Alpha Team", "Beta Team"]

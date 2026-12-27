@@ -15,7 +15,7 @@ from app.models import (
     InvStock, InvUnit, InvUnitIdentifier, SupplyItem,
 )
 from app.models.constants import INV_JOB_OWNED_UNIT
-from tests.inventory.helpers import enrolled_client, make_container
+from tests.inventory.helpers import print_codes, enrolled_client, make_container
 
 RECEIVE = "/inv/scan/api/receive"
 _n = [0]
@@ -76,10 +76,11 @@ def test_a_sign_in_card_is_refused_as_a_tag_or_a_serial(client, rc):
 
 def test_skipping_the_tag_generates_a_u_number(client, rc):
     r = _post(client, rc, serial="S1")
-    assert r["code"] == "U-00001"
+    assert r["code"][0] == "A" and len(r["code"]) == 4
     kinds = {i.kind for i in db.session.get(InvUnit, r["unit_id"]).identifiers}
     assert kinds == {"FESTOPS_LABEL", "SERIAL"}
-    assert _post(client, rc)["code"] == "U-00002"
+    second = _post(client, rc)["code"]
+    assert second[0] == "A" and second != r["code"]
 
 
 def test_a_received_unit_is_reported_and_nothing_is_created(client, rc):
@@ -198,7 +199,7 @@ def test_undo_retires_the_unit_and_the_number_is_not_reused(client, rc):
     assert unit.condition == "RETIRED"
     assert all(i.retired_at for i in unit.identifiers)
     assert InvMovement.query.filter_by(unit_id=a["unit_id"]).count() == 1
-    assert _post(client, rc, serial="S2")["code"] == "U-00002"
+    assert _post(client, rc, serial="S2")["code"] != a["code"]
 
 
 def test_undo_after_the_label_was_collected_says_to_throw_it_away(client, rc):
@@ -265,7 +266,9 @@ def test_check_tag_accepts_a_free_printable_tag_and_creates_nothing(client, rc):
 def test_check_tag_refuses_unprintable_label_shaped_and_held_tags(client, rc):
     assert client.post(CHECK, json={"tag": "T" * 21}).get_json()["message"] == \
         "This asset tag cannot be printed as a barcode."
-    shaped = client.post(CHECK, json={"tag": "U-00001"}).get_json()
+    print_codes("A001")
+    db.session.commit()
+    shaped = client.post(CHECK, json={"tag": "A001"}).get_json()
     assert shaped["ok"] is False and "tap Skip" in shaped["message"]
     first = _post(client, rc, tag="FEST00001")
     held = client.post(CHECK, json={"tag": "fest00001"}).get_json()
@@ -275,13 +278,15 @@ def test_check_tag_refuses_unprintable_label_shaped_and_held_tags(client, rc):
 
 
 def test_receive_and_check_tag_agree_on_a_label_shaped_tag(client, rc):
-    check = client.post(CHECK, json={"tag": "U-00001"}).get_json()
-    assert _post(client, rc, tag="U-00001")["message"] == check["message"]
+    print_codes("A001")
+    db.session.commit()
+    check = client.post(CHECK, json={"tag": "A001"}).get_json()
+    assert _post(client, rc, tag="A001")["message"] == check["message"]
 
 
 RECEIVE_ROUTES = [
     (RECEIVE + "/items", {"q": ""}),
-    (RECEIVE + "/location", {"code": "C-0001"}),
+    (RECEIVE + "/location", {"code": "C001"}),
     (CHECK, {"tag": "FEST00001"}),
     (RECEIVE, {"client_request_id": "g-1", "item_id": 1, "tag": "FEST00001"}),
     (RECEIVE + "/undo", {"client_request_id": "g-2", "unit_id": 1}),
@@ -360,27 +365,27 @@ def test_a_receive_without_a_name_is_refused(client, inv):
 
 
 def test_an_active_container_sets_the_location(client, rc):
-    c = make_container(rc, "C-0001")
+    c = make_container(rc, "C001")
     db.session.commit()
-    r = _post(client, rc, tag="FEST00001", container_code="c-0001")
+    r = _post(client, rc, tag="FEST00001", container_code="c001")
     assert db.session.get(InvUnit, r["unit_id"]).current_container_id == c.id
 
 
 def test_a_location_that_is_not_an_active_container_is_refused(client, rc):
-    make_container(rc, "C-0001").is_active = False
+    make_container(rc, "C001").is_active = False
     db.session.commit()
     first = _post(client, rc, tag="FEST00001")
-    assert _post(client, rc, tag="FEST00002", container_code="C-0001")["ok"] is False
+    assert _post(client, rc, tag="FEST00002", container_code="C001")["ok"] is False
     assert _post(client, rc, tag="FEST00003", container_code="FEST00001")["ok"] is False
     assert _post(client, rc, tag="FEST00004", container_code="nothing")["ok"] is False
     assert InvUnit.query.count() == 1 and first["ok"]
 
 
 def test_the_location_check_answers_for_setup(client, rc):
-    make_container(rc, "C-0001", name="Dock")
+    make_container(rc, "C001", name="Dock")
     db.session.commit()
-    ok = client.post(RECEIVE + "/location", json={"code": "C-0001"}).get_json()
-    assert ok["ok"] is True and ok["code"] == "C-0001"
+    ok = client.post(RECEIVE + "/location", json={"code": "C001"}).get_json()
+    assert ok["ok"] is True and ok["code"] == "C001"
     bad = client.post(RECEIVE + "/location", json={"code": "zzz"}).get_json()
     assert bad["ok"] is False
 
@@ -518,10 +523,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
   const during = onScan('T2');
   await tick();
   assert.equal(writes.length, 1, 'a scan during the submit makes no second submit');
-  writes[0].resolve({ok: true, unit_id: 1, code: 'U-00001', station_seen: true, waiting: 0});
+  writes[0].resolve({ok: true, unit_id: 1, code: 'A001', station_seen: true, waiting: 0});
   await during;
   assert.equal(writes.length, 1);
-  assert.deepEqual(subjects[subjects.length - 1], {unitId: 1, label: 'U-00001'}, 'Flag offers the unit just received');
+  assert.deepEqual(subjects[subjects.length - 1], {unitId: 1, label: 'A001'}, 'Flag offers the unit just received');
   assert.ok(texts(panel).includes('Asset tag: T2 ✓'), 'the scan is held for the next unit');
   assert.ok(reads.some((x) => x[0] === '/check' && x[1].tag === 'T2'));
   find(panel, 'Change setup').handlers.click();

@@ -109,23 +109,23 @@ def test_a_route_to_a_small_printer_refuses_to_print(alloc, inv, sheet_route):
         print_kickoff_labels(alloc.event, ADMIN)
 
 
-TOTE_FIELDS = {"department": "Alpha Team", "pickup": TUESDAY, "tote_code": "C-0050",
+TOTE_FIELDS = {"department": "Alpha Team", "pickup": TUESDAY, "tote_code": "C01J",
                "public_id": "TST27-ALPHA-SUP-1", "printer_rooms": []}
 
 
 def test_tote_zpl_has_two_qrs_and_a_rotated_top_half():
-    zpl = render_tote("C-0050", TOTE_FIELDS, 203)
-    assert zpl.count("^FDQA,C-0050^FS") == 2 and zpl.count("^XA") == 1
+    zpl = render_tote("C01J", TOTE_FIELDS, 203)
+    assert zpl.count("^FDQA,C01J^FS") == 2 and zpl.count("^XA") == 1
     assert "^PW812" in zpl and "^LL1218" in zpl
     upright = [line for line in zpl.splitlines() if "^A0N" in line]
     turned = [line for line in zpl.splitlines() if "^A0I" in line]
     assert len(upright) == len(turned) == 4
-    assert zpl.count("Tote C-0050") == 2
+    assert zpl.count("Tote C01J") == 2
 
 
 def test_tote_lists_each_printer_room_on_both_halves():
     fields = dict(TOTE_FIELDS, printer_rooms=["Room 301", "Room 302"])
-    zpl = render_tote("C-0050", fields, 300)
+    zpl = render_tote("C01J", fields, 300)
     assert zpl.count("Printer: Room 301") == 2 and zpl.count("Printer: Room 302") == 2
 
 
@@ -155,25 +155,25 @@ def _put(pick, tote, order, quantity):
 
 
 def test_tote_fields_name_the_department_pickup_and_order(alloc, inv):
-    _, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    _, pick, (tote,) = _picking(alloc, inv, "C01J")
     assert tote_fields(pick, tote) == TOTE_FIELDS
 
 
 def test_finish_prints_only_unlabeled_totes(alloc, inv, sheet_route):
     station_polling(sheet_route)
-    order, pick, (old, new) = _picking(alloc, inv, "C-0050", "C-0051")
+    order, pick, (old, new) = _picking(alloc, inv, "C01J", "C01K")
     old.label_printed_at, old.label_rooms = db.func.now(), []
     _put(pick, new, order, 40)
     answer = finish_pick(pick, ADMIN)
     jobs = InvPrintJob.query.all()
-    assert [(job.job_type, job.code) for job in jobs] == [(INV_JOB_PICK_TOTE, "C-0051")]
+    assert [(job.job_type, job.code) for job in jobs] == [(INV_JOB_PICK_TOTE, "C01K")]
     assert answer == {"state": PICK_COMPLETE, "labels": 1, "short": [], "warn": False,
                       "message": "Complete. 1 tote label printing."}
     assert new.label_printed_at is not None and new.label_rooms == []
 
 
 def test_finish_twice_prints_no_second_label(alloc, inv, sheet_route):
-    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    order, pick, (tote,) = _picking(alloc, inv, "C01J")
     _put(pick, tote, order, 40)
     finish_pick(pick, ADMIN)
     assert finish_pick(pick, ADMIN)["message"] == "Complete."
@@ -181,7 +181,7 @@ def test_finish_twice_prints_no_second_label(alloc, inv, sheet_route):
 
 
 def test_finish_reprints_a_tote_whose_printer_rooms_changed(alloc, inv, sheet_route):
-    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    order, pick, (tote,) = _picking(alloc, inv, "C01J")
     tote.label_printed_at, tote.label_rooms = db.func.now(), ["Room 301"]
     _put(pick, tote, order, 40)
     assert finish_pick(pick, ADMIN)["labels"] == 1
@@ -189,7 +189,7 @@ def test_finish_reprints_a_tote_whose_printer_rooms_changed(alloc, inv, sheet_ro
 
 def test_finish_reports_partial_with_short_count(alloc, inv, sheet_route):
     station_polling(sheet_route)
-    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    order, pick, (tote,) = _picking(alloc, inv, "C01J")
     _put(pick, tote, order, 30)
     answer = finish_pick(pick, ADMIN)
     assert answer["state"] == PICK_PARTIAL
@@ -198,14 +198,14 @@ def test_finish_reports_partial_with_short_count(alloc, inv, sheet_route):
 
 
 def test_finish_with_nothing_picked_asks_first(alloc, inv, sheet_route):
-    _, pick, _ = _picking(alloc, inv, "C-0050")
+    _, pick, _ = _picking(alloc, inv, "C01J")
     answer = finish_pick(pick, ADMIN)
     assert answer == {"confirm": "Nothing picked. Finish anyway?"}
     assert pick.finished_at is None and InvPrintJob.query.count() == 0
 
 
 def test_confirmed_empty_finish_prints_no_label(alloc, inv, sheet_route):
-    _, pick, _ = _picking(alloc, inv, "C-0050")
+    _, pick, _ = _picking(alloc, inv, "C01J")
     answer = finish_pick(pick, ADMIN, confirm_empty=True)
     assert answer["labels"] == 0 and pick.finished_at is not None
     assert answer["state"] == PICK_PARTIAL and answer["message"] == "1 line short."
@@ -213,27 +213,27 @@ def test_confirmed_empty_finish_prints_no_label(alloc, inv, sheet_route):
 
 def test_finish_with_nothing_to_pick_does_not_ask(alloc, inv, sheet_route):
     inv.pens.pick_at_pickup = True
-    _, pick, _ = _picking(alloc, inv, "C-0050")
+    _, pick, _ = _picking(alloc, inv, "C01J")
     answer = finish_pick(pick, ADMIN)
     assert answer["state"] == PICK_COMPLETE and pick.finished_at is not None
 
 
 def test_empty_tote_gets_no_label(alloc, inv, sheet_route):
-    order, pick, (full, _) = _picking(alloc, inv, "C-0050", "C-0051")
+    order, pick, (full, _) = _picking(alloc, inv, "C01J", "C01K")
     _put(pick, full, order, 40)
     answer = finish_pick(pick, ADMIN)
     assert answer["labels"] == 1
-    assert [job.code for job in InvPrintJob.query.all()] == ["C-0050"]
+    assert [job.code for job in InvPrintJob.query.all()] == ["C01J"]
 
 
 def test_finish_lists_short_lines(alloc, inv, sheet_route):
-    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    order, pick, (tote,) = _picking(alloc, inv, "C01J")
     _put(pick, tote, order, 36)
     assert finish_pick(pick, ADMIN)["short"] == [{"words": "Blue Pen", "short": 4}]
 
 
 def test_finish_says_offline_when_the_station_is_unseen(alloc, inv, sheet_route):
-    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    order, pick, (tote,) = _picking(alloc, inv, "C01J")
     _put(pick, tote, order, 40)
     answer = finish_pick(pick, ADMIN)
     assert answer["message"] == (
@@ -242,7 +242,7 @@ def test_finish_says_offline_when_the_station_is_unseen(alloc, inv, sheet_route)
 
 
 def test_finish_offline_counts_more_than_one_label(alloc, inv, sheet_route):
-    order, pick, (first, second) = _picking(alloc, inv, "C-0050", "C-0051")
+    order, pick, (first, second) = _picking(alloc, inv, "C01J", "C01K")
     _put(pick, first, order, 20)
     _put(pick, second, order, 20)
     assert finish_pick(pick, ADMIN)["message"] == (
@@ -250,7 +250,7 @@ def test_finish_offline_counts_more_than_one_label(alloc, inv, sheet_route):
 
 
 def test_render_job_uses_the_tote_layout(alloc, inv, sheet_route):
-    order, pick, (tote,) = _picking(alloc, inv, "C-0050")
+    order, pick, (tote,) = _picking(alloc, inv, "C01J")
     _put(pick, tote, order, 40)
     finish_pick(pick, ADMIN)
-    assert render_job(InvPrintJob.query.one()).count("^FDQA,C-0050^FS") == 2
+    assert render_job(InvPrintJob.query.one()).count("^FDQA,C01J^FS") == 2

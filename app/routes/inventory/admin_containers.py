@@ -5,7 +5,7 @@ from sqlalchemy import func
 
 from app import db
 from app.inventory.codes import normalize_code
-from app.inventory.labels import PREFIX_CONTAINER, allocate
+from app.inventory.labels import PREFIX_CONTAINER, PREFIX_PLACE, mint
 from app.inventory.ledger import InventoryError, create_container, move_container
 from app.models import InvContainer, InvContainerKind, InvStock, InvUnit
 
@@ -60,7 +60,7 @@ def create_containers():
     # A name only makes sense for one container; a batch would give every label the same name.
     name = ((request.form.get("name") or "").strip()[:128] or None) if count == 1 else None
     actor = admin_actor()
-    codes = allocate(PREFIX_CONTAINER, count)
+    codes = mint(PREFIX_PLACE if kind.is_fixed else PREFIX_CONTAINER, count)
     try:
         for code in codes:
             create_container(code, kind, actor, parent=parent, name=name)

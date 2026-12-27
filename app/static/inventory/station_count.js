@@ -24,7 +24,6 @@
     rescan: function (to) { return 'Scan ' + to + ' again to start it.'; }
   };
   var KEEPALIVE_MS = 5 * 60 * 1000;
-  var CONTAINER_CODE = /^\s*C-?\d+\s*$/i;
 
   function reasonLabel(value) {
     var hit = REASONS.filter(function (r) { return r.value === value; })[0];
@@ -487,14 +486,14 @@
   }
 
   function scanStart(code) {
-    if (!CONTAINER_CODE.test(code)) { fail(MESSAGES.startFirst); return Promise.resolve({ok: false}); }
+    if (!isContainerCode(code)) { fail(MESSAGES.startFirst); return Promise.resolve({ok: false}); }
     return startWrite(code);
   }
 
   // An item scan opens the pad and finishes nothing, so it never reports ok. That keeps
   // the shell's repeat guard empty and lets the same item be counted twice in a row.
   function scanInCount(code) {
-    if (CONTAINER_CODE.test(code)) { return switchTo(code); }
+    if (isContainerCode(code)) { return switchTo(code); }
     return S.read(cfg.findUrl, {code: code}).then(function (answer) {
       if (answer.need_name || answer.fatal) { return {ok: false}; }
       if (!answer.ok) { fail(answer.message); return {ok: false}; }
@@ -507,13 +506,17 @@
     });
   }
 
-  function containerCode(code) { return code.trim().toUpperCase().replace(/^C-?/, 'C-'); }
+  // A C or P label; the page carries the server's shape rule and the active letters.
+  function isContainerCode(code) {
+    var c = S.labelCode(code, cfg.labelAlphabet, Number(cfg.labelLength));
+    return c !== null && (cfg.containerPrefixes || '').indexOf(c.charAt(0)) !== -1;
+  }
 
   // Another label mid-count saves this count and starts the next one. An empty count is
   // dropped instead; the unused-label path then offers Pick what it is as usual.
   function switchTo(code) {
-    var to = containerCode(code);
-    if (to === containerCode(count.code)) {
+    var to = S.labelCode(code, cfg.labelAlphabet, Number(cfg.labelLength));
+    if (to === count.code) {
       fail(MESSAGES.same(count.code));
       return Promise.resolve({ok: false});
     }

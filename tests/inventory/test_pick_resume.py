@@ -15,15 +15,15 @@ NOTHING = {"order": None, "tote": None, "message": None}
 
 @pytest.fixture
 def scanner(alloc, inv):
-    """A Pick scanner, an open order with tote C-0050 active, picked by the operator."""
+    """A Pick scanner, an open order with tote C01J active, picked by the operator."""
     device, _ = enroll_device("Scanner 1", "test:invadmin", station_code="PICK")
     order = supply_order(alloc, alloc.alpha, [(inv.pens, 40)])
     pick = pick_for(order)
-    make_container(inv, "C-0050", kind="BIN")
+    make_container(inv, "C01J", kind="BIN")
     db.session.flush()
     picker = Actor(user_id="test:operator", device_id=device.id)
     pick_scan(pick.code, None, None, picker)
-    pick_scan("C-0050", pick.code, None, picker)
+    pick_scan("C01J", pick.code, None, picker)
     return device, order, pick, picker
 
 
@@ -31,14 +31,14 @@ def test_same_person_gets_the_open_order_back(scanner):
     device, _, pick, picker = scanner
     assert device.pick_id == pick.id and device.pick_user_id == "test:operator"
     answer = pick_resume(picker)
-    assert answer["message"] == f"Back on {pick.code}. Destination Loc: C-0050."
-    assert answer["tote"] == "C-0050" and answer["order"]["public_id"] == pick.code
+    assert answer["message"] == f"Back on {pick.code}. Destination Loc: C01J."
+    assert answer["tote"] == "C01J" and answer["order"]["public_id"] == pick.code
 
 
 def test_a_count_keeps_the_order_remembered(scanner):
     device, order, pick, picker = scanner
     device.pick_id = None
-    pick_counted(pick.code, "C-0050", order.lines[0].id, 5, picker)
+    pick_counted(pick.code, "C01J", order.lines[0].id, 5, picker)
     assert device.pick_id == pick.id and device.pick_tote_id is not None
 
 
@@ -52,7 +52,7 @@ def test_another_person_is_told_what_is_open(scanner):
 
 def test_finish_forgets_the_open_order(scanner, sheet_route):
     device, order, pick, picker = scanner
-    pick_counted(pick.code, "C-0050", order.lines[0].id, 40, picker)
+    pick_counted(pick.code, "C01J", order.lines[0].id, 40, picker)
     pick_finish(pick.code, picker)
     assert device.pick_id is None and pick_resume(picker) == NOTHING
 
@@ -65,7 +65,7 @@ def test_a_finish_question_keeps_the_open_order(scanner, sheet_route):
 
 def test_an_order_finished_elsewhere_is_not_resumed(scanner, sheet_route):
     device, order, pick, picker = scanner
-    pick_counted(pick.code, "C-0050", order.lines[0].id, 40, picker)
+    pick_counted(pick.code, "C01J", order.lines[0].id, 40, picker)
     pick_finish(pick.code, Actor(user_id="test:operator"))
     assert pick_resume(picker) == NOTHING and device.pick_id is None
 
@@ -93,17 +93,17 @@ def test_signed_in_operator_has_nothing_to_resume(scanner):
 def test_resume_route_answers(client, alloc, inv):
     order = supply_order(alloc, alloc.alpha, [(inv.pens, 40)])
     pick = pick_for(order)
-    make_container(inv, "C-0050", kind="BIN")
+    make_container(inv, "C01J", kind="BIN")
     device = enrolled_client(client, station_code="PICK")
     start_shift(device, "test:operator")
     db.session.commit()
-    for n, code in enumerate((pick.code, "C-0050")):
+    for n, code in enumerate((pick.code, "C01J")):
         client.post("/inv/scan/api/pick/scan", json={
             "client_request_id": f"rs-{n}", "code": code, "pick_code": pick.code,
             "tote_code": None})
     answer = client.post("/inv/scan/api/pick/resume",
                          json={"client_request_id": "rs-resume"}).get_json()
-    assert answer["ok"] is True and answer["tote"] == "C-0050"
-    assert answer["message"] == f"Back on {pick.code}. Destination Loc: C-0050."
+    assert answer["ok"] is True and answer["tote"] == "C01J"
+    assert answer["message"] == f"Back on {pick.code}. Destination Loc: C01J."
     db.session.expire_all()
     assert db.session.get(InvDevice, device.id).pick_user_id == "test:operator"
