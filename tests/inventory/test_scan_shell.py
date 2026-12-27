@@ -19,7 +19,7 @@ from app.inventory.shifts import start_shift
 from app.models import (
     EventCycle, InvCheck, InvContainer, InvFlag, InvPrepStatus, InvScanRequest,
 )
-from tests.inventory.helpers import enrolled_client, login, make_container
+from tests.inventory.helpers import enrolled_client, login, make_container, print_codes
 
 ACTOR = Actor(user_id="test:invadmin")
 
@@ -293,6 +293,7 @@ def test_history_keeps_only_the_last_ten_movements(app, inv):
 
 def test_a_container_card_lists_its_contents_and_history(app, inv):
     kind = inv.kinds["BIN"]
+    print_codes("C001", "C002")
     box = create_container("C001", kind, ACTOR)
     create_container("C002", kind, ACTOR, parent=box)
     add_unit(inv.laptop, box, ACTOR, [("SERIAL", "S1")])

@@ -30,13 +30,12 @@ USE_SUPPLIES = "To move loose items, tap Move supplies."
 TWO_ASSETS = "Two assets match. Scan the asset tag instead."
 ASSETS_ONE_BY_ONE = "Assets move one by one. Tap Cancel, then scan each asset."
 SOURCE_NOT_A_PLACE = "Scan where they are coming from: a pallet, a tote or a location."
-LOCATION_ON_SOMETHING = "A location cannot go on something. Pick another kind."
 DESTINATION_AGAIN = "Scan where it's going again."
 # The same words as scan_api.UNKNOWN_CODE. Copied, since a domain module never imports routes.
 UNKNOWN_CODE = "Not a MAGFest number: scan the asset tag"
 NOTHING_ATTACHED = "This label has nothing attached to it yet."
 NO_HOME = "This scanner has no home location, so it goes at the top level."
-NOT_A_CONTAINER_LABEL = "Scan a C- label for a container."
+NOT_A_CONTAINER_LABEL = "Scan a C or P label."
 PICK_KIND = "Pick a container kind."
 PICK_ITEM = "Pick an item."
 WHOLE_QUANTITY = "Quantity must be a whole number above zero."
@@ -88,18 +87,23 @@ def destination_from(code: str | None) -> InvContainer:
     return resolution.container
 
 
+def kinds_for_label(code: str) -> list[InvContainerKind]:
+    """Active kinds a new label may become: fixed kinds for a P label, movable for a C label."""
+    return (db.session.query(InvContainerKind)
+            .filter_by(is_active=True, is_fixed=code[:1] == labels.PREFIX_PLACE)
+            .order_by(InvContainerKind.sort_order, InvContainerKind.id).all())
+
+
 def _unused_label(code: str, destination: InvContainer | None,
                   home: InvContainer | None) -> dict:
-    query = db.session.query(InvContainerKind).filter_by(is_active=True)
-    if destination is None:
+    # A new place is made in home and becomes the destination, as scanning a place does.
+    if destination is None or code[:1] == labels.PREFIX_PLACE:
         where = f"It goes in {display_name(home)}." if home else NO_HOME
     else:
-        # A fixed spot cannot sit on a pallet, so a new thing is never offered one.
-        query = query.filter_by(is_fixed=False)
         joiner = "in" if destination.kind.is_fixed else "on"
         where = f"It goes {joiner} {destination.label_code}."
-    kinds = query.order_by(InvContainerKind.sort_order, InvContainerKind.id).all()
-    return {"unused": True, "code": code, "kinds": [{"id": k.id, "name": k.name} for k in kinds],
+    return {"unused": True, "code": code,
+            "kinds": [{"id": k.id, "name": k.name} for k in kinds_for_label(code)],
             "where": where}
 
 
@@ -162,9 +166,11 @@ def move_scan(code: str | None, destination: InvContainer | None, actor: Actor,
 def move_create(label_code: str | None, kind: InvContainerKind | None,
                 destination: InvContainer | None, actor: Actor,
                 home: InvContainer | None) -> dict:
-    """Create a container from a new C- label, in home as the destination or onto the destination.
+    """Create a container from a new C or P label.
 
-    The label checks match the Count station's create, so both refuse the same labels.
+    A new place, or anything made with no destination set, goes in home and becomes
+    the destination. A new C container otherwise goes onto the destination. The label
+    checks match the Count station's create, so both refuse the same labels.
     """
     if not isinstance(label_code, str):
         raise InventoryError(NOT_A_CONTAINER_LABEL)
@@ -175,10 +181,8 @@ def move_create(label_code: str | None, kind: InvContainerKind | None,
         raise InventoryError(f"{code} is not an unused container label.")
     if kind is None or not kind.is_active:
         raise InventoryError(PICK_KIND)
-    if destination is None:
+    if destination is None or kind.is_fixed:
         return _destination_set(create_container(code, kind, actor, parent=home))
-    if kind.is_fixed:
-        raise InventoryError(LOCATION_ON_SOMETHING)
     container = create_container(code, kind, actor, parent=destination)
     return _placed(container.label_code, destination, moved=True)
 

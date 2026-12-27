@@ -6,7 +6,9 @@ from sqlalchemy import func
 from app import db
 from app.inventory.codes import normalize_code
 from app.inventory.labels import PREFIX_CONTAINER, PREFIX_PLACE, mint
-from app.inventory.ledger import InventoryError, create_container, move_container
+from app.inventory.ledger import (
+    InventoryError, create_container, move_container, recode_container,
+)
 from app.models import InvContainer, InvContainerKind, InvStock, InvUnit
 
 from . import inventory_bp
@@ -93,9 +95,15 @@ def update_container(container_id: int):
         db.session.rollback()
         flash(str(exc), "error")
         return redirect(url_for("inventory.containers"))
-    if kind is not None:
+    recoded = None
+    if kind is not None and kind.is_fixed != container.kind.is_fixed:
+        # A C label marks something that moves and a P label a place, so the code changes.
+        old = container.label_code
+        new = recode_container(container, kind, admin_actor())
+        recoded = f"Kind changed. {old} is now {new}; print its new label."
+    elif kind is not None:
         container.kind_id = kind.id
     container.name = (request.form.get("name") or "").strip()[:128] or None
     db.session.commit()
-    flash(f"Saved {container.label_code}.", "success")
+    flash(recoded or f"Saved {container.label_code}.", "success")
     return redirect(url_for("inventory.containers"))

@@ -20,6 +20,7 @@ from app.inventory.counts import (
 from app.inventory.tree import display_name
 from app.inventory.undo import undo_last
 from app.inventory.ledger import Actor, InventoryError, create_container
+from app.inventory.moves import NOT_A_CONTAINER_LABEL, kinds_for_label
 from app.inventory.names import find_by_name
 from app.inventory.receive import (
     check_tag, container_for_code, receive_unit, reprint_unit, retired_tag_refusal,
@@ -274,17 +275,17 @@ def scan_resolve():
 @inventory_bp.post("/scan/api/container")
 @api
 def scan_container_create():
-    """Create a container from an issued, unused C- label under the device's home container."""
+    """Create a container from an issued, unused C or P label under the device's home container."""
     data = _json_body()
 
     def create() -> dict:
         actor = scan_actor()
         raw_code = data.get("label_code")
         if not isinstance(raw_code, str):
-            raise InventoryError("Scan a C- label for a container.")
+            raise InventoryError(NOT_A_CONTAINER_LABEL)
         code = labels.label_code(raw_code)
         if code is None or code[0] not in labels.CONTAINER_PREFIXES:
-            raise InventoryError("Scan a C- label for a container.")
+            raise InventoryError(NOT_A_CONTAINER_LABEL)
         if resolve(code).kind != KIND_UNUSED:
             raise InventoryError(f"{code} is not an unused container label.")
         kind_id = data.get("kind_id")
@@ -524,7 +525,7 @@ def scan_count_keepalive():
 @inventory_bp.post("/scan/api/count/start")
 @api
 def scan_count_start():
-    """Open a count on a scanned container, or offer to create one for an unused C- label.
+    """Open a count on a scanned container, or offer to create one for an unused C or P label.
 
     The answer never carries expected quantities for a blind count.
     """
@@ -537,8 +538,7 @@ def scan_count_start():
         if resolution.kind == KIND_UNUSED and resolution.prefix in labels.CONTAINER_PREFIXES:
             principal = g.scan_principal
             home = principal.device.home_container if principal.is_device else None
-            kinds = (db.session.query(InvContainerKind).filter_by(is_active=True)
-                     .order_by(InvContainerKind.sort_order, InvContainerKind.id).all())
+            kinds = kinds_for_label(resolution.code)
             return {"unused": True, "code": resolution.code,
                     "home": display_name(home) if home else None,
                     "kinds": [{"id": k.id, "name": k.name} for k in kinds]}

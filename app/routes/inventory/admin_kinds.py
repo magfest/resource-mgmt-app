@@ -4,7 +4,7 @@ import re
 from flask import abort, flash, redirect, request, url_for
 
 from app import db
-from app.models import InvContainerKind
+from app.models import InvContainer, InvContainerKind
 
 from . import inventory_bp
 from .helpers import render_inventory_page, require_inventory_admin
@@ -81,8 +81,17 @@ def update_kind(kind_id: int):
     # The code stays fixed so reports grouped by kind keep their history.
     kind.name = name
     kind.sort_order = sort_order
+    is_fixed = request.form.get("is_fixed") == "1"
+    if is_fixed != kind.is_fixed:
+        # Each container's label letter follows its kind; flipping the kind would
+        # leave C labels on places or P labels on totes.
+        in_use = db.session.query(InvContainer).filter_by(kind_id=kind.id).count()
+        if in_use:
+            db.session.rollback()
+            flash(f"{in_use} containers use this kind. Move them to another kind first.", "error")
+            return redirect(url_for("inventory.kinds"))
     kind.is_active = request.form.get("is_active") == "1"
-    kind.is_fixed = request.form.get("is_fixed") == "1"
+    kind.is_fixed = is_fixed
     db.session.commit()
     flash(f"Saved {kind.name}.", "success")
     return redirect(url_for("inventory.kinds"))

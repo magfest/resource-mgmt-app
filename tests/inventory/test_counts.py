@@ -283,7 +283,7 @@ def test_unused_container_label_returns_kinds_and_the_home_without_writing(clien
     answer = _start(client, "C001")
     assert answer["ok"] is True and answer["unused"] is True
     assert answer["home"] == "C034 Warehouse"
-    assert {k["name"] for k in answer["kinds"]} == {"Location", "Pallet", "Bin"}
+    assert {k["name"] for k in answer["kinds"]} == {"Pallet", "Bin"}
     assert InvContainer.query.count() == before and InvCount.query.count() == 0
 
 
@@ -1123,3 +1123,18 @@ def test_another_label_mid_count_saves_and_switches_under_node(tmp_path):
         result = _node(tmp_path, script, name)
         assert result.returncode == 0, result.stderr
         assert ok in result.stdout
+
+
+def test_unused_p_code_offers_only_fixed_kinds_to_count(client, ct):
+    print_codes("P001")
+    answer = _start(client, "P001")
+    assert answer["unused"] is True and [k["name"] for k in answer["kinds"]] == ["Location"]
+
+
+def test_count_create_refuses_a_kind_the_letter_does_not_allow(client, ct):
+    print_codes("P001")
+    made = client.post("/inv/scan/api/container", json={
+        "client_request_id": "pk-1", "label_code": "P001",
+        "kind_id": ct.kinds["BIN"].id}).get_json()
+    assert made["ok"] is False
+    assert made["message"] == "A P label is for a place. Use a C label for a container that moves."

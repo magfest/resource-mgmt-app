@@ -76,3 +76,64 @@ def test_containers_page_lists_locations_then_containers(client, inv):
     locations, containers = page.split("<h2>Containers</h2>")
     assert "<h2>Locations</h2>" in locations and "C8WD" in locations and "C8WE" not in locations
     assert "C8WE" in containers
+
+
+def test_batch_create_binds_each_code_to_its_container(client, inv):
+    from app.inventory.labels import lookup
+    login(client, "test:invadmin")
+    client.post("/inv/admin/containers", data={"kind_id": str(inv.kinds["LOCATION"].id),
+                                               "count": "2"})
+    for place in InvContainer.query.all():
+        row = lookup(place.label_code)
+        assert place.label_code[0] == "P"
+        assert (row.status, row.entity_type, row.entity_id) == ("ACTIVE", "CONTAINER", place.id)
+
+
+def _created(client, inv, kind):
+    client.post("/inv/admin/containers", data={"kind_id": str(inv.kinds[kind].id), "count": "1"})
+    return InvContainer.query.order_by(InvContainer.id.desc()).first()
+
+
+def test_kind_change_across_fixed_recodes_and_aliases(client, inv):
+    from app.inventory.labels import alias, lookup
+    from app.inventory.resolver import resolve
+    login(client, "test:invadmin")
+    bin_ = _created(client, inv, "BIN")
+    old = bin_.label_code
+    response = client.post(f"/inv/admin/containers/{bin_.id}", data={
+        "kind_id": str(inv.kinds["LOCATION"].id), "name": ""}, follow_redirects=True)
+    new = db.session.get(InvContainer, bin_.id).label_code
+    assert new[0] == "P" and new != old
+    assert f"Kind changed. {old} is now {new}; print its new label." in response.get_data(as_text=True)
+    assert lookup(old).status == "RETIRED"
+    assert (lookup(new).status, lookup(new).entity_id) == ("ACTIVE", bin_.id)
+    row = alias(old)
+    assert (row.old_kind, row.new_code, row.entity_type, row.entity_id) == (
+        "LABEL", new, "CONTAINER", bin_.id)
+    assert resolve(new).container.id == bin_.id
+
+
+def test_kind_change_within_one_side_keeps_the_code(client, inv):
+    login(client, "test:invadmin")
+    bin_ = _created(client, inv, "BIN")
+    old = bin_.label_code
+    client.post(f"/inv/admin/containers/{bin_.id}", data={
+        "kind_id": str(inv.kinds["PALLET"].id), "name": ""})
+    changed = db.session.get(InvContainer, bin_.id)
+    assert changed.label_code == old and changed.kind_id == inv.kinds["PALLET"].id
+
+
+def test_a_recode_points_older_aliases_at_the_new_code(client, inv):
+    from app.inventory.labels import alias
+    from app.inventory.resolver import resolve
+    from app.models import InvLabelAlias
+    login(client, "test:invadmin")
+    bin_ = _created(client, inv, "BIN")
+    db.session.add(InvLabelAlias(old_code="C-0042", old_kind="LABEL", entity_type="CONTAINER",
+                                 entity_id=bin_.id, new_code=bin_.label_code))
+    db.session.commit()
+    client.post(f"/inv/admin/containers/{bin_.id}", data={
+        "kind_id": str(inv.kinds["LOCATION"].id), "name": ""})
+    new = db.session.get(InvContainer, bin_.id).label_code
+    assert new[0] == "P" and alias("C-0042").new_code == new
+    assert resolve("C-0042").code == new

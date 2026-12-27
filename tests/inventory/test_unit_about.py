@@ -8,13 +8,15 @@ from app.inventory.ledger import (
 from app.inventory.unit_about import (
     added_line, check_line, detail_rows, find_by_rows, placed_line, where_sentence,
 )
+from tests.inventory.helpers import print_codes
 
 ACTOR = Actor(user_id="test:invadmin")
 
 
 @pytest.fixture
 def places(inv):
-    warehouse = create_container("C8S9", inv.kinds["LOCATION"], ACTOR, name="Warehouse")
+    print_codes("P8S9", "C8SM", "C8SN")
+    warehouse = create_container("P8S9", inv.kinds["LOCATION"], ACTOR, name="Warehouse")
     pallet = create_container("C8SM", inv.kinds["PALLET"], ACTOR, parent=warehouse,
                               name="Pallet 3")
     unnamed = create_container("C8SN", inv.kinds["PALLET"], ACTOR, parent=warehouse)

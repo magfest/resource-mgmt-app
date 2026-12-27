@@ -12,7 +12,7 @@ from app.inventory.ledger import (
 )
 from app.models import InvMovement, InvStock
 from app.models.constants import INV_ACTION_DISCARD
-from tests.inventory.helpers import make_container
+from tests.inventory.helpers import make_container, print_codes
 
 ACTOR = Actor(user_id="test:invadmin")
 
@@ -160,6 +160,7 @@ def test_creating_a_container_twice_is_refused_cleanly(inv, monkeypatch):
 
 
 def test_a_new_container_is_created_and_logged(inv):
+    print_codes("C009")
     container = create_container("c009", inv.kinds["BIN"], ACTOR)
     assert container.label_code == "C009"
     assert InvMovement.query.filter_by(subject_container_id=container.id).count() == 1

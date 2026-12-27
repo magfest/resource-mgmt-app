@@ -20,14 +20,15 @@ from app.inventory.codes import (
 from app.inventory.audit import ACTION_CONDITION, audit_who, record_unit_change
 from app.inventory.tree import would_cycle
 from app.models import (
-    InvContainer, InvContainerKind, InvMovement, InvStock, InvUnit,
+    InvContainer, InvContainerKind, InvLabelAlias, InvMovement, InvStock, InvUnit,
     InvUnitIdentifier, SupplyItem,
 )
 from app.models.constants import (
     INV_ACTION_ADD, INV_ACTION_ADJUST, INV_ACTION_DISCARD, INV_ACTION_MOVE,
     INV_CONDITION_FOUND, INV_CONDITION_IN_SERVICE,
     INV_CONDITION_LOST, INV_CONDITION_REPAIR, INV_CONDITION_RETIRED,
-    INV_CODE_ENTITY_UNIT, INV_DISCARD_REASONS, INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG,
+    INV_ALIAS_LABEL, INV_CODE_ACTIVE, INV_CODE_ENTITY_CONTAINER, INV_CODE_ENTITY_UNIT,
+    INV_DISCARD_REASONS, INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG,
     INV_IDENT_UNIQUE_KINDS, INV_IDENT_VENDOR_TAG, INV_OWNERSHIP_OWNED,
 )
 
@@ -36,6 +37,9 @@ from app.models.constants import (
 NUMBER_KINDS = (INV_IDENT_FESTOPS_LABEL,)
 # Every kind a person may scan as an asset's number; a serial must never equal one.
 ASSET_NUMBER_KINDS = (INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG)
+
+C_FOR_A_PLACE = "A C label is for a container that moves. Use a P label for a place."
+P_FOR_A_MOVER = "A P label is for a place. Use a C label for a container that moves."
 
 # Marks the ADJUST written when a move takes more than the app thinks is there.
 SHORT_MOVE_NOTE = "short move"
@@ -525,10 +529,28 @@ def _lock_container(container: InvContainer) -> InvContainer:
             .with_for_update().populate_existing().one())
 
 
+def _letter_refusal(code: str, kind: InvContainerKind) -> str | None:
+    """Why `kind` cannot carry a label with this letter, or None when it can."""
+    from app.inventory import labels  # labels imports this module
+    if code[:1] == labels.PREFIX_CONTAINER and kind.is_fixed:
+        return C_FOR_A_PLACE
+    if code[:1] == labels.PREFIX_PLACE and not kind.is_fixed:
+        return P_FOR_A_MOVER
+    return None
+
+
 def create_container(label_code, kind: InvContainerKind, actor, parent=None,
                      name=None) -> InvContainer:
-    """Create a container. The caller has already checked the label was issued."""
+    """Create a container on a printed label and bind the label to it.
+
+    A C label goes on something that moves and a P label on a place; the kind's
+    is_fixed decides which. The registry refuses a label never printed or already used.
+    """
+    from app.inventory import labels
     code = normalize_code(label_code)
+    refusal = _letter_refusal(code, kind)
+    if refusal:
+        raise InventoryError(refusal)
     if _container_exists(code):
         raise InventoryError(f"{code} is already a container.")
     container = InvContainer(label_code=code, kind_id=kind.id,
@@ -544,9 +566,38 @@ def create_container(label_code, kind: InvContainerKind, actor, parent=None,
             db.session.flush()
     except IntegrityError as error:
         raise InventoryError(f"{code} is already a container.") from error
+    labels.bind(code, INV_CODE_ENTITY_CONTAINER, container.id)
     _movement(INV_ACTION_ADD, actor, subject_container_id=container.id,
               to_container_id=parent.id if parent else None)
     return container
+
+
+def recode_container(container: InvContainer, new_kind: InvContainerKind, actor) -> str:
+    """Move a container between a movable and a fixed kind under a new label; return the code.
+
+    The old code is retired and kept as an alias, so the relabel list shows the
+    label to replace and the old label still scans until it is replaced.
+    """
+    from app.inventory import labels
+    old = container.label_code
+    row = labels.lookup(old)
+    # Containers labelled before the registry, and test fixtures, have no row.
+    if row is not None and row.status == INV_CODE_ACTIVE \
+            and row.entity_type == INV_CODE_ENTITY_CONTAINER and row.entity_id == container.id:
+        labels.retire(old)
+    prefix = labels.PREFIX_PLACE if new_kind.is_fixed else labels.PREFIX_CONTAINER
+    new = labels.issue(prefix, INV_CODE_ENTITY_CONTAINER, container.id)
+    container.label_code = new
+    container.kind_id = new_kind.id
+    # An older label for this container now leads to the new code.
+    (db.session.query(InvLabelAlias)
+     .filter_by(entity_type=INV_CODE_ENTITY_CONTAINER, entity_id=container.id)
+     .update({InvLabelAlias.new_code: new}, synchronize_session="fetch"))
+    db.session.add(InvLabelAlias(old_code=old, old_kind=INV_ALIAS_LABEL,
+                                 entity_type=INV_CODE_ENTITY_CONTAINER,
+                                 entity_id=container.id, new_code=new))
+    db.session.flush()
+    return new
 
 
 def move_container(container, new_parent, actor) -> InvMovement:

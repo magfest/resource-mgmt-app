@@ -172,7 +172,7 @@ def test_a_new_label_offers_kinds_for_where_it_goes(inv):
     as_dest = move_scan(code, None, ACTOR, home)
     assert as_dest["unused"] is True and as_dest["where"] == "It goes in C005 Zone A."
     assert as_dest["code"] == code
-    assert {k["name"] for k in as_dest["kinds"]} == {"Location", "Pallet", "Bin"}
+    assert {k["name"] for k in as_dest["kinds"]} == {"Pallet", "Bin"}
     as_thing = move_scan(code, pallet, ACTOR, home)
     assert as_thing["where"] == "It goes on C018."
     assert {k["name"] for k in as_thing["kinds"]} == {"Pallet", "Bin"}
@@ -204,13 +204,46 @@ def test_a_new_destination_is_made_in_home_and_a_new_thing_on_the_destination(in
     assert parents[a] == home.id and parents[b] == pallet.id and parents[c] is None
 
 
-def test_a_new_thing_cannot_be_a_location(inv):
+@pytest.mark.parametrize("on_something", [False, True])
+def test_c_code_cannot_become_a_location(inv, on_something):
     home = _zone(inv)
     pallet = make_container(inv, "C018")
     code = labels.mint("C", 1)[0]
-    with pytest.raises(InventoryError, match="A location cannot go on something."):
-        move_create(code, inv.kinds["LOCATION"], pallet, ACTOR, home)
+    with pytest.raises(InventoryError, match=(
+            "A C label is for a container that moves. Use a P label for a place.")):
+        move_create(code, inv.kinds["LOCATION"], pallet if on_something else None, ACTOR, home)
     assert InvContainer.query.filter_by(label_code=code).first() is None
+
+
+def test_p_code_cannot_become_a_tote(inv):
+    code = labels.mint("P", 1)[0]
+    with pytest.raises(InventoryError, match=(
+            "A P label is for a place. Use a C label for a container that moves.")):
+        move_create(code, inv.kinds["BIN"], None, ACTOR, None)
+    assert InvContainer.query.filter_by(label_code=code).first() is None
+
+
+def test_unused_p_code_offers_only_fixed_kinds(inv):
+    home = _zone(inv)
+    pallet = make_container(inv, "C018")
+    code = labels.mint("P", 1)[0]
+    for destination in (None, pallet):
+        answer = move_scan(code, destination, ACTOR, home)
+        assert [k["name"] for k in answer["kinds"]] == ["Location"]
+        assert answer["where"] == "It goes in C005 Zone A."
+
+
+def test_a_new_place_is_made_in_home_and_becomes_the_destination(inv):
+    from app.inventory.labels import lookup
+    home = _zone(inv)
+    pallet = make_container(inv, "C018")
+    code = labels.mint("P", 1)[0]
+    answer = move_create(code, inv.kinds["LOCATION"], pallet, ACTOR, home)
+    assert answer["destination"]["code"] == code
+    place = InvContainer.query.filter_by(label_code=code).one()
+    assert place.parent_id == home.id
+    row = lookup(code)
+    assert (row.status, row.entity_type, row.entity_id) == ("ACTIVE", "CONTAINER", place.id)
 
 
 def test_move_create_refuses_a_used_label_and_a_missing_kind(inv):
@@ -220,7 +253,7 @@ def test_move_create_refuses_a_used_label_and_a_missing_kind(inv):
         move_create("C018", inv.kinds["PALLET"], None, ACTOR, None)
     with pytest.raises(InventoryError, match="Pick a container kind."):
         move_create(code, None, None, ACTOR, None)
-    with pytest.raises(InventoryError, match="Scan a C- label for a container."):
+    with pytest.raises(InventoryError, match="Scan a C or P label."):
         move_create(None, inv.kinds["PALLET"], None, ACTOR, None)
 
 
