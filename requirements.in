@@ -14,3 +14,4 @@ boto3
 gunicorn
 pillow
 sentry-sdk[flask]
+segno
