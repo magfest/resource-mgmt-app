@@ -43,7 +43,7 @@ def test_label_opens_order_and_changes_nothing(alloc, inv):
     assert answer["order"]["lines"] == [
         {"words": "Blue Pen", "needed": 40, "picked": 0, "kind": "COUNTED", "techops": False,
          "take": [], "untagged": 0, "category": "General"}]
-    assert answer["tote"] is None and answer["message"] == "Order open. Scan a tote."
+    assert answer["tote"] is None and answer["message"] == "Order open."
     assert "pickup" not in answer["order"], "the team lead orders the work, not the scanner"
     assert pick.last_write_at is None and InvPickTote.query.count() == 0
 
@@ -108,11 +108,19 @@ def test_order_label_switch_names_the_open_order(alloc, inv):
         f"Switched to {b_pick.code}. Destination Loc: C-0051. {a_pick.code} is still open.")
 
 
+def test_switch_to_an_order_with_no_tote_leaves_the_instruction_to_the_heading(alloc, inv):
+    a_pick, _ = _two_orders(alloc, inv)
+    c_pick = pick_for(supply_order(alloc, alloc.beta, [(inv.pens, 2)]))
+    answer = pick_scan(c_pick.code, a_pick.code, "C-0050", PICKER)
+    assert answer["tote"] is None
+    assert answer["message"] == f"Switched to {c_pick.code}. {a_pick.code} is still open."
+
+
 def test_switch_from_an_untouched_order_does_not_name_it(alloc, inv):
     _, a_pick, _ = _open(alloc, inv, [(inv.pens, 40)])
     b_pick = pick_for(supply_order(alloc, alloc.beta, [(inv.pens, 5)]))
     answer = pick_scan(b_pick.code, a_pick.code, None, PICKER)
-    assert answer["message"] == "Order open. Scan a tote."
+    assert answer["message"] == "Order open."
 
 
 def test_reopening_an_order_with_one_tote_makes_it_active(alloc, inv):
@@ -129,7 +137,7 @@ def test_reopening_an_order_with_two_totes_asks_for_one(alloc, inv):
     make_container(inv, "C-0051", kind="BIN")
     pick_scan("C-0051", pick.code, "C-0050", PICKER)
     answer = pick_scan(pick.code, None, None, PICKER)
-    assert answer["tote"] is None and answer["message"] == "Order open. Scan a tote."
+    assert answer["tote"] is None and answer["message"] == "Order open."
 
 
 def test_refusals_say_what_to_do(alloc, inv):

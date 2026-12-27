@@ -83,7 +83,7 @@ def test_removed_tote_resumes_without_tote(scanner):
     db.session.delete(InvPickTote.query.one())
     db.session.flush()
     answer = pick_resume(picker)
-    assert answer["tote"] is None and answer["message"] == f"Back on {pick.code}. Scan a tote."
+    assert answer["tote"] is None and answer["message"] == f"Back on {pick.code}."
 
 
 def test_signed_in_operator_has_nothing_to_resume(scanner):

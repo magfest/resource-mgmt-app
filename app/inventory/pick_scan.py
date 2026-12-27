@@ -146,8 +146,10 @@ def _destination(code: str) -> str:
 def _switched(new: InvPick, old: InvPick | None, tote_part: str) -> str:
     """Name the order left open when a scan moves the page to another order."""
     if old is None or old.id == new.id or not _still_open(old):
-        return f"Order open. {tote_part}"
-    return f"Switched to {new.code}. {tote_part} {old.code} is still open."
+        parts = ["Order open.", tote_part]
+    else:
+        parts = [f"Switched to {new.code}.", tote_part, f"{old.code} is still open."]
+    return " ".join(part for part in parts if part)
 
 
 def _need_tote(pick: InvPick | None, tote_code: str | None) -> InvPickTote:
@@ -182,7 +184,8 @@ def _opened(pick: InvPick, pick_code: str | None, tote_code: str | None) -> dict
     previous = _find_pick(pick_code)
     tote = _active_tote(pick, tote_code) if previous is pick else _only_tote(pick)
     if tote is None:
-        return _answer(pick, None, _switched(pick, previous, "Scan a tote."))
+        # The scanner heading already says "Scan a tote." whenever no tote is active.
+        return _answer(pick, None, _switched(pick, previous, ""))
     code = tote.container.label_code
     return _answer(pick, code, _switched(pick, previous, _destination(code)))
 
@@ -484,6 +487,6 @@ def pick_resume(actor: Actor) -> dict:
     tote = db.session.get(InvPickTote, device.pick_tote_id) if device.pick_tote_id else None
     if tote is None or tote.pick_id != pick.id:
         device.pick_tote_id = None
-        return _answer(pick, None, f"Back on {pick.code}. Scan a tote.")
+        return _answer(pick, None, f"Back on {pick.code}.")
     code = tote.container.label_code
     return _answer(pick, code, f"Back on {pick.code}. {_destination(code)}")
