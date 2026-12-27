@@ -87,7 +87,7 @@ def test_move_source_names_the_place(client, mv):
 
 
 def test_move_find_names_items_and_refuses_assets_in_move_words(client, mv):
-    mv.pens.barcode = "Q001"
+    mv.pens.label_code = "Q001"
     mv.laptop.barcode = "999"
     make_container(mv, "C018")
     db.session.commit()

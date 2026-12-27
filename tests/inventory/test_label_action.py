@@ -284,7 +284,7 @@ def test_a_container_reprints_with_no_date(client, lab):
 
 
 def test_an_item_prints_from_current_data_with_no_date(client, lab):
-    lab.pens.barcode = "Q001"
+    lab.pens.label_code = "Q001"
     db.session.commit()
     answer = _print(client, "Q001", "CURRENT_DETAILS")
     job = db.session.get(InvPrintJob, answer["job_id"])

@@ -560,11 +560,11 @@ def test_deactivating_is_refused_while_assets_are_allocated(client, alloc):
 LABEL = "/inv/admin/items/{}/label"
 
 
-def test_an_admin_gives_a_barcodeless_item_the_next_i_number(client, inv):
+def test_an_admin_gives_an_item_with_no_q_code_its_code(client, inv):
     login(client, "test:invadmin")
     html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
     db.session.refresh(inv.pens)
-    code = inv.pens.barcode
+    code = inv.pens.label_code
     assert code[0] == "Q" and shape(code) == code
     assert f"^FD{code}^FS" in html and "Blue Pen" in html and "Send to print queue" in html
     assert db.session.query(ConfigAuditEvent).filter_by(entity_id=str(inv.pens.id)).count() == 1
@@ -574,19 +574,20 @@ def test_a_second_press_reuses_the_number(client, inv):
     login(client, "test:invadmin")
     client.post(LABEL.format(inv.pens.id))
     db.session.refresh(inv.pens)
-    first = inv.pens.barcode
+    first = inv.pens.label_code
     client.post(LABEL.format(inv.pens.id))
     db.session.refresh(inv.pens)
-    assert inv.pens.barcode == first
+    assert first and inv.pens.label_code == first
     assert InvLabelCode.query.filter_by(prefix="Q").count() == 1
 
 
-def test_an_item_with_a_upc_prints_the_upc(client, inv):
+def test_an_item_with_a_upc_prints_its_q_code(client, inv):
     inv.pens.barcode = "012345678905"
+    inv.pens.label_code = "Q7K2"
     db.session.commit()
     login(client, "test:operator")
     html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
-    assert "^FD012345678905^FS" in html
+    assert "^FDQ7K2^FS" in html and "^FD012345678905^FS" not in html
     assert InvLabelCode.query.count() == 0
 
 
@@ -594,16 +595,8 @@ def test_an_operator_cannot_assign_a_number(client, inv):
     login(client, "test:operator")
     response = client.post(LABEL.format(inv.pens.id), follow_redirects=True)
     db.session.refresh(inv.pens)
-    assert inv.pens.barcode is None
-    assert "Only an inventory admin can give an item a barcode." in response.get_data(as_text=True)
-
-
-def test_an_unprintable_barcode_is_refused(client, inv):
-    inv.pens.barcode = "X" * 21
-    db.session.commit()
-    login(client, "test:operator")
-    response = client.post(LABEL.format(inv.pens.id), follow_redirects=True)
-    assert "a barcode cannot print" in response.get_data(as_text=True)
+    assert inv.pens.label_code is None
+    assert "Only an inventory admin can give an item a Q code." in response.get_data(as_text=True)
 
 
 def test_a_tracked_item_has_no_print_label_route(client, inv):
@@ -611,13 +604,14 @@ def test_a_tracked_item_has_no_print_label_route(client, inv):
     assert client.post(LABEL.format(inv.laptop.id)).status_code == 404
 
 
-def test_the_batch_screen_queues_an_item_with_a_upc(client, inv):
+def test_the_batch_screen_prints_the_q_code_for_a_scanned_upc(client, inv):
     inv.pens.barcode = "012345678905"
+    inv.pens.label_code = "Q7K2"
     db.session.commit()
     login(client, "test:operator")
     html = client.post("/inv/admin/labels/reprint",
                        data={"codes": "012345678905"}).get_data(as_text=True)
-    assert "Not printed" not in html and "^FD012345678905^FS" in html
+    assert "Not printed" not in html and "^FDQ7K2^FS" in html
 
 
 def test_the_print_label_button_shows_to_who_can_use_it(client, inv):
@@ -626,7 +620,7 @@ def test_the_print_label_button_shows_to_who_can_use_it(client, inv):
     assert "Print label" not in client.get(url).get_data(as_text=True)
     login(client, "test:invadmin")
     assert "Print label" in client.get(url).get_data(as_text=True)
-    inv.pens.barcode = "Q007"
+    inv.pens.label_code = "Q007"
     db.session.commit()
     login(client, "test:operator")
     assert "Print label" in client.get(url).get_data(as_text=True)
@@ -636,7 +630,8 @@ def test_a_stale_on_hand_form_cannot_erase_a_new_barcode(client, inv):
     login(client, "test:invadmin")
     page = client.get(f"/inv/admin/items/{inv.pens.id}?tab=on_hand").get_data(as_text=True)
     assert 'name="barcode_was" value=""' in page
-    client.post(LABEL.format(inv.pens.id))
+    client.post(f"/inv/admin/items/{inv.pens.id}/on-hand",
+                data={"pack_size": "", "barcode": "PEN-12", "barcode_was": ""})
     response = client.post(f"/inv/admin/items/{inv.pens.id}/on-hand",
                            data={"pack_size": "12", "barcode": "", "barcode_was": ""},
                            follow_redirects=True)
@@ -690,3 +685,52 @@ def test_item_label_page_from_picking_links_the_next_item(client, alloc, inv):
     assert f'href="/inv/admin/items/{stamps.id}?tab=on_hand&amp;picking={event}">Next item' in html
     html = client.post(LABEL.format(stamps.id), data={"picking": event}).get_data(as_text=True)
     assert f'href="/inv/picking?event={event}#no-barcode">Back to Picking' in html
+
+
+def test_item_with_maker_barcode_gets_a_q_code_too(client, inv):
+    import json
+    inv.pens.barcode = "012345678905"
+    db.session.commit()
+    login(client, "test:invadmin")
+    html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
+    db.session.refresh(inv.pens)
+    code = inv.pens.label_code
+    assert code[0] == "Q" and shape(code) == code and inv.pens.barcode == "012345678905"
+    assert f"^FD{code}^FS" in html and "^FD012345678905^FS" not in html
+    event = db.session.query(ConfigAuditEvent).filter_by(entity_id=str(inv.pens.id)).one()
+    assert json.loads(event.changes_json) == {"label_code": {"old": None, "new": code}}
+
+
+def test_on_hand_tab_shows_label_code_and_maker_barcode_apart(client, inv):
+    inv.pens.barcode = "012345678905"
+    inv.pens.label_code = "Q7K2"
+    db.session.commit()
+    login(client, "test:invadmin")
+    page = client.get(f"/inv/admin/items/{inv.pens.id}?tab=on_hand").get_data(as_text=True)
+    assert "Label code" in page and "Q7K2" in page and "Maker barcode" in page
+    inv.pens.label_code = None
+    db.session.commit()
+    page = client.get(f"/inv/admin/items/{inv.pens.id}?tab=on_hand").get_data(as_text=True)
+    assert "Gives this item a Q code." in page
+
+
+@pytest.mark.parametrize("value", ["q-7k2", "Q7K2", "C001"])
+def test_maker_barcode_cannot_be_a_label_code(client, inv, value):
+    login(client, "test:invadmin")
+    response = client.post(f"/inv/admin/items/{inv.pens.id}/on-hand",
+                           data={"pack_size": "", "barcode": value, "barcode_was": ""},
+                           follow_redirects=True)
+    assert "That is a label code, not a maker barcode." in response.get_data(as_text=True)
+    assert db.session.get(SupplyItem, inv.pens.id).barcode is None
+
+
+def test_maker_barcode_cannot_equal_another_items_label_code(client, inv):
+    from app.models import InvLabelPrefix
+    inv.laptop.label_code = "Q7K2"
+    db.session.get(InvLabelPrefix, "Q").is_active = False
+    db.session.commit()
+    login(client, "test:invadmin")
+    response = client.post(f"/inv/admin/items/{inv.pens.id}/on-hand",
+                           data={"pack_size": "", "barcode": "Q7K2", "barcode_was": ""},
+                           follow_redirects=True)
+    assert "Q7K2 is already on Laptop." in response.get_data(as_text=True)

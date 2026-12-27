@@ -89,7 +89,7 @@ def test_issued_unbound_label_is_unused_and_unissued_is_unknown(inv):
 
 
 def test_an_item_label_or_barcode_finds_the_item(inv):
-    inv.pens.barcode = "Q001"
+    inv.pens.label_code = "Q001"
     inv.laptop.barcode = "012345678905"
     db.session.flush()
     assert resolve("q001").kind == KIND_ITEM

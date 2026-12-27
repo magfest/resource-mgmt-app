@@ -167,7 +167,7 @@ def test_page_puts_shopping_above_no_barcode(client, alloc, inv):
     page = client.get(PAGE).get_data(as_text=True)
     order = [page.index(h) for h in ("<h2>Orders</h2>", "<h2>Shopping list</h2>",
                                      "<h2>Pool check</h2>",
-                                     '<h2 id="no-barcode">Items with no barcode</h2>',
+                                     '<h2 id="no-barcode">Items with no Q label</h2>',
                                      "<h2>Printers with no order to ride on</h2>")]
     assert order == sorted(order)
     for text in ("Buy", "Started orders need more than the warehouse holds.", "about 7",
@@ -209,9 +209,9 @@ def test_missing_printer_tells_a_supply_admin_who_to_ask(client, alloc, inv, she
 ITEM_LABELS = "/inv/picking/item-labels"
 
 
-def _stamps(inv, barcode=None):
+def _stamps(inv, label_code=None):
     stamps = SupplyItem(category_id=inv.category.id, item_name="Stamp", unit="each",
-                        barcode=barcode)
+                        label_code=label_code)
     db.session.add(stamps)
     db.session.flush()
     return stamps
@@ -223,7 +223,7 @@ def _item_jobs():
 
 def test_bulk_print_numbers_and_queues_every_item(client, alloc, inv):
     route_printer(INV_JOB_ITEM)
-    stamps = _stamps(inv, barcode="Q005")
+    stamps = _stamps(inv, label_code="Q005")
     supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
     db.session.commit()
     login(client, "test:invadmin")
@@ -232,7 +232,7 @@ def test_bulk_print_numbers_and_queues_every_item(client, alloc, inv):
     response = client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 2,
                                               "page_token": "abc123"})
     assert response.headers["Location"].endswith("#no-barcode")
-    code = db.session.get(SupplyItem, inv.pens.id).barcode
+    code = db.session.get(SupplyItem, inv.pens.id).label_code
     assert code[0] == "Q" and len(code) == 4
     assert sorted(_item_jobs()) == sorted([(code, "QUEUED"), ("Q005", "QUEUED")])
     page = client.get(response.headers["Location"]).get_data(as_text=True)
@@ -241,8 +241,8 @@ def test_bulk_print_numbers_and_queues_every_item(client, alloc, inv):
 
 def test_bulk_print_skips_items_already_queued(client, alloc, inv):
     printer = route_printer(INV_JOB_ITEM)
-    stamps = _stamps(inv, barcode="Q005")
-    inv.pens.barcode = "Q006"
+    stamps = _stamps(inv, label_code="Q005")
+    inv.pens.label_code = "Q006"
     supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
     db.session.add(InvPrintJob(printer_id=printer.id, job_type=INV_JOB_ITEM, code="Q005",
                                fields={}, status="CLAIMED", source="SCAN"))
@@ -260,7 +260,7 @@ def test_bulk_print_refuses_a_changed_count(client, alloc, inv):
     response = client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 3,
                                               "page_token": "t1"}, follow_redirects=True)
     assert CHANGED in response.get_data(as_text=True)
-    assert db.session.get(SupplyItem, inv.pens.id).barcode is None and _item_jobs() == []
+    assert db.session.get(SupplyItem, inv.pens.id).label_code is None and _item_jobs() == []
 
 
 def test_bulk_print_needs_an_inventory_admin(client, alloc, inv):

@@ -464,12 +464,10 @@ def print_container(container, actor: Actor, client_request_id=None) -> InvPrint
 
 
 def print_item(item, actor: Actor, client_request_id=None) -> InvPrintJob:
-    """Queue an item-type label for the item's barcode. It carries no date."""
-    if not item.barcode:
-        raise InventoryError("This item has no barcode to print.")
-    if not can_print_code(item.barcode):
-        raise InventoryError("This number cannot be printed as a barcode.")
-    return request_label(INV_JOB_ITEM, item.barcode, fields_for_item(item), actor,
+    """Queue an item-type label for the item's Q code. It carries no date."""
+    if not item.label_code:
+        raise InventoryError("This item has no Q code to print.")
+    return request_label(INV_JOB_ITEM, item.label_code, fields_for_item(item), actor,
                          INV_JOB_SOURCE_SCAN, client_request_id=client_request_id)
 
 

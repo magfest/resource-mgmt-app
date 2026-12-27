@@ -305,7 +305,7 @@ def test_creating_the_container_then_starting_a_count(client, ct):
 
 
 def test_find_resolves_items_and_refuses_units_and_serialized(client, ct):
-    ct.pens.barcode = "Q001"
+    ct.pens.label_code = "Q001"
     ct.laptop.barcode = "999"
     db.session.commit()
     ok = client.post(FIND, json={"code": "Q001"}).get_json()

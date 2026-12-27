@@ -448,7 +448,7 @@ def scan_label_options():
                        inactive=not container.is_active,
                        has_history=last_job_for(container=container) is not None)
     item = resolution.item
-    return jsonify(ok=True, kind=KIND_ITEM, code=item.barcode or resolution.code,
+    return jsonify(ok=True, kind=KIND_ITEM, code=item.label_code or resolution.code,
                    title=item.item_name, inactive=not item.is_active)
 
 

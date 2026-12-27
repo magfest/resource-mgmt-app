@@ -38,7 +38,7 @@ SCAN_ORDER_OR_TOTE = "Scan an order or tote first."
 SCAN_ASSET_TAG = "Scan the asset tag."
 LEADS_RESERVE = "Ask a lead to reserve these first."
 UNKNOWN_SCAN = "Not an order, tote, item or asset tag."
-MAKER_BARCODE = "That's the maker's barcode. Scan the I- label."
+MAKER_BARCODE = "That's the maker's barcode. Scan the Q label."
 TWO_ITEMS = "Two items share that barcode. Ask a Supply admin."
 TOTE_RACE = "Someone added that tote just now. Scan it again."
 # Counts over 5 open the pad empty, so the picker types what they counted; small counts keep
@@ -431,7 +431,12 @@ def _scan(code: str | None, pick_code: str | None, tote_code: str | None,
     if resolution.kind == KIND_UNIT:
         return _unit_scan(resolution.unit, pick, tote_code, actor)
     if resolution.kind == KIND_ITEM:
-        return _item_scan(resolution.item, pick, tote_code)
+        item = resolution.item
+        # The resolver reaches an item by its Q code or by its maker barcode; only the
+        # Q label is picked, so a box's barcode never stands in for a counted line.
+        if not item.is_serialized and resolution.code != item.label_code:
+            raise InventoryError(MAKER_BARCODE)
+        return _item_scan(item, pick, tote_code)
     if resolution.kind == KIND_AMBIGUOUS:
         if all(isinstance(c, InvUnit) for c in resolution.candidates):
             raise InventoryError(TWO_ASSETS)

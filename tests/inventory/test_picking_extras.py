@@ -39,7 +39,7 @@ def test_pool_check_compares_waiting_with_on_hand(alloc, inv):
 
 def test_items_with_no_barcode_on_open_orders(alloc, inv):
     inv.pens.barcode = None
-    stamps = _item(inv, "Stamp", barcode="Q001")
+    stamps = _item(inv, "Stamp", label_code="Q001")
     boards = _item(inv, "Whiteboard", pick_at_pickup=True)
     first = supply_order(alloc, alloc.alpha, [(inv.pens, 10), (stamps, 2), (boards, 1)])
     second = supply_order(alloc, alloc.beta, [(inv.pens, 5), (inv.laptop, 1)])
@@ -52,13 +52,13 @@ def test_items_with_no_barcode_on_open_orders(alloc, inv):
 
 def _job(item, status):
     printer = route_printer(INV_JOB_ITEM)
-    db.session.add(InvPrintJob(printer_id=printer.id, job_type=INV_JOB_ITEM, code=item.barcode,
+    db.session.add(InvPrintJob(printer_id=printer.id, job_type=INV_JOB_ITEM, code=item.label_code,
                                fields={}, status=status, source="SCAN"))
     db.session.flush()
 
 
 def test_numbered_item_without_a_sent_label_stays_listed(alloc, inv):
-    inv.pens.barcode = "Q001"
+    inv.pens.label_code = "Q001"
     supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
     _job(inv.pens, "QUEUED")
     assert [(r.item.item_name, r.numbered) for r in no_barcode_items(
@@ -66,16 +66,17 @@ def test_numbered_item_without_a_sent_label_stays_listed(alloc, inv):
 
 
 def test_item_leaves_the_list_once_its_label_is_sent(alloc, inv):
-    inv.pens.barcode = "Q001"
+    inv.pens.label_code = "Q001"
     supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
     _job(inv.pens, "SENT")
     assert no_barcode_items(pick_overview(alloc.event)) == []
 
 
-def test_a_maker_barcode_is_never_listed(alloc, inv):
+def test_no_q_label_list_ignores_maker_barcodes(alloc, inv):
     inv.pens.barcode = "012345678905"
     supply_order(alloc, alloc.alpha, [(inv.pens, 10)])
-    assert no_barcode_items(pick_overview(alloc.event)) == []
+    assert [(r.item.item_name, r.numbered) for r in no_barcode_items(
+        pick_overview(alloc.event))] == [("Blue Pen", False)]
 
 
 def test_picked_more_than_ordered(alloc, inv):
@@ -108,5 +109,5 @@ def test_page_shows_the_extras(client, alloc, inv):
     login(client, "test:operator")
     page = client.get(f"/inv/picking?event={alloc.event.id}").get_data(as_text=True)
     assert "Pool check" in page and "Whiteboard" in page
-    assert "Items with no barcode" in page and f"/inv/admin/items/{inv.pens.id}" in page
+    assert "Items with no Q label" in page and f"/inv/admin/items/{inv.pens.id}" in page
     assert "Picked more than ordered" not in page

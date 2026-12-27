@@ -52,7 +52,7 @@ def test_placeholder_item_scan_is_refused(alloc, inv):
     inv.pens.is_placeholder = True
     order, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(pick, tote)
-    inv.pens.barcode = "Q01A"
+    inv.pens.label_code = "Q01A"
     db.session.flush()
     with pytest.raises(InventoryError, match="Blue Pen is not picked here."):
         pick_scan("Q01A", pick.code, code, PICKER)
@@ -81,7 +81,7 @@ def test_tote_joins_open_order_and_becomes_active(alloc, inv):
 
 def _two_orders(alloc, inv):
     """Order A picking into C01J with one pen in it, and order B owning tote C01K."""
-    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
     first, a_pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(a_pick, tote)
     pick_counted(a_pick.code, code, _lines(first)[0].id, 1, PICKER)
@@ -141,11 +141,11 @@ def test_reopening_an_order_with_two_totes_asks_for_one(alloc, inv):
 
 
 def test_refusals_say_what_to_do(alloc, inv):
-    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
     _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     with pytest.raises(InventoryError,
                        match=re.escape(f"{pick.code} is open. Scan a tote for it.")):
-        pick_scan("PEN-123", pick.code, None, PICKER)
+        pick_scan("Q0PN", pick.code, None, PICKER)
     code = _active(pick, tote)
     make_asset(alloc.tv, "A009")
     with pytest.raises(InventoryError, match=r"^Not on this order\. Put it back\.$"):
@@ -155,7 +155,7 @@ def test_refusals_say_what_to_do(alloc, inv):
 def test_unknown_digits_get_the_maker_barcode_message(alloc, inv):
     _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(pick, tote)
-    with pytest.raises(InventoryError, match="That's the maker's barcode. Scan the I- label."):
+    with pytest.raises(InventoryError, match="That's the maker's barcode. Scan the Q label."):
         pick_scan("012345678905", pick.code, code, PICKER)
 
 
@@ -186,38 +186,38 @@ def test_tote_from_an_earlier_event_is_free(alloc, inv):
 
 
 def test_item_before_tote_says_scan_a_tote_first(alloc, inv):
-    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
     _, pick, _ = _open(alloc, inv, [(inv.pens, 40)])
     with pytest.raises(InventoryError, match="Scan an order or tote first"):
-        pick_scan("PEN-123", None, None, PICKER)
+        pick_scan("Q0PN", None, None, PICKER)
     with pytest.raises(InventoryError,
                        match=re.escape(f"{pick.code} is open. Scan a tote for it.")):
-        pick_scan("PEN-123", pick.code, None, PICKER)
+        pick_scan("Q0PN", pick.code, None, PICKER)
 
 
 def test_counted_prompt_offers_remaining(alloc, inv):
-    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
     order, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(pick, tote)
     line_id = _lines(order)[0].id
-    answer = pick_scan("PEN-123", pick.code, code, PICKER)
+    answer = pick_scan("Q0PN", pick.code, code, PICKER)
     assert answer["prompt"] == {"work_line_id": line_id, "item": "Blue Pen",
                                 "needed": 40, "picked": 0, "remaining": 40, "start": None}
     pick_counted(pick.code, code, line_id, 15, PICKER)
-    assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["remaining"] == 25
+    assert pick_scan("Q0PN", pick.code, code, PICKER)["prompt"]["remaining"] == 25
 
 
 def test_counted_prompt_prefills_only_small_counts(alloc, inv):
-    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
     order, pick, tote = _open(alloc, inv, [(inv.pens, 19)])
     code = _active(pick, tote)
     line_id = _lines(order)[0].id
     pick_counted(pick.code, code, line_id, 3, PICKER)
-    assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["start"] is None
+    assert pick_scan("Q0PN", pick.code, code, PICKER)["prompt"]["start"] is None
     pick_counted(pick.code, code, line_id, 11, PICKER)
-    assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["start"] == 5
+    assert pick_scan("Q0PN", pick.code, code, PICKER)["prompt"]["start"] == 5
     pick_counted(pick.code, code, line_id, 2, PICKER)
-    assert pick_scan("PEN-123", pick.code, code, PICKER)["prompt"]["start"] == 3
+    assert pick_scan("Q0PN", pick.code, code, PICKER)["prompt"]["start"] == 3
 
 
 def test_counted_over_remaining_is_refused(alloc, inv):
@@ -236,22 +236,22 @@ def test_counted_over_remaining_is_refused(alloc, inv):
 
 
 def test_full_line_refuses_a_second_scan(alloc, inv):
-    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
     order, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(pick, tote)
     pick_counted(pick.code, code, _lines(order)[0].id, 40, PICKER)
     with pytest.raises(InventoryError, match=r"^All 40 Blue Pen are picked\. Put this one back\.$"):
-        pick_scan("PEN-123", pick.code, code, PICKER)
+        pick_scan("Q0PN", pick.code, code, PICKER)
 
 
 def test_full_single_line_says_already_picked(alloc, inv):
-    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
     order, pick, tote = _open(alloc, inv, [(inv.pens, 1)])
     code = _active(pick, tote)
     pick_counted(pick.code, code, _lines(order)[0].id, 1, PICKER)
     with pytest.raises(InventoryError,
                        match=r"^Blue Pen is already picked\. Put this one back\.$"):
-        pick_scan("PEN-123", pick.code, code, PICKER)
+        pick_scan("Q0PN", pick.code, code, PICKER)
 
 
 def test_reserved_line_takes_only_its_assets(alloc, inv):
@@ -394,3 +394,21 @@ def test_order_payload_lists_reserved_codes_still_to_take(alloc, inv):
     code = _active(pick, tote)
     pick_scan("A001", pick.code, code, PICKER)
     assert order_payload(pick)["lines"][0]["take"] == ["A002"]
+
+
+def test_pick_refuses_the_maker_barcode_when_a_q_code_exists(alloc, inv):
+    inv.pens.barcode = "PEN-123"
+    inv.pens.label_code = "Q0PN"
+    _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
+    code = _active(pick, tote)
+    with pytest.raises(InventoryError, match="That's the maker's barcode. Scan the Q label."):
+        pick_scan("PEN-123", pick.code, code, PICKER)
+    assert pick_scan("q-0pn", pick.code, code, PICKER)["prompt"]["remaining"] == 40
+
+
+def test_a_maker_barcode_on_an_item_with_no_q_code_is_refused_too(alloc, inv):
+    inv.pens.barcode = "PEN-123"
+    _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
+    code = _active(pick, tote)
+    with pytest.raises(InventoryError, match="That's the maker's barcode. Scan the Q label."):
+        pick_scan("PEN-123", pick.code, code, PICKER)

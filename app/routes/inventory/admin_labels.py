@@ -83,9 +83,7 @@ def _find(code: str) -> _Found | None:
         c = db.session.query(InvContainer).filter_by(label_code=labelled).first()
         return _Found(labelled, INV_JOB_CONTAINER, fields_for_container(c), container=c) if c else None
     if labelled is not None and labelled[0] == PREFIX_ITEM:
-        item = (db.session.query(SupplyItem)
-                .filter((SupplyItem.label_code == labelled) | (SupplyItem.barcode == labelled))
-                .first())
+        item = db.session.query(SupplyItem).filter_by(label_code=labelled).first()
         return _Found(labelled, INV_JOB_ITEM, fields_for_item(item)) if item else None
     code = labelled or code
     ident = db.session.query(InvUnitIdentifier).filter(
@@ -93,9 +91,11 @@ def _find(code: str) -> _Found | None:
         InvUnitIdentifier.normalized_value == code,
         InvUnitIdentifier.retired_at.is_(None)).first()
     if ident is None:
-        # A maker barcode on a count-only item.
+        # A maker barcode finds its item; the label printed is the item's Q code.
         item = db.session.query(SupplyItem).filter_by(barcode=code).first()
-        return _Found(code, INV_JOB_ITEM, fields_for_item(item)) if item else None
+        if item is None or not item.label_code:
+            return None
+        return _Found(item.label_code, INV_JOB_ITEM, fields_for_item(item))
     unit = ident.unit
     job_type = (INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED
                 else INV_JOB_OWNED_UNIT)
