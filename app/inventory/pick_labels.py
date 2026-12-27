@@ -220,10 +220,13 @@ def finish_pick(pick: InvPick, actor: Actor, confirm_empty: bool = False) -> dic
             queue_tote_label(pick, tote, actor, f"tote-{tote.id}-{stamp}", printer, rooms)
     state = pick_state(pick, lines)
     short = [{"words": line.words, "short": line.short} for line in lines if line.short]
-    message = f"Partial: {_plural(len(short), 'line')} short." if short else "Complete."
-    if due:
-        # A label waits in the queue until the print station polls; say so when it is not.
-        where = "printing" if printer_status(printer)["station_seen"] else (
-            "queued; print station offline")
-        message += f" {_plural(len(due), 'tote label')} {where}."
-    return {"state": state, "labels": len(due), "short": short, "message": message}
+    message = f"{_plural(len(short), 'line')} short." if short else "Complete."
+    offline = bool(due) and not printer_status(printer)["station_seen"]
+    if offline:
+        # A label waits in the queue until the print station polls, so a person must start it.
+        labels = "Tote label" if len(due) == 1 else f"{len(due)} tote labels"
+        message += f" {labels} not printed: see a team lead or inventory admin."
+    elif due:
+        message += f" {_plural(len(due), 'tote label')} printing."
+    return {"state": state, "labels": len(due), "short": short, "message": message,
+            "warn": bool(short) or offline}

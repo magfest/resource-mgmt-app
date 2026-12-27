@@ -33,7 +33,8 @@
 
   function lineCount(line) {
     if (line.kind === 'AT_PICKUP') { return 'at pickup'; }
-    if (line.kind === 'PLACEHOLDER') { return 'not picked'; }
+    // A placeholder is never picked, so "not picked" would read as "not picked yet".
+    if (line.kind === 'PLACEHOLDER') { return 'nothing to pick'; }
     return line.picked + ' / ' + line.needed;
   }
 
@@ -46,15 +47,18 @@
     return parts.join(' \u00b7 ');
   }
 
+  // Labels, not a question: the empty readout already asks for a number. "Still needed" is
+  // the order's own count; "left" reads as stock on hand, which the inventory cannot tell.
   function padLines(prompt, toteCode) {
-    return [prompt.item,
-            'Needed ' + prompt.needed + ', picked ' + prompt.picked + ', ' + prompt.remaining + ' left.',
-            'How many with ' + toteCode + '?'];
+    return [prompt.item, 'Still needed: ' + prompt.remaining, destination(toteCode)];
   }
+
+  // Names where things go, not the container's kind, so a pallet or bin can take the label.
+  function destination(code) { return 'Destination Loc: ' + code; }
 
   // Matches over_remaining in pick_scan.py, which refuses the same count on the server.
   function overText(left) {
-    return 'Only ' + left + ' left. If you put in more, take the extras out.';
+    return 'Only ' + left + ' more needed. Take the extras out.';
   }
 
   // What Finish left short, so the picker can chase it before the next order.
@@ -108,13 +112,14 @@
     S.showMessage(text, 'error');
   }
 
+  // The one instruction on the screen leads the sticky header, so it stays in view while
+  // the list scrolls. The team lead orders the work, so the pickup time is not shown.
   function headNode() {
     var head = el('div', 'cnt-head');
-    head.appendChild(el('div', 'cnt-title', order.public_id + ' \u00b7 ' + order.department));
-    head.appendChild(el('div', 'cnt-sub',
-      order.pickup ? 'Pickup ' + order.pickup : 'Pickup time not set'));
-    head.appendChild(el('div', 'cnt-sub',
-      toteCode ? 'Tote: ' + toteCode + ' (active)' : MESSAGES.scanTote));
+    head.appendChild(el('div', 'cnt-step', toteCode ? MESSAGES.scanThings : MESSAGES.scanTote));
+    head.appendChild(el('div', 'cnt-title', order.department));
+    head.appendChild(el('div', 'cnt-sub', order.public_id));
+    if (toteCode) { head.appendChild(el('div', 'cnt-sub', destination(toteCode))); }
     return head;
   }
 
@@ -163,7 +168,6 @@
       box.appendChild(lineNode(line));
     });
     var foot = el('div', 'cnt-foot');
-    foot.appendChild(el('div', 'cnt-sub', toteCode ? MESSAGES.scanThings : MESSAGES.scanTote));
     foot.appendChild(button('Finish picking', 'cnt-submit', function () { finish(false); }));
     box.appendChild(foot);
     panel.appendChild(box);
@@ -236,7 +240,8 @@
         finished = true;
         render();
         S.feedback('ok');
-        S.showMessage(answer.message, 'ok');
+        // Amber when a line is short or a label did not print: a person has more to do.
+        S.showMessage(answer.message, answer.warn ? 'warn' : 'ok');
         refocus();
       });
     }).catch(function () { fail(MESSAGES.failed); });

@@ -31,7 +31,7 @@ def test_same_person_gets_the_open_order_back(scanner):
     device, _, pick, picker = scanner
     assert device.pick_id == pick.id and device.pick_user_id == "test:operator"
     answer = pick_resume(picker)
-    assert answer["message"] == f"Back on {pick.code}. Tote C-0050 active."
+    assert answer["message"] == f"Back on {pick.code}. Destination Loc: C-0050."
     assert answer["tote"] == "C-0050" and answer["order"]["public_id"] == pick.code
 
 
@@ -104,6 +104,6 @@ def test_resume_route_answers(client, alloc, inv):
     answer = client.post("/inv/scan/api/pick/resume",
                          json={"client_request_id": "rs-resume"}).get_json()
     assert answer["ok"] is True and answer["tote"] == "C-0050"
-    assert answer["message"] == f"Back on {pick.code}. Tote C-0050 active."
+    assert answer["message"] == f"Back on {pick.code}. Destination Loc: C-0050."
     db.session.expire_all()
     assert db.session.get(InvDevice, device.id).pick_user_id == "test:operator"

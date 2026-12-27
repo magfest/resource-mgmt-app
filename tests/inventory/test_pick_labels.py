@@ -167,7 +167,7 @@ def test_finish_prints_only_unlabeled_totes(alloc, inv, sheet_route):
     answer = finish_pick(pick, ADMIN)
     jobs = InvPrintJob.query.all()
     assert [(job.job_type, job.code) for job in jobs] == [(INV_JOB_PICK_TOTE, "C-0051")]
-    assert answer == {"state": PICK_COMPLETE, "labels": 1, "short": [],
+    assert answer == {"state": PICK_COMPLETE, "labels": 1, "short": [], "warn": False,
                       "message": "Complete. 1 tote label printing."}
     assert new.label_printed_at is not None and new.label_rooms == []
 
@@ -193,7 +193,8 @@ def test_finish_reports_partial_with_short_count(alloc, inv, sheet_route):
     _put(pick, tote, order, 30)
     answer = finish_pick(pick, ADMIN)
     assert answer["state"] == PICK_PARTIAL
-    assert answer["message"] == "Partial: 1 line short. 1 tote label printing."
+    assert answer["message"] == "1 line short. 1 tote label printing."
+    assert answer["warn"] is True, "a short line is shown in amber, not green"
 
 
 def test_finish_with_nothing_picked_asks_first(alloc, inv, sheet_route):
@@ -207,7 +208,7 @@ def test_confirmed_empty_finish_prints_no_label(alloc, inv, sheet_route):
     _, pick, _ = _picking(alloc, inv, "C-0050")
     answer = finish_pick(pick, ADMIN, confirm_empty=True)
     assert answer["labels"] == 0 and pick.finished_at is not None
-    assert answer["state"] == PICK_PARTIAL and answer["message"] == "Partial: 1 line short."
+    assert answer["state"] == PICK_PARTIAL and answer["message"] == "1 line short."
 
 
 def test_finish_with_nothing_to_pick_does_not_ask(alloc, inv, sheet_route):
@@ -235,7 +236,17 @@ def test_finish_says_offline_when_the_station_is_unseen(alloc, inv, sheet_route)
     order, pick, (tote,) = _picking(alloc, inv, "C-0050")
     _put(pick, tote, order, 40)
     answer = finish_pick(pick, ADMIN)
-    assert answer["message"].endswith("1 tote label queued; print station offline.")
+    assert answer["message"] == (
+        "Complete. Tote label not printed: see a team lead or inventory admin.")
+    assert answer["warn"] is True
+
+
+def test_finish_offline_counts_more_than_one_label(alloc, inv, sheet_route):
+    order, pick, (first, second) = _picking(alloc, inv, "C-0050", "C-0051")
+    _put(pick, first, order, 20)
+    _put(pick, second, order, 20)
+    assert finish_pick(pick, ADMIN)["message"] == (
+        "Complete. 2 tote labels not printed: see a team lead or inventory admin.")
 
 
 def test_render_job_uses_the_tote_layout(alloc, inv, sheet_route):

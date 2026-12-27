@@ -29,8 +29,7 @@ from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNUSED, resolve,
 )
 from app.models import (
-    InvContainer, InvDevice, InvPick, InvPickEntry, InvPickTote, InvUnit, SupplyItem, SupplyOrderDetail,
-    WorkLine,
+    InvContainer, InvDevice, InvPick, InvPickEntry, InvPickTote, InvUnit, SupplyItem, WorkLine,
 )
 from app.models.constants import INV_CONDITION_IN_SERVICE, INV_PREP_FAILED_CHECK
 
@@ -90,15 +89,15 @@ def _still_to_take(line: PickLine, picked_ids: set[int]) -> list[InvUnit]:
 
 
 def order_payload(pick: InvPick) -> dict:
-    """Return the open order as the station draws it."""
+    """Return the open order as the station draws it.
+
+    The pickup time is left out: the team lead sets the picking order, not the picker.
+    """
     lines = _lines(pick)
     picked_ids = _picked_unit_ids(pick)
-    detail = (db.session.get(SupplyOrderDetail, pick.work_item_id)
-              if pick.work_item_id is not None else None)
     return {
         "public_id": pick.code,
         "department": pick.department.name,
-        "pickup": detail.pickup_time if detail is not None else None,
         "state": pick_state(pick, lines),
         "lines": [{"words": line.words, "needed": line.needed, "picked": line.picked,
                    "kind": line.kind, "techops": line.service_type_id is not None,
@@ -123,8 +122,9 @@ def _active_tote(pick: InvPick, tote_code: str | None) -> InvPickTote | None:
             .first())
 
 
-def _not_on(pick: InvPick) -> InventoryError:
-    return InventoryError(f"Not on {pick.code}.")
+def _not_on() -> InventoryError:
+    # The header already shows the order code, so the refusal spends its words on the remedy.
+    return InventoryError("Not on this order. Put it back.")
 
 
 def _looks_like_upc(code: str | None) -> bool:
@@ -138,10 +138,15 @@ def _still_open(pick: InvPick) -> bool:
     return pick_state(pick, _lines(pick)) == PICK_IN_PROGRESS
 
 
+def _destination(code: str) -> str:
+    """Label where picked things go; a pallet or bin may take the place of a tote."""
+    return f"Destination Loc: {code}."
+
+
 def _switched(new: InvPick, old: InvPick | None, tote_part: str) -> str:
     """Name the order left open when a scan moves the page to another order."""
     if old is None or old.id == new.id or not _still_open(old):
-        return f"{new.code} open. {tote_part}"
+        return f"Order open. {tote_part}"
     return f"Switched to {new.code}. {tote_part} {old.code} is still open."
 
 
@@ -156,7 +161,9 @@ def _need_tote(pick: InvPick | None, tote_code: str | None) -> InvPickTote:
 
 
 def _full(line: PickLine) -> InventoryError:
-    return InventoryError(f"All {line.needed} picked for {line.words}.")
+    if line.needed == 1:
+        return InventoryError(f"{line.words} is already picked. Put this one back.")
+    return InventoryError(f"All {line.needed} {line.words} are picked. Put this one back.")
 
 
 def _at_pickup(line: PickLine) -> InventoryError:
@@ -177,7 +184,7 @@ def _opened(pick: InvPick, pick_code: str | None, tote_code: str | None) -> dict
     if tote is None:
         return _answer(pick, None, _switched(pick, previous, "Scan a tote."))
     code = tote.container.label_code
-    return _answer(pick, code, _switched(pick, previous, f"Tote {code} active."))
+    return _answer(pick, code, _switched(pick, previous, _destination(code)))
 
 
 def _tote_scan(container: InvContainer, pick: InvPick | None, actor: Actor) -> dict:
@@ -194,18 +201,18 @@ def _tote_scan(container: InvContainer, pick: InvPick | None, actor: Actor) -> d
         if row is None or (event is not None and row.event_cycle_id != event.id):
             raise InventoryError(SCAN_ORDER_FIRST)
         owner = _checked(row.pick)
-        return _answer(owner, code, f"{owner.code} open. Tote {code} active.")
+        return _answer(owner, code, f"Order open. {_destination(code)}")
     row = (db.session.query(InvPickTote)
            .filter_by(event_cycle_id=pick.event_cycle_id, container_id=container.id).first())
     if row is not None and row.pick_id != pick.id:
         owner = _checked(row.pick)
-        message = f"Switched to {owner.code}. Tote {code} active."
+        message = f"Switched to {owner.code}. {_destination(code)}"
         if _still_open(pick):
             message += f" {pick.code} is still open."
         return _answer(owner, code, message)
     _checked(pick)
     if row is not None:
-        return _answer(pick, code, f"Tote {code} active.")
+        return _answer(pick, code, _destination(code))
     try:
         with savepoint():
             db.session.add(InvPickTote(pick_id=pick.id, container_id=container.id,
@@ -215,7 +222,7 @@ def _tote_scan(container: InvContainer, pick: InvPick | None, actor: Actor) -> d
     except IntegrityError as exc:
         raise InventoryError(TOTE_RACE) from exc
     mark_written(pick)
-    return _answer(pick, code, f"Tote {code} added to {pick.code}.", added=True)
+    return _answer(pick, code, f"{code} added to this order.", added=True)
 
 
 def _item_scan(item: SupplyItem, pick: InvPick | None, tote_code: str | None) -> dict:
@@ -224,7 +231,7 @@ def _item_scan(item: SupplyItem, pick: InvPick | None, tote_code: str | None) ->
         raise InventoryError(SCAN_ASSET_TAG)
     matches = [line for line in _lines(pick) if line.item is not None and line.item.id == item.id]
     if not matches:
-        raise _not_on(pick)
+        raise _not_on()
     line = next((line for line in matches if line.short), matches[0])
     if line.kind in NOT_PICKED_KINDS:
         raise _at_pickup(line)
@@ -255,7 +262,7 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     line_lock_query(work_line_id).one_or_none()
     line = next((line for line in _lines(pick) if line.work_line_id == work_line_id), None)
     if line is None:
-        raise _not_on(pick)
+        raise _not_on()
     if line.kind in NOT_PICKED_KINDS:
         raise _at_pickup(line)
     if line.kind == LINE_ASSET:
@@ -271,14 +278,17 @@ def pick_counted(pick_code: str, tote_code: str, work_line_id: int, quantity: in
     mark_written(pick)
     db.session.flush()
     code = tote.container.label_code
-    return _answer(pick, code, f"{quantity} {line.words} with {code}. "
-                               f"{line.picked + quantity} of {line.needed}.",
+    return _answer(pick, code, f"{quantity} {line.words} into {code}. "
+                               f"{line.picked + quantity} of {line.needed} picked.",
                    undo_name=f"{quantity} {line.words}")
 
 
 def over_remaining(left: int) -> str:
-    """Refuse a count above what is left. The station builds the same words before sending."""
-    return f"Only {left} left. If you put in more, take the extras out."
+    """Refuse a count above what the line still needs; the station builds the same words.
+
+    "left" is avoided: pickers read it as stock on hand, which the inventory cannot tell.
+    """
+    return f"Only {left} more needed. Take the extras out."
 
 
 def _failed_check(unit: InvUnit) -> bool:
@@ -327,7 +337,7 @@ def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
         raise _at_pickup(matches[0])
     line_ids = sorted(line.work_line_id for line in matches if line.kind == LINE_ASSET)
     if not line_ids:
-        raise _not_on(pick)
+        raise _not_on()
     # Lines first, in id order, then the unit: the order the allocation rules lock in.
     for line_id in line_ids:
         line_lock_query(line_id).one_or_none()
@@ -366,8 +376,8 @@ def _unit_scan(unit: InvUnit, pick: InvPick | None, tote_code: str | None,
     mark_written(pick)
     db.session.flush()
     code = tote.container.label_code
-    return _answer(pick, code, f"{unit_phrase(unit)} with {code}. "
-                               f"{line.words} {line.picked + 1} of {line.needed}.",
+    return _answer(pick, code, f"{line.words} {unit_phrase(unit)} into {code}. "
+                               f"{line.picked + 1} of {line.needed} picked.",
                    undo_name=unit_phrase(unit))
 
 
@@ -476,4 +486,4 @@ def pick_resume(actor: Actor) -> dict:
         device.pick_tote_id = None
         return _answer(pick, None, f"Back on {pick.code}. Scan a tote.")
     code = tote.container.label_code
-    return _answer(pick, code, f"Back on {pick.code}. Tote {code} active.")
+    return _answer(pick, code, f"Back on {pick.code}. {_destination(code)}")

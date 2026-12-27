@@ -87,7 +87,7 @@ def test_finish_reports_the_state_and_closes_the_order(client, pk, sheet_route):
           work_line_id=pk.work_item.lines[0].id, quantity=30)
     answer = _post(client, FINISH, pick_code=pk.code)
     assert answer["ok"] is True and answer["state"] == "PARTIAL"
-    assert answer["message"] == "Partial: 1 line short. 1 tote label printing."
+    assert answer["message"] == "1 line short. 1 tote label printing." and answer["warn"] is True
     assert answer["short"] == [{"words": "Blue Pen", "short": 10}]
     assert pk.finished_at is not None
 
