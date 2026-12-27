@@ -1,4 +1,5 @@
 {% extends "layout/base.html" %}
+{% block page_attrs %} data-flash-at-anchor{% endblock %}
 {% block title %}Picking - Inventory{% endblock %}
 {% block content %}
 <style nonce="{{ csp_nonce }}">
@@ -46,17 +47,17 @@
 
 <h2>Orders</h2>
 {% if rows %}
-<table class="pick-table">
+<table class="pick-table responsive-cards">
   <thead><tr><th>Order</th><th>Department</th><th>Pickup</th><th>State</th><th>Short lines</th><th>Totes</th>{% if can_print %}<th></th>{% endif %}</tr></thead>
   <tbody>
   {% for r in rows %}
     <tr>
-      <td>{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.work_item.public_id }}</code></a>{% else %}<code>{{ r.work_item.public_id }}</code>{% endif %}</td>
-      <td>{{ r.department.name }}</td>
-      <td>{{ r.pickup or 'Not set' }}</td>
-      <td>{{ state_words[r.state] }}{% if r.over_picked %}<br><strong class="pick-flag">Picked more than ordered</strong>{% endif %}</td>
-      <td>{{ r.short_lines if r.state != 'NO_PICK' else '' }}</td>
-      <td>{% for code in r.totes %}<code>{{ code }}</code>{{ ', ' if not loop.last }}{% endfor %}</td>
+      <td data-label="Order">{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.work_item.public_id }}</code></a>{% else %}<code>{{ r.work_item.public_id }}</code>{% endif %}</td>
+      <td data-label="Department">{{ r.department.name }}</td>
+      <td data-label="Pickup">{{ r.pickup or 'Not set' }}</td>
+      <td data-label="State">{{ state_words[r.state] }}{% if r.over_picked %}<br><strong class="pick-flag">Picked more than ordered</strong>{% endif %}</td>
+      <td data-label="Short lines">{{ r.short_lines if r.state != 'NO_PICK' else '' }}</td>
+      <td data-label="Totes">{% for code in r.totes %}<code>{{ code }}</code>{{ ', ' if not loop.last }}{% endfor %}</td>
       {% if can_print %}
       <td>
         <form method="post" action="{{ url_for('inventory.picking_reprint', work_item_id=r.work_item.id) }}">
@@ -142,15 +143,15 @@
 <h2>Printers with no order to ride on</h2>
 <p class="muted">Approved TechOps printers for a department with no finalized main Supply order.</p>
 {% if printer_rows %}
-<table class="pick-table">
+<table class="pick-table responsive-cards">
   <thead><tr><th>Department</th><th>Code</th><th>Printers</th><th>State</th><th></th></tr></thead>
   <tbody>
   {% for r in printer_rows %}
     <tr>
-      <td>{{ r.department.name }}</td>
-      <td>{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.code }}</code></a>{% else %}<code>{{ r.code }}</code>{% endif %}</td>
-      <td>{{ r.printers }}</td>
-      <td>{{ state_words[r.state] }}</td>
+      <td data-label="Department">{{ r.department.name }}</td>
+      <td data-label="Code">{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.code }}</code></a>{% else %}<code>{{ r.code }}</code>{% endif %}</td>
+      <td data-label="Printers">{{ r.printers }}</td>
+      <td data-label="State">{{ state_words[r.state] }}</td>
       <td>
         <form method="post" action="{{ url_for('inventory.picking_printers_print', department_id=r.department.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -39,6 +39,21 @@
           setTimeout(function() { el.remove(); }, 300);
         }, timeout);
       });
+      // A page marked data-flash-at-anchor saves and lands on a spot further down. The message
+      // moves above that spot; at the top of a long page nobody sees it.
+      (function() {
+        var box = document.querySelector('.flash-container');
+        if (!box || !location.hash || !box.closest('[data-flash-at-anchor]')) return;
+        document.addEventListener('DOMContentLoaded', function() {
+          var target = document.getElementById(location.hash.slice(1));
+          if (!target) return;
+          var spot = target.closest('table') || target;
+          if (spot.parentElement.classList.contains('scroll-x')) spot = spot.parentElement;
+          spot.parentElement.insertBefore(box, spot);
+          target.style.scrollMarginTop = (box.offsetHeight + 16) + 'px';
+          box.scrollIntoView();
+        });
+      })();
     </script>
   {% endif %}
 {% endwith %}

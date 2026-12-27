@@ -279,3 +279,22 @@ def test_page_loads_with_printers_riding_on_a_main_order(client, alloc, inv):
     response = client.get(PAGE)
     assert response.status_code == 200
     assert "Blue Pen" in response.get_data(as_text=True)
+
+
+def test_wide_tables_turn_into_cards_on_a_phone(client, alloc, inv):
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    db.session.commit()
+    login(client, "test:operator")
+    page = client.get(PAGE).get_data(as_text=True)
+    assert '<table class="pick-table responsive-cards">' in page
+    for label in ("Order", "Department", "Pickup", "State", "Short lines", "Totes"):
+        assert f'<td data-label="{label}">' in page, label
+
+
+def test_picking_pages_move_the_flash_to_the_anchor(client, alloc, inv):
+    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    db.session.commit()
+    login(client, "test:operator")
+    assert 'class="page-content" data-flash-at-anchor' in client.get(PAGE).get_data(as_text=True)
+    other = client.get("/inv/admin/flags").get_data(as_text=True)
+    assert 'class="page-content"' in other and "data-flash-at-anchor" not in other

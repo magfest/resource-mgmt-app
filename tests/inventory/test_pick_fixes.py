@@ -176,3 +176,10 @@ def test_summary_links_short_lines(client, alloc, inv):
     line_id = order.lines[0].id
     assert f'<a href="#line-{line_id}">Blue Pen: 4 short</a>' in page
     assert f'id="line-{line_id}"' in page
+
+
+def test_fix_page_moves_the_flash_to_the_anchor(client, alloc, inv):
+    _, pick, _, _, _ = _two_totes(alloc, inv)
+    login(client, "test:operator")
+    page = client.get(f"/inv/picking/pick/{pick.id}").get_data(as_text=True)
+    assert 'class="page-content" data-flash-at-anchor' in page

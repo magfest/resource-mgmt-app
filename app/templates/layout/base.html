@@ -1318,7 +1318,7 @@
 {% include "components/_top_nav.html" %}
 {% include "components/_feedback.html" %}
 
-<div class="page-content">
+<div class="page-content"{% block page_attrs %}{% endblock %}>
 {% include "components/_flash.html" %}
 
 {% block content %}{% endblock %}
