@@ -43,7 +43,8 @@
     scanCard: 'Scan your sign-in card, or type your PIN.',
     pinLength: 'Type all 6 digits of your PIN.',
     signInCard: 'That is a sign-in card.',
-    scanInNote: 'That was a scan. Type the note, or tap Cancel.'
+    scanInNote: 'That was a scan. Type the note, or tap Cancel.',
+    padEmpty: 'Type how many, then tap OK.'
   };
 
   // Mirrors is_card_code in app/inventory/codes.py: OP- and 12 Crockford base32 characters.
@@ -693,6 +694,10 @@
   // quantity is in base units: entered times packSize when Packs is on.
   // opts.lines are text lines above the readout; opts.actions are {label, onPick}
   // buttons drawn before Cancel.
+  var BACKSPACE_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" '
+    + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9l-6 6M11 9l6 6"/></svg>';
+
   function drawNumberPad(opts, onDone) {
     // A start value fills the readout and the first digit replaces it, so OK alone accepts it.
     var digits = opts.start ? String(opts.start) : '';
@@ -702,33 +707,49 @@
     clearPanel();
     var pad = el('div', 'pad');
     (opts.lines || []).forEach(function (line) { pad.appendChild(el('p', 'pad-line', line)); });
-    var readout = el('div', 'readout', digits || '0');
+    var readout = el('div', 'readout');
     pad.appendChild(readout);
     function refresh() {
-      var text = digits || '0';
+      if (!digits) {
+        // An empty readout asks; a 0 here read as a number someone had typed.
+        readout.className = 'readout hint';
+        readout.textContent = about ? 'Type an estimate'
+          : packs ? 'Type packs of ' + opts.packSize : 'Type a number';
+        return;
+      }
+      var text = digits;
       if (packs) { text += ' packs of ' + opts.packSize; }
       if (about) { text = 'about ' + text; }
+      readout.className = 'readout';
       readout.textContent = text;
     }
+    refresh();
     var keys = el('div', 'keys');
-    function key(label, handler) {
-      var b = el('button', null, label);
+    function key(label, handler, className) {
+      var b = el('button', className, label);
       b.type = 'button';
       b.addEventListener('click', handler);
       keys.appendChild(b);
+      return b;
     }
     function fresh() { if (replacing) { digits = ''; replacing = false; } }
-    ['7', '8', '9', '4', '5', '6', '1', '2', '3'].forEach(function (d) {
+    // Phone order, the same as the sign-in PIN pad; people key by position, not by reading.
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (d) {
       key(d, function () { fresh(); if (digits.length < 7) { digits += d; refresh(); } });
     });
-    key('Back', function () { replacing = false; digits = digits.slice(0, -1); refresh(); });
+    // A backspace icon, not "Back": every other Back on these screens leaves the screen.
+    var del = key(null, function () { replacing = false; digits = digits.slice(0, -1); refresh(); });
+    var icon = el('span', 'key-icon');
+    icon.innerHTML = BACKSPACE_SVG;
+    del.appendChild(icon);
+    del.appendChild(el('span', 'sr-only', 'Delete'));
     key('0', function () { fresh(); if (digits && digits.length < 7) { digits += '0'; refresh(); } });
     key('OK', function () {
-      if (!digits) { return; }
+      if (!digits) { showMessage(MESSAGES.padEmpty, 'error'); return; }
       var entered = parseInt(digits, 10);
       onDone({quantity: packs ? entered * opts.packSize : entered, entered: entered,
               packs: packs, about: about});
-    });
+    }, 'pad-ok');
     pad.appendChild(keys);
     var extras = el('div', 'actions');
     if (opts.packSize) {
@@ -749,7 +770,7 @@
       b.addEventListener('click', action.onPick);
       extras.appendChild(b);
     });
-    var cancel = el('button', null, 'Cancel');
+    var cancel = el('button', 'pad-cancel', 'Cancel');
     cancel.type = 'button';
     cancel.addEventListener('click', function () { onDone(null); });
     extras.appendChild(cancel);

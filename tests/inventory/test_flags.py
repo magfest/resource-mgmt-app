@@ -656,3 +656,44 @@ def test_the_flag_button_is_absent_for_a_print_station_and_the_name_page(client,
     assert 'id="flag-btn"' not in client.get("/inv/scan/print").get_data(as_text=True)
     assert 'id="flag-btn"' not in client.get("/inv/scan/who").get_data(as_text=True)
     assert 'id="flag-btn"' not in client.get("/inv/scan/enroll").get_data(as_text=True)
+
+
+PAD_SCRIPT = ASK_SCRIPT.split("const S = require")[0] + r"""
+require(process.env.SCAN_JS);
+const answers = [];
+globalThis.InvScan.numberPad({start: 0, lines: ['Power Strip']}, (a) => answers.push(a));
+const found = () => all(nodes.panel, []);
+const keys = found().filter((n) => n.tag === 'button');
+const named = (n) => n._text || n.children.map((c) => c._text).join('');
+const key = (t) => keys.find((n) => named(n) === t);
+const readout = () => found().find((n) => /readout/.test(n.className));
+assert.deepStrictEqual(keys.slice(0, 9).map(named), ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+  'phone order, as on the sign-in PIN pad');
+assert.ok(!key('Back'), 'Back reads as leaving the screen');
+assert.ok(key('Delete'), 'the backspace icon keeps a name for screen readers');
+assert.strictEqual(key('Delete')._text, '', 'the key shows an icon, not the word');
+assert.ok(/pad-ok/.test(key('OK').className), 'OK is the dark key');
+assert.ok(/pad-cancel/.test(key('Cancel').className), 'Cancel is the quiet button');
+assert.strictEqual(readout()._text, 'Type a number', 'an empty readout asks, never shows 0');
+assert.ok(/hint/.test(readout().className));
+key('OK').handlers.click();
+assert.deepStrictEqual(answers, [], 'an empty readout is not a count');
+assert.strictEqual(nodes.msg._text, 'Type how many, then tap OK.');
+key('1').handlers.click();
+assert.strictEqual(readout()._text, '1');
+assert.ok(!/hint/.test(readout().className));
+key('2').handlers.click();
+key('Delete').handlers.click();
+key('OK').handlers.click();
+assert.strictEqual(answers[0].quantity, 1, 'Delete removes the last digit');
+console.log('pad ok');
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_number_pad_says_what_an_empty_ok_needs_under_node(tmp_path):
+    """Runs the shell's number pad on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, PAD_SCRIPT, "pad_check.js",
+                   SCAN_JS=os.path.abspath(os.path.join(STATIC, "scan.js")))
+    assert result.returncode == 0, result.stderr
+    assert "pad ok" in result.stdout
