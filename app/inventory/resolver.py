@@ -119,6 +119,10 @@ def _resolve_label(code: str) -> Resolution | None:
         return Resolution(KIND_UNKNOWN, code, prefix=row.prefix,
                           refusal=labels.NOT_IN_USE.format(letter=row.prefix))
     if row.status == INV_CODE_RETIRED:
+        # A container moved between movable and fixed kinds keeps its old code as an alias.
+        found = _resolve_alias(code)
+        if found is not None:
+            return found
         return Resolution(KIND_UNKNOWN, code, prefix=row.prefix,
                           refusal=f"{code} is retired. Ask an inventory admin.")
     return None

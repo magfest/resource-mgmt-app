@@ -15,6 +15,7 @@ from app.inventory.allocation import allocate_picked, current_allocation, line_l
 from app.inventory.cards import default_event
 from app.inventory.checks import unit_code, unit_phrase
 from app.inventory.codes import normalize_code
+from app.inventory import labels
 from app.inventory.demand import asset_warning
 from app.inventory.last_check import latest_check_rows
 from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
@@ -426,6 +427,15 @@ def _scan(code: str | None, pick_code: str | None, tote_code: str | None,
         return _opened(opened, pick_code, tote_code)
     pick = _find_pick(pick_code)
     resolution = resolve(code)
+    answer = _resolved(resolution, code, pick, tote_code, actor)
+    note = labels.relabel_note(resolution)
+    if note:
+        answer["message"] = f"{answer['message']} {note}"
+    return answer
+
+
+def _resolved(resolution, code: str | None, pick: InvPick | None, tote_code: str | None,
+              actor: Actor) -> dict:
     if resolution.kind == KIND_CONTAINER:
         return _tote_scan(resolution.container, pick, actor)
     if resolution.kind == KIND_UNIT:
@@ -443,6 +453,8 @@ def _scan(code: str | None, pick_code: str | None, tote_code: str | None,
         raise InventoryError(TWO_ITEMS)
     if resolution.kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)
+    if resolution.refusal:
+        raise InventoryError(resolution.refusal)
     if _looks_like_upc(code):
         raise InventoryError(MAKER_BARCODE)
     raise InventoryError(UNKNOWN_SCAN)

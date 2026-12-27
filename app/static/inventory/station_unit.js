@@ -310,7 +310,7 @@
     check = createCheck(Object.assign({}, answer, extra || {}));
     keepAlive.reset();
     phase = 'check';
-    S.showMessage('', 'info');
+    S.showMessage(answer.note || '', 'info');
     S.feedback('ok');
     render();
     refocus();
@@ -380,7 +380,8 @@
     result = null;
     S.setFlagSubject(null);
     S.feedback('ok');
-    S.showMessage((card.name || 'The asset') + ' is on ' + answer.placed + '.', 'ok');
+    S.showMessage((card.name || 'The asset') + ' is on ' + answer.placed + '.' +
+                  (answer.note ? ' ' + answer.note : ''), 'ok');
     render();
     refocus();
     return {ok: true};

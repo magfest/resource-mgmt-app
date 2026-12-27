@@ -1115,6 +1115,34 @@ def test_the_header_and_held_note_text_under_node(tmp_path):
     assert "header ok" in result.stdout
 
 
+OLD_LABEL_SCRIPT = PAGE_PRELUDE + r"""
+(async () => {
+  const first = onScan('c-0042 ');
+  await tick();
+  assert.equal(writes.length, 1, 'an old container label goes to the server');
+  assert.equal(writes[0].body.container_code, 'c-0042 ');
+  writes[0].resolve({ok: true, count_id: 5, code: 'C01J', name: '', blind: true, held: [],
+    lines: [], usual: [], note: 'Old label: replace it with C01J.'});
+  assert.equal((await first).ok, true);
+  assert.equal(messages[messages.length - 1], 'Old label: replace it with C01J.');
+  onScan('C-0043');
+  await tick();
+  assert.equal(writes.length, 2, 'an old label mid-count switches like a new one');
+  assert.equal(writes[1].body.container_code, 'C-0043');
+  console.log('old label ok');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_an_old_container_label_starts_a_count_and_shows_its_note_under_node(tmp_path):
+    """Runs the page script on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, OLD_LABEL_SCRIPT, "old_label_check.js")
+    assert result.returncode == 0, result.stderr
+    assert "old label ok" in result.stdout
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_another_label_mid_count_saves_and_switches_under_node(tmp_path):
     """Runs the page script on a stub DOM under node; it does not drive a browser."""

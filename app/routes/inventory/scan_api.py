@@ -250,6 +250,8 @@ def scan_resolve():
     raw = _json_body().get("code")
     raw = raw if isinstance(raw, str) else None
     coded = resolve(raw)
+    if coded.refusal:
+        raise InventoryError(coded.refusal)
     resolution = _with_names(raw, coded)
     by_name = resolution is not coded
     event = default_event()
@@ -259,6 +261,9 @@ def scan_resolve():
         out["card"] = card_for(resolution, event)
         if by_name:
             out["unit_id"] = resolution.unit.id
+        note = labels.relabel_note(resolution)
+        if note:
+            out["note"] = note
     elif resolution.kind == KIND_AMBIGUOUS:
         shown = resolution.candidates[:MAX_CANDIDATES]
         out["candidates"] = [{"card": candidate_card(c, event),
@@ -424,6 +429,8 @@ def _label_target(data: dict) -> Resolution:
     if kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)
     if kind == KIND_UNKNOWN:
+        if resolution.refusal:
+            raise InventoryError(resolution.refusal)
         _refuse_a_retired_tag(resolution.code)
         if not _can_create_tag(resolution.code):
             raise InventoryError(NO_MATCH)
@@ -545,15 +552,16 @@ def scan_count_start():
         if resolution.kind == KIND_UNUSED:
             raise InventoryError(NOTHING_ATTACHED)
         if resolution.kind == KIND_UNKNOWN:
-            raise InventoryError(UNKNOWN_CODE)
+            raise InventoryError(resolution.refusal or UNKNOWN_CODE)
         if resolution.kind != KIND_CONTAINER:
             raise InventoryError(START_A_COUNT)
         container = resolution.container
         if not container.is_active:
             raise InventoryError(f"{container.label_code} is inactive.")
         count = start_count(container, actor)
+        note = labels.relabel_note(resolution)
         return {**count_payload(count), "code": container.label_code,
-                "name": container.name or container.kind.name}
+                "name": container.name or container.kind.name, **({"note": note} if note else {})}
 
     return jsonify(run_once(data.get("client_request_id"), start))
 
@@ -580,7 +588,7 @@ def _countable_items(data: dict, container_refusal: str, asset_refusal: str) -> 
     if kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)
     if kind == KIND_UNKNOWN:
-        raise InventoryError(UNKNOWN_CODE)
+        raise InventoryError(resolution.refusal or UNKNOWN_CODE)
     if kind == KIND_CARD:
         raise InventoryError(SIGN_IN_CARD)
     if kind == KIND_UNIT:

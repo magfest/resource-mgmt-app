@@ -653,6 +653,14 @@ async function scanAnswers(answer) {
   pad.onDone({entered: 3}); await tick(); await tick();
   choice.onPick('cancel');
   assert.strictEqual(await palletSends(), null, 'No number on it, number pad, then Cancel');
+
+  reply['/scan'] = () => ({ok: true, check_id: 570, unit_id: 70, lines: [], card: card(70),
+                           note: 'Old label: replace it with A7K2.'});
+  await opts.onScan('U-00007'); await tick();
+  assert.strictEqual(message, 'Old label: replace it with A7K2.', 'an old label opens its check');
+  await scanAnswers({ok: true, placed: 'C01J', card: card(70),
+                     note: 'Old label: replace it with C01J.'});
+  assert.strictEqual(message, 'TV-X-70 is on C01J. Old label: replace it with C01J.');
   console.log('unit screen ok');
 })().catch(e => { console.error(e); process.exit(1); });
 """

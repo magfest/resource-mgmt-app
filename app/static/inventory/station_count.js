@@ -449,7 +449,7 @@
     keepAlive.reset();
     result = null;
     submitId = null;
-    S.showMessage('', 'info');
+    S.showMessage(answer.note || '', 'info');
     S.feedback('ok');
     render();
     return {ok: true};
@@ -507,15 +507,20 @@
   }
 
   // A C or P label; the page carries the server's shape rule and the active letters.
+  // A container label printed before 4-character codes still scans until it is replaced.
+  var OLD_CONTAINER = /^C-\d{1,9}$/;
+
   function isContainerCode(code) {
     var c = S.labelCode(code, cfg.labelAlphabet, Number(cfg.labelLength));
-    return c !== null && (cfg.containerPrefixes || '').indexOf(c.charAt(0)) !== -1;
+    if (c === null) { return OLD_CONTAINER.test(String(code).trim().toUpperCase()); }
+    return (cfg.containerPrefixes || '').indexOf(c.charAt(0)) !== -1;
   }
 
   // Another label mid-count saves this count and starts the next one. An empty count is
   // dropped instead; the unused-label path then offers Pick what it is as usual.
   function switchTo(code) {
-    var to = S.labelCode(code, cfg.labelAlphabet, Number(cfg.labelLength));
+    var to = S.labelCode(code, cfg.labelAlphabet, Number(cfg.labelLength)) ||
+      String(code).trim().toUpperCase();
     if (to === count.code) {
       fail(MESSAGES.same(count.code));
       return Promise.resolve({ok: false});

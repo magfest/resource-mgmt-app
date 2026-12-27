@@ -97,6 +97,12 @@ def scan_unit_keepalive():
     return jsonify(ok=True)
 
 
+def _noted(answer: dict, resolution) -> dict:
+    """Carry the old-label note for the page to show beside its own message."""
+    note = labels.relabel_note(resolution)
+    return {**answer, "note": note} if note else answer
+
+
 @inventory_bp.post("/scan/api/unit/scan")
 @api
 def scan_unit_scan():
@@ -113,7 +119,8 @@ def scan_unit_scan():
             if type(last_id) is not int:
                 raise InventoryError(SCAN_UNIT_FIRST)
             name = place_last(actor, resolution.container.label_code, last_id)
-            return {"placed": name, "card": unit_card(db.session.get(InvUnit, last_id))}
+            return _noted({"placed": name, "card": unit_card(db.session.get(InvUnit, last_id))},
+                          resolution)
         unit = None
         if kind == KIND_UNIT:
             unit = resolution.unit
@@ -128,9 +135,12 @@ def scan_unit_scan():
             if unit_number(unit) is None and unit.ownership == INV_OWNERSHIP_OWNED:
                 return {"needs_number": True, "card": unit_card(unit),
                         "asset_tag_required": tag_required(unit)}
-            return _begin(unit, actor, _check_event(), again=data.get("again") is True)
+            return _noted(_begin(unit, actor, _check_event(), again=data.get("again") is True),
+                          resolution)
         if kind == KIND_UNUSED and resolution.prefix == labels.PREFIX_ASSET:
             raise InventoryError(UNUSED_U_LABEL)
+        if kind == KIND_UNKNOWN and resolution.refusal:
+            raise InventoryError(resolution.refusal)
         if kind == KIND_UNKNOWN:
             try:
                 check_tag(resolution.code)

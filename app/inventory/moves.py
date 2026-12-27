@@ -150,17 +150,25 @@ def move_scan(code: str | None, destination: InvContainer | None, actor: Actor,
         if not container.is_active:
             raise _inactive(container)
         if container.kind.is_fixed or destination is None:
-            return _destination_set(container)
-        return _place_container(container, destination, actor)
+            return _noted(_destination_set(container), resolution)
+        return _noted(_place_container(container, destination, actor), resolution)
     if kind == KIND_AMBIGUOUS:
         raise _ambiguous(resolution)
     if kind == KIND_UNIT:
         if destination is None:
             raise InventoryError(SCAN_PLACE_FIRST)
-        return _place_unit(resolution.unit, destination, actor)
+        return _noted(_place_unit(resolution.unit, destination, actor), resolution)
     if kind == KIND_ITEM:
         raise InventoryError(SCAN_PLACE_FIRST if destination is None else USE_SUPPLIES)
-    raise InventoryError(UNKNOWN_CODE)
+    raise InventoryError(resolution.refusal or UNKNOWN_CODE)
+
+
+def _noted(answer: dict, resolution) -> dict:
+    """Add the old-label note after the station's own message."""
+    note = labels.relabel_note(resolution)
+    if note:
+        answer["message"] = f"{answer['message']} {note}"
+    return answer
 
 
 def move_create(label_code: str | None, kind: InvContainerKind | None,

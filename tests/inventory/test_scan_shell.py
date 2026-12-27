@@ -598,9 +598,9 @@ assert.deepStrictEqual(flagLookup({ok: true, kind: 'UNIT', code: 'TECH412',
   card: {title: 'Laptop', tag: 'TECH412'}}), {subject: {code: 'TECH412', label: 'Laptop TECH412'}});
 assert.strictEqual(flagLookup({ok: true, kind: 'UNKNOWN', code: 'X'}), null);
 
-let flagged = null, printed = null, opts = null, answer = null;
+let flagged = null, printed = null, opts = null, answer = null, message = null;
 const buttons = [];
-const S = {esc: s => String(s), showMessage() {}, showPanel() {}, feedback() {},
+const S = {esc: s => String(s), showMessage: t => { message = t; }, showPanel() {}, feedback() {},
   choose() {}, messages: {}, setFlagSubject: s => { flagged = s; },
   start: o => { opts = o; }, read: () => Promise.resolve(answer)};
 const L = {reset() {}, newTag() {}, show: t => { printed = t; }};
@@ -625,6 +625,10 @@ vm.runInNewContext(fs.readFileSync(process.env.LOOKUP_JS, 'utf8'),
   assert.strictEqual(flagged.code, 'TECH412');
   buttons[buttons.length - 1].handlers.click();
   assert.strictEqual(printed.unitId, null);
+  answer = {ok: true, kind: 'CONTAINER', code: 'C01J', note: 'Old label: replace it with C01J.',
+    card: {title: 'Bin', tag: 'C01J', lines: [], history: []}};
+  await opts.onScan('C-0042');
+  assert.strictEqual(message, 'Old label: replace it with C01J.', 'an old label shows its note');
   console.log('lookup ok');
 })().catch(e => { console.error(e); process.exit(1); });
 """

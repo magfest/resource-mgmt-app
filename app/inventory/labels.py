@@ -212,3 +212,33 @@ def unretire(code: str, entity_type: str, entity_id: int) -> None:
     row.status = INV_CODE_ACTIVE
     row.retired_at = None
     db.session.flush()
+
+
+def _entity_of(resolution) -> tuple[str, int] | None:
+    if resolution.container is not None:
+        return INV_CODE_ENTITY_CONTAINER, resolution.container.id
+    if resolution.unit is not None:
+        return INV_CODE_ENTITY_UNIT, resolution.unit.id
+    if resolution.item is not None:
+        return INV_CODE_ENTITY_ITEM, resolution.item.id
+    return None
+
+
+def relabel_note(resolution) -> str | None:
+    """Say which label replaces an old one, or record that the new label is on.
+
+    The first scan of a thing's current code marks its old labels replaced, so
+    the relabel list drops them. A scan by serial or tag proves nothing and marks
+    nothing. Does not commit.
+    """
+    if resolution.old_code is not None:
+        return f"Old label: replace it with {resolution.code}."
+    entity = _entity_of(resolution)
+    row = lookup(resolution.code) if entity else None
+    if row is None or row.status != INV_CODE_ACTIVE or (row.entity_type, row.entity_id) != entity:
+        return None
+    (db.session.query(InvLabelAlias)
+     .filter(InvLabelAlias.entity_type == entity[0], InvLabelAlias.entity_id == entity[1],
+             InvLabelAlias.relabeled_at.is_(None))
+     .update({InvLabelAlias.relabeled_at: datetime.utcnow()}, synchronize_session="fetch"))
+    return None
