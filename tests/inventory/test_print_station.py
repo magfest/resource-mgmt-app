@@ -119,7 +119,7 @@ def test_a_job_that_cannot_render_fails_and_the_rest_go_out(client, inv):
     assert [j["id"] for j in body["jobs"]] == [good.id]
     bad = db.session.get(InvPrintJob, bad.id)
     assert bad.status == INV_JOB_FAILED
-    assert bad.error == "Label code 'badéé' cannot be printed as a barcode."
+    assert bad.error == "A label cannot print code 'badéé'."
 
 
 def test_a_job_that_fails_to_render_for_another_reason_does_not_stop_the_rest(client, inv):

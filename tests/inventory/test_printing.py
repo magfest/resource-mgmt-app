@@ -407,3 +407,12 @@ def test_an_asset_job_on_a_2x1_printer_fails_with_a_reason(inv):
                         INV_JOB_SOURCE_SCAN)
     with pytest.raises(ValueError, match=NEEDS_WIDE):
         render_job(job)
+
+
+def test_a_container_whose_number_no_label_can_print_is_refused(inv):
+    from app.inventory.printing import print_container
+    from tests.inventory.helpers import make_container
+    box = make_container(inv, "C001")
+    box.label_code = "badéé"
+    with pytest.raises(InventoryError, match="^A label cannot print this number.$"):
+        print_container(box, NO_ONE)

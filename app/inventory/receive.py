@@ -30,7 +30,7 @@ from app.models.constants import (
 # zpl._field cuts text at 64 characters, and a label must never print a cut serial.
 MAX_SERIAL = 64
 LABEL_SHAPED = "That is a label. Scan the asset tag, or tap Skip."
-NOT_PRINTABLE = "This asset tag cannot be printed as a barcode."
+NOT_PRINTABLE = "This asset tag is too long or has characters a label cannot print."
 SAME_CODE = "That is the same number as the asset tag. Scan the SERIAL."
 NOTHING_TO_UNDO = "Only the last asset this scanner received can be undone."
 LABEL_CANCELLED = "Label cancelled."

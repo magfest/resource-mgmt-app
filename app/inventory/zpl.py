@@ -200,7 +200,10 @@ def _qr_fits(code: str) -> bool:
 
 def _label_data(code: str) -> str:
     """Return the code for a label's QR, refusing one the QR or the text would change."""
-    _barcode_data(code)
+    try:
+        _barcode_data(code)
+    except ValueError:
+        raise ValueError(f"A label cannot print code {code!r}.") from None
     if not _qr_fits(code):
         raise ValueError(f"Label code {code!r} is too long for the label's QR code.")
     return code
