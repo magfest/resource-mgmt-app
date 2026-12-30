@@ -88,7 +88,7 @@ class SupplyItem(db.Model):
     # Base units per pack, such as 12 for a box of Sharpies. NULL means the
     # model is never counted in packs.
     pack_size = db.Column(db.Integer, nullable=True)
-    # The Unit station asks for an asset tag instead of offering a U- number.
+    # The Unit station requires an asset tag; otherwise an asset may carry only its A code.
     needs_asset_tag = db.Column(db.Boolean, nullable=False, default=False,
                                 server_default=db.false())
     # Unused since the Unit station replaced the per-model check stations.

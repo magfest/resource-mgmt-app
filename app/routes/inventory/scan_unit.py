@@ -35,7 +35,7 @@ from .scan_auth import scan_actor
 NOT_A_UNIT_STATION = "This scanner is not set up as a Check station."
 NO_HOME = "This scanner has no home location. Ask an inventory admin."
 SCAN_UNIT_FIRST = "Scan an asset first, then where it's going."
-UNUSED_U_LABEL = "This label is on no asset. Scan its asset tag, or tap No number on it."
+UNUSED_A_LABEL = "This label is on no asset. Scan its asset tag, or tap No number on it."
 NO_SUCH_UNIT = "No asset has that number. Tap No number on it to find the asset."
 
 
@@ -138,7 +138,7 @@ def scan_unit_scan():
             return _noted(_begin(unit, actor, _check_event(), again=data.get("again") is True),
                           resolution)
         if kind == KIND_UNUSED and resolution.prefix == labels.PREFIX_ASSET:
-            raise InventoryError(UNUSED_U_LABEL)
+            raise InventoryError(UNUSED_A_LABEL)
         if kind == KIND_UNKNOWN and resolution.refusal:
             raise InventoryError(resolution.refusal)
         if kind == KIND_UNKNOWN:

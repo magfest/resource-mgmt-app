@@ -26,7 +26,7 @@ def display_name(container: InvContainer) -> str:
 
 
 def path_text(container: InvContainer) -> str:
-    """Return the location path from the top, such as `C-0001 Warehouse > C-0007 (Pallet)`."""
+    """Return the location path from the top, such as `P4KD Warehouse > C7K2 (Pallet)`."""
     chain = list(reversed(ancestors(container))) + [container]
     return " > ".join(display_name(c) for c in chain)
 

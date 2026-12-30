@@ -182,3 +182,23 @@ def test_station_names_have_no_retired_words():
 
     bad = _offenders("app/models/constants.py", list(INV_STATION_NAMES.values()))
     assert not bad, "INV_STATION_NAMES shows retired words:\n" + "\n".join(bad)
+
+
+# Old label shapes such as C-0001, U-00001 and I-0101. labels.py still reads
+# them so old stickers scan; nothing else should show or describe them.
+OLD_SHAPE = re.compile(r"\b[CUI]-[0-9]|\b[CUI]- (label|number)")
+OLD_SHAPE_READER = "app/inventory/labels.py"
+
+
+def test_no_file_names_an_old_label_shape():
+    bad = []
+    for path in sorted((ROOT / "app").rglob("*")):
+        if path.suffix not in (".py", ".html", ".js", ".md"):
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        if rel == OLD_SHAPE_READER:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if OLD_SHAPE.search(line):
+                bad.append(f"  {rel}:{number}: {line.strip()}")
+    assert not bad, "Old label shapes remain:\n" + "\n".join(bad)

@@ -55,7 +55,7 @@ def scan_move_scan():
 @inventory_bp.post("/scan/api/move/create")
 @api
 def scan_move_create():
-    """Create a container from a new C- label, in home or on the destination."""
+    """Create a container or place from an unused C or P label, in home or on the destination."""
     home = _move_device()
     data = _json_body()
 
