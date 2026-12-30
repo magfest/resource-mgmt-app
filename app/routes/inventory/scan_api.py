@@ -35,7 +35,7 @@ from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CARD, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNKNOWN,
     KIND_UNUSED, Resolution, resolve,
 )
-from app.inventory.zpl import can_print_code
+from app.inventory.zpl import can_print_tag
 from app.inventory.people import shift_person
 from app.inventory.shifts import current_shift, end_shift, lock_device, start_shift, touch
 from app.inventory.sign_in import (
@@ -218,7 +218,7 @@ def _json_body() -> dict:
 def _can_create_tag(code: str) -> bool:
     """Only a printable code that is not a label or a sign-in card can become an asset tag."""
     return (bool(code) and not labels.is_label(code) and not is_card_code(code)
-            and can_print_code(code))
+            and can_print_tag(code))
 
 
 def _refuse_a_retired_tag(code: str) -> None:

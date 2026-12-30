@@ -15,7 +15,9 @@ from app.inventory.picking import (
     LINE_AT_PICKUP, NOT_PICKED_KINDS, RIDES_ON, PickLine, line_room, open_orders, order_lines,
     pick_for, pick_lines, pick_state, printer_lines, printer_only_pick_for, printers_main_order,
 )
-from app.inventory.printing import is_sheet, printer_for, printer_status, request_label
+from app.inventory.printing import (
+    PICK_NEEDS_SHEET, is_sheet, printer_for, printer_status, request_label,
+)
 from app.models import (
     Department, EventCycle, InvPick, InvPickEntry, InvPickTote, InvPrinter, InvPrintJob,
     SupplyOrderDetail, TechOpsLineDetail, WorkItem, WorkLine, WorkPortfolio, WorkType,
@@ -25,7 +27,6 @@ from app.models.constants import (
 )
 
 NO_ROOM = "No room"
-PICK_NEEDS_SHEET = "Pick labels print on a 4x6 printer. Pick a 4x6 printer."
 NOT_PICKABLE = "Only a finalized order that is not closed can be picked."
 NOTHING_PICKED = "Nothing picked. Finish anyway?"
 

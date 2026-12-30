@@ -7,7 +7,7 @@ import segno
 
 from app.inventory.qr_zpl import module_dots, qr_graphic
 
-_HEADER = re.compile(r"^\^GFA,(\d+),(\d+),(\d+),([0-9A-F]+)$")
+_HEADER = re.compile(r"^\^GFA,(\d+),(\d+),(\d+),([0-9A-F:]+)$")
 
 
 def _parse(field):
@@ -15,11 +15,23 @@ def _parse(field):
     return int(total), int(total_again), int(row_bytes), data
 
 
+def _expand(data, row_bytes):
+    """Hex rows with each ZPL `:` replaced by the row before it."""
+    rows, i = [], 0
+    while i < len(data):
+        if data[i] == ":":
+            rows.append(rows[-1])
+            i += 1
+        else:
+            rows.append(data[i:i + 2 * row_bytes])
+            i += 2 * row_bytes
+    return rows
+
+
 def _dots(field, width):
     """The bitmap as rows of 0/1, one per printed dot."""
     _, _, row_bytes, data = _parse(field)
-    raw = bytes.fromhex(data)
-    rows = [raw[i:i + row_bytes] for i in range(0, len(raw), row_bytes)]
+    rows = [bytes.fromhex(row) for row in _expand(data, row_bytes)]
     return [[(row[x // 8] >> (7 - x % 8)) & 1 for x in range(width)] for row in rows]
 
 
@@ -29,7 +41,14 @@ def test_the_graphic_for_c01j_at_16_dots_is_336_dots_wide():
     total, total_again, row_bytes, data = _parse(field)
     assert row_bytes == math.ceil(336 / 8) == 42
     assert total == total_again == row_bytes * 336
-    assert len(data) == 2 * total
+    assert len("".join(_expand(data, row_bytes))) == 2 * total
+
+
+def test_a_repeated_row_is_sent_once_so_a_500_label_batch_stays_small():
+    field, _ = qr_graphic("C01J", 16)
+    _, _, row_bytes, data = _parse(field)
+    assert data.count(":") == 21 * 15, "each module row prints 16 times and is sent once"
+    assert len(field) < 2500
 
 
 def test_every_module_prints_as_a_solid_block_matching_the_symbol():

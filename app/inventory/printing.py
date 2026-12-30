@@ -13,9 +13,14 @@ from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.inventory.ledger import Actor, InventoryError, savepoint
-from app.inventory.unit_fields import details_line, model_number, spec_line
+from app.inventory.labels import PREFIX_PLACE
+from app.inventory.unit_fields import model_number
 from app.inventory.pick_zpl import render_kickoff, render_tote
-from app.inventory.zpl import SHEET_SIZE, LabelSpec, can_print_code, render_card, render_label
+from app.inventory.zpl import (
+    CARD_SIZES, INVENTORY_SIZES, KIND_ASSET, KIND_BLANK, KIND_CONTAINER, KIND_ITEM, KIND_PLACE,
+    NEEDS_WIDE, NOT_INVENTORY_STOCK, SHEET_SIZE, WIDE_SIZE, LabelSpec, can_print_code,
+    render_card, render_label,
+)
 from app.models import InvPrinter, InvPrintJob, InvPrintRoute
 from app.models.constants import (
     INV_CONDITION_RETIRED, INV_JOB_CANCELLED, INV_JOB_CLAIMED, INV_JOB_CONTAINER,
@@ -23,7 +28,7 @@ from app.models.constants import (
     INV_JOB_QUEUED,
     INV_JOB_RENTED_UNIT, INV_JOB_SENT, INV_JOB_SIGNIN_CARD, INV_JOB_SOURCE_SCAN, INV_JOB_TYPES,
     INV_JOB_WORDS,
-    INV_IDENT_FESTOPS_LABEL,
+    INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG,
     INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG,
     INV_OWNERSHIP_RENTED,
 )
@@ -88,21 +93,15 @@ def unit_number(unit) -> str | None:
 
 
 def fields_for_unit(unit) -> dict:
-    """Return the label title, rows and footer for a unit. Blank rows are left out.
+    """Return an asset label's name, rows and footer. Blank rows are left out.
 
-    An unnamed unit has no `title` or `spec` key, so its stored jobs match fields built
-    before names existed. A named unit prints its type and specs in `spec`, not a row.
+    An unnamed unit is titled by its item. Rows run asset tag, vendor tag, serial,
+    model; the label drops Model first when they do not fit.
     """
     rows = []
-    if unit.name:
-        model = model_number(unit)
-        if model:
-            rows.append(["Model", model])
-    else:
-        rows.append(["Item", unit.item.item_name])
-        details = details_line(unit)
-        if details:
-            rows.append(["Details", details])
+    magfest_tag = _active_value(unit, INV_IDENT_MAGFEST_TAG)
+    if magfest_tag:
+        rows.append(["Asset tag", magfest_tag])
     rented = unit.ownership == INV_OWNERSHIP_RENTED
     tag = _active_value(unit, INV_IDENT_VENDOR_TAG) if rented else None
     if tag:
@@ -110,57 +109,89 @@ def fields_for_unit(unit) -> dict:
     serial = _active_value(unit, INV_IDENT_SERIAL)
     if serial:
         rows.append(["Serial", serial])
-    fields = {"rows": rows, "footer": FOOTER_RENTED if rented else FOOTER_OWNED}
-    if unit.name:
-        fields["title"] = unit.name
-        fields["spec"] = spec_line(unit)
-    return fields
+    model = model_number(unit)
+    if model:
+        rows.append(["Model", model])
+    return {"title": unit.name or unit.item.item_name, "rows": rows,
+            "footer": FOOTER_RENTED if rented else FOOTER_OWNED}
 
 
 def fields_for_container(container) -> dict:
-    rows = [["Kind", container.kind.name]]
+    """Return the kind as a caption and the name, when the container has one."""
+    fields = {"caption": container.kind.name}
     if container.name:
-        rows.append(["Name", container.name])
-    return {"rows": rows, "footer": None}
+        fields["title"] = container.name
+    return fields
 
 
 def fields_for_item(item) -> dict:
-    """Return an item label's fields: the name as a title of up to three lines.
+    """Return the item name and the unit it is counted in, as the catalog writes it."""
+    return {"title": item.item_name, "count_by": item.unit}
 
-    Jobs stored with an Item row still print that row.
+
+def _row_value(rows, label: str) -> str | None:
+    return next((row[1] for row in rows if row[0] == label), None)
+
+
+def label_spec(job_type: str, code: str, fields: dict) -> LabelSpec:
+    """Build the label for a job's stored fields; the job type and code pick the layout.
+
+    A `blank` key marks a code with no record yet and holds its prefix name. Jobs stored
+    under the barcode layout keep their old fields: an Item row titles an asset, and Kind
+    and Name rows caption a container. A printed date no longer prints.
     """
-    return {"rows": [], "footer": None, "title": item.item_name, "title_lines": 3}
-
-
-def label_spec(code: str, fields: dict, printed_date: date | None) -> LabelSpec:
-    """Build the label for stored fields. A job without `spec` prints a Printed row."""
+    if "blank" in fields:
+        return LabelSpec(code, KIND_BLANK, fields["blank"])
     rows = [tuple(row) for row in fields.get("rows", [])]
-    spec_text = fields.get("spec")
-    last_date = None
-    if spec_text is not None:
-        # The date shares the spec line; a separate Printed row would not fit.
-        last_date = f"{printed_date:%Y/%m/%d}" if printed_date else None
-    elif printed_date:
-        rows.append(("Printed", printed_date.isoformat()))
-    return LabelSpec(code, tuple(rows), fields.get("footer"), fields.get("title"),
-                     spec_text, last_date, fields.get("title_lines", 1))
+    title = fields.get("title")
+    if job_type in (INV_JOB_OWNED_UNIT, INV_JOB_RENTED_UNIT):
+        title = title or _row_value(rows, "Item")
+        rows = tuple(row for row in rows if row[0] != "Item")
+        return LabelSpec(code, KIND_ASSET, title, rows, fields.get("footer"))
+    if job_type == INV_JOB_ITEM:
+        return LabelSpec(code, KIND_ITEM, title, count_by=fields.get("count_by"))
+    if job_type == INV_JOB_CONTAINER:
+        caption = fields.get("caption") or _row_value(rows, "Kind")
+        title = title or _row_value(rows, "Name")
+        if code.startswith(PREFIX_PLACE):
+            return LabelSpec(code, KIND_PLACE, title or caption)
+        return LabelSpec(code, KIND_CONTAINER, title, caption=caption)
+    return LabelSpec(code, KIND_BLANK, title)
 
 
 def render_job(job: InvPrintJob) -> str:
-    """Render a queued job as ZPL for its printer."""
+    """Render a queued job as ZPL for its printer.
+
+    Raises:
+        ValueError: The printer's stock or dpi cannot print this job.
+    """
     printer = job.printer
+    size = (float(printer.width_in), float(printer.height_in))
     if job.job_type == INV_JOB_PICK_ORDER:
-        return render_kickoff(job.code, job.fields, printer.dpi,
-                              float(printer.width_in), float(printer.height_in))
+        return render_kickoff(job.code, job.fields, printer.dpi, *size)
     if job.job_type == INV_JOB_PICK_TOTE:
-        return render_tote(job.code, job.fields, printer.dpi,
-                           float(printer.width_in), float(printer.height_in))
+        return render_tote(job.code, job.fields, printer.dpi, *size)
     if job.job_type == INV_JOB_SIGNIN_CARD:
         return render_card(job.fields.get("name", ""), job.code,
-                           job.printed_date or local_today(), printer.dpi,
-                           float(printer.width_in), float(printer.height_in))
-    spec = label_spec(job.code, job.fields, job.printed_date)
-    return render_label(spec, printer.dpi, float(printer.width_in), float(printer.height_in))
+                           job.printed_date or local_today(), printer.dpi, *size)
+    return render_label(label_spec(job.job_type, job.code, job.fields), printer.dpi, *size)
+
+
+# A 4x6 sheet prints each label four times; four copies of a sign-in card are four credentials.
+CARD_ON_SHEET = "Sign-in cards print on 2 x 3 or 4 x 2 stock; choose another printer."
+PICK_NEEDS_SHEET = "Pick labels print on a 4x6 printer. Pick a 4x6 printer."
+
+
+def stock_refusal(job_type: str, size: tuple[float, float]) -> str | None:
+    """Return why a printer of this size cannot take a label type, or None when it can."""
+    size = (float(size[0]), float(size[1]))
+    if job_type == INV_JOB_SIGNIN_CARD:
+        return None if size in CARD_SIZES else CARD_ON_SHEET
+    if job_type in (INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE):
+        return None if size == SHEET_SIZE else PICK_NEEDS_SHEET
+    if job_type == INV_JOB_ITEM:
+        return None if size in INVENTORY_SIZES else NOT_INVENTORY_STOCK
+    return None if size == WIDE_SIZE else NEEDS_WIDE
 
 
 def is_sheet(printer: InvPrinter) -> bool:

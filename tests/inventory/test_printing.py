@@ -198,57 +198,9 @@ def test_unit_number_is_the_a_code_and_never_the_tag(inv):
     assert unit_number(unit) is None
 
 
-def test_unit_fields_leave_out_blanks_and_pick_the_footer(inv):
-    from app.inventory.printing import FOOTER_OWNED, FOOTER_RENTED, fields_for_unit
-    owned = _unit(inv, [("FESTOPS_LABEL", "A001")])
-    assert fields_for_unit(owned) == {"rows": [["Item", "Laptop"]], "footer": FOOTER_OWNED}
-    rented = _unit(inv, [("FESTOPS_LABEL", "R-00038"), ("VENDOR_TAG", "A0038"),
-                         ("SERIAL", "SN1")], ownership="RENTED", vendor_name="Vendor A")
-    fields = fields_for_unit(rented)
-    assert fields["rows"] == [["Item", "Laptop"], ["Vendor tag", "Vendor A: A0038"],
-                              ["Serial", "SN1"]]
-    assert fields["footer"] == FOOTER_RENTED
-    rented.vendor_name = None
-    assert ["Vendor tag", "A0038"] in fields_for_unit(rented)["rows"]
 
 
-def test_unnamed_asset_row_says_item_and_rented_footer_says_asset(inv):
-    from app.inventory.printing import fields_for_unit
-    unit = _unit(inv, [("FESTOPS_LABEL", "R-9301")], ownership="RENTED")
-    fields = fields_for_unit(unit)
-    assert fields["rows"][0] == ["Item", "Laptop"]
-    assert fields["footer"] == "Rented asset. Return to MAGFest FestOps"
 
-
-def test_item_labels_title_the_item_name(inv):
-    from app.inventory.printing import fields_for_item
-    assert fields_for_item(inv.laptop) == {"rows": [], "footer": None,
-                                           "title": "Laptop", "title_lines": 3}
-
-
-def test_container_and_item_fields_carry_no_footer(inv):
-    from app.inventory.printing import fields_for_container, fields_for_item
-    from tests.inventory.helpers import make_container
-    named = make_container(inv, "C001", name="Main")
-    plain = make_container(inv, "C002")
-    assert fields_for_container(named) == {"rows": [["Kind", "Pallet"], ["Name", "Main"]],
-                                           "footer": None}
-    assert fields_for_container(plain)["rows"] == [["Kind", "Pallet"]]
-
-
-def test_render_job_adds_the_printed_date_row_only_when_the_job_has_one(inv):
-    from datetime import date
-    from app.inventory.printing import render_job
-    printer = _printer("Big", _station(), INV_JOB_OWNED_UNIT)
-    printer.height_in, printer.width_in, printer.dpi = 3, 2, 300
-    db.session.flush()
-    fields = {"rows": [["Type", "Laptop"]], "footer": None}
-    dated = request_label(INV_JOB_OWNED_UNIT, "FEST00001", fields, NO_ONE,
-                          INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
-    undated = request_label(INV_JOB_OWNED_UNIT, "FEST00002", fields, NO_ONE,
-                            INV_JOB_SOURCE_SCAN)
-    assert "^FD2026-11-07^FS" in render_job(dated) and "^PW600" in render_job(dated)
-    assert "Printed" not in render_job(undated)
 
 
 def test_local_today_is_a_date():
@@ -272,20 +224,6 @@ def _gear_unit(inv, name=None):
     return unit
 
 
-def test_unit_fields_carry_the_name_and_spec_line(inv):
-    from app.inventory.printing import fields_for_unit
-    fields = fields_for_unit(_gear_unit(inv, "MAG-TV-001"))
-    assert fields["title"] == "MAG-TV-001"
-    assert fields["rows"] == []
-    assert fields["spec"] == "Laptop"
-
-
-def test_unit_fields_for_an_unnamed_unit_have_no_title_key(inv):
-    from app.inventory.printing import fields_for_unit
-    fields = fields_for_unit(_gear_unit(inv))
-    assert "title" not in fields
-    assert fields["rows"] == [["Item", "Laptop"], ["Details", "Sony"]]
-    assert "spec" not in fields
 
 
 def test_renaming_a_unit_counts_as_changed_details(inv):
@@ -305,15 +243,6 @@ def test_renaming_a_unit_counts_as_changed_details(inv):
     assert reprint_options(unit)["details_changed"] is True
 
 
-def test_render_job_prints_the_title(inv):
-    from app.inventory.printing import fields_for_unit, render_job
-    unit = _gear_unit(inv, "MAG-TV-001")
-    # The shared helper makes 2 x 1 in printers, which render_label refuses.
-    _printer("Zebra", _station(), INV_JOB_OWNED_UNIT).height_in = 3
-    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(unit), NO_ONE,
-                        INV_JOB_SOURCE_SCAN)
-    assert "^FDMAG-TV-001^FS" in render_job(job)
-
 
 def _printed_rows(job):
     import re
@@ -327,9 +256,9 @@ ON = {"on_label": True}
 
 @pytest.fixture
 def printer(inv):
-    """A routed 300 dpi 2 x 3 in printer, the GX430t the labels are laid out for."""
+    """A routed 300 dpi 4 x 2 in printer, the GX430t the labels are laid out for."""
     printer = _printer("GX430t", _station(), INV_JOB_OWNED_UNIT)
-    printer.dpi, printer.width_in, printer.height_in = 300, 2, 3
+    printer.dpi, printer.width_in, printer.height_in = 300, 4, 2
     db.session.add(InvPrintRoute(job_type=INV_JOB_RENTED_UNIT, printer_id=printer.id))
     db.session.flush()
     return printer
@@ -372,76 +301,9 @@ def _inside_at(z, printer):
 SPEC_LINE = "Laser Printer (BW, USB, DUPLEX)"
 
 
-def test_named_printer_label_matches_the_approved_layout(inv, printer):
-    from datetime import date
-    from app.inventory.printing import fields_for_unit
-    unit = _named_printer(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "PF04CKVR")])
-    fields = fields_for_unit(unit)
-    assert fields["rows"] == [["Model", "MFC-L2820DW"], ["Serial", "PF04CKVR"]]
-    assert fields["spec"] == "Laser Printer (BW, USB, DUPLEX)"
-    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields, NO_ONE,
-                        INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
-    z, texts = _printed_rows(job)
-    assert {"MAG-PNTR-007", "Model", "MFC-L2820DW", "Serial", "PF04CKVR", SPEC_LINE,
-            "2026/11/07"} <= texts
-    assert "Printed" not in texts and "Item" not in texts and "2026-11-07" not in texts
-    order = [z.index("^FDMAG-PNTR-007^FS"), z.index("^FDModel^FS"),
-             z.index("^FDSerial^FS"), z.index("^FD2026/11/07^FS"), z.index(f"^FD{SPEC_LINE}^FS")]
-    assert order == sorted(order)
-    _inside_at(z, printer)
 
 
-def test_named_rented_unit_keeps_serial_and_last_line(inv, printer):
-    from datetime import date
-    from app.inventory.printing import fields_for_unit
-    unit = _named_printer(inv, [("FESTOPS_LABEL", "R-00038"), ("VENDOR_TAG", "A0038"),
-                                ("SERIAL", "SN1")], ownership="RENTED", vendor_name="Vendor A")
-    fields = fields_for_unit(unit)
-    assert [row[0] for row in fields["rows"]] == ["Model", "Vendor tag", "Serial"]
-    job = request_label(INV_JOB_RENTED_UNIT, "R-00038", fields, NO_ONE,
-                        INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
-    z, texts = _printed_rows(job)
-    assert {"Vendor tag", "Serial", "SN1", SPEC_LINE, "2026/11/07"} <= texts
-    assert "Model" not in texts and "Printed" not in texts
-    _inside_at(z, printer)
 
-
-def test_unnamed_label_is_unchanged(inv, printer):
-    from datetime import date
-    from app.inventory.printing import fields_for_unit
-    unit = _unit(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "SN1")])
-    fields = fields_for_unit(unit)
-    assert fields == {"rows": [["Item", "Laptop"], ["Serial", "SN1"]],
-                      "footer": "Return to MAGFest FestOps"}
-    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields, NO_ONE,
-                        INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
-    _, texts = _printed_rows(job)
-    assert {"Item", "Laptop", "Serial", "SN1", "Printed", "2026-11-07"} <= texts
-
-
-def test_label_has_no_middle_dot(inv, printer):
-    from datetime import date
-    from app.inventory.printing import fields_for_unit, render_job
-    named = _named_printer(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "PF04CKVR")])
-    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(named), NO_ONE,
-                        INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
-    assert "\u00b7" not in render_job(job)
-    named.name = None
-    plain = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(named), NO_ONE,
-                          INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
-    z = render_job(plain)
-    assert "\u00b7" not in z and "^FDMFC-L2820DW, Black and white, Yes^FS" in z
-
-
-def test_a_job_stored_before_spec_lines_prints_as_before(inv, printer):
-    from datetime import date
-    from app.inventory.printing import render_job
-    fields = {"rows": [["Type", "Laptop"], ["Serial", "SN1"]], "footer": None,
-              "title": "MAG-TV-001"}
-    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields, NO_ONE,
-                        INV_JOB_SOURCE_SCAN, printed_date=date(2026, 11, 7))
-    z = render_job(job)
-    assert "^FDPrinted^FS" in z and "^FD2026-11-07^FS" in z and "2026/11/07" not in z
 
 
 def test_an_original_date_reprint_of_a_named_unit_keeps_the_original_date(inv, printer):
@@ -454,5 +316,94 @@ def test_an_original_date_reprint_of_a_named_unit_keeps_the_original_date(inv, p
                   INV_JOB_SOURCE_SCAN, printed_date=date(2026, 10, 2), unit=unit)
     again = reprint(unit, REPRINT_ORIGINAL_DATE, NO_ONE)
     assert again.printed_date == date(2026, 10, 2)
-    z = render_job(again)
-    assert "^FD2026/10/02^FS" in z and f"^FD{SPEC_LINE}^FS" in z
+    assert "^FDMAG-PNTR-007^FS" in render_job(again)
+
+
+def test_unit_fields_hold_the_name_tag_serial_and_model(inv, printer):
+    from app.inventory.printing import FOOTER_OWNED, fields_for_unit
+    unit = _named_printer(inv, [("FESTOPS_LABEL", "A001"), ("MAGFEST_TAG", "FEST00001"),
+                                ("SERIAL", "PF04CKVR")])
+    assert fields_for_unit(unit) == {
+        "title": "MAG-PNTR-007", "footer": FOOTER_OWNED,
+        "rows": [["Asset tag", "FEST00001"], ["Serial", "PF04CKVR"],
+                 ["Model", "MFC-L2820DW"]]}
+
+
+def test_an_unnamed_unit_is_titled_by_its_item_and_blanks_are_left_out(inv):
+    from app.inventory.printing import FOOTER_OWNED, fields_for_unit
+    unit = _unit(inv, [("FESTOPS_LABEL", "A001")])
+    assert fields_for_unit(unit) == {"title": "Laptop", "rows": [], "footer": FOOTER_OWNED}
+
+
+def test_a_rented_unit_shows_its_vendor_tag_and_the_rented_footer(inv):
+    from app.inventory.printing import FOOTER_RENTED, fields_for_unit
+    unit = _unit(inv, [("VENDOR_TAG", "A0038"), ("SERIAL", "SN1")], ownership="RENTED",
+                 vendor_name="Vendor A")
+    fields = fields_for_unit(unit)
+    assert fields["rows"] == [["Vendor tag", "Vendor A: A0038"], ["Serial", "SN1"]]
+    assert fields["footer"] == FOOTER_RENTED
+
+
+def test_item_and_container_fields(inv):
+    from app.inventory.printing import fields_for_container, fields_for_item
+    from tests.inventory.helpers import make_container
+    inv.pens.unit = "box of 12"
+    assert fields_for_item(inv.pens) == {"title": "Blue Pen", "count_by": "box of 12"}
+    assert fields_for_container(make_container(inv, "C001", name="Main")) == {
+        "caption": "Pallet", "title": "Main"}
+    assert fields_for_container(make_container(inv, "C002")) == {"caption": "Pallet"}
+
+
+def test_render_job_picks_the_layout_from_the_job_type_and_code(inv, printer):
+    from app.inventory.printing import (
+        fields_for_container, fields_for_item, fields_for_unit, render_job,
+    )
+    from app.models.constants import INV_JOB_CONTAINER, INV_JOB_ITEM
+    from tests.inventory.helpers import make_container
+    for job_type in (INV_JOB_CONTAINER, INV_JOB_ITEM):
+        db.session.add(InvPrintRoute(job_type=job_type, printer_id=printer.id))
+    db.session.flush()
+    unit = _unit(inv, [("FESTOPS_LABEL", "A001"), ("SERIAL", "SN1")])
+    asset = render_job(request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(unit),
+                                     NO_ONE, INV_JOB_SOURCE_SCAN))
+    assert "^FDReturn to MAGFest FestOps^FS" in asset and "^FDSN1^FS" in asset
+    item = render_job(request_label(INV_JOB_ITEM, "Q01A", fields_for_item(inv.pens),
+                                    NO_ONE, INV_JOB_SOURCE_SCAN))
+    assert "^FDCOUNT BY: each^FS" in item
+    box = make_container(inv, "C001", kind="BIN", name="Cables")
+    tote = render_job(request_label(INV_JOB_CONTAINER, "C001", fields_for_container(box),
+                                    NO_ONE, INV_JOB_SOURCE_SCAN))
+    assert "^FDBIN^FS" in tote and "^FDCables^FS" in tote
+    zone = make_container(inv, "P001", kind="LOCATION", name="Zone B")
+    place = render_job(request_label(INV_JOB_CONTAINER, "P001", fields_for_container(zone),
+                                     NO_ONE, INV_JOB_SOURCE_SCAN))
+    assert "^FDZone B^FS" in place and "LOCATION" not in place
+
+
+def test_jobs_queued_with_the_old_fields_print_on_the_new_layout(inv, printer):
+    from app.inventory.printing import render_job
+    from app.models.constants import INV_JOB_CONTAINER
+    db.session.add(InvPrintRoute(job_type=INV_JOB_CONTAINER, printer_id=printer.id))
+    db.session.flush()
+    unit_job = request_label(
+        INV_JOB_OWNED_UNIT, "A001",
+        {"rows": [["Item", "Laptop"], ["Serial", "SN1"]], "footer": "Return to MAGFest FestOps",
+         "spec": "Laptop (BW)"}, NO_ONE, INV_JOB_SOURCE_SCAN)
+    z = render_job(unit_job)
+    assert "^FDLaptop^FS" in z and "^FDSN1^FS" in z and "Laptop (BW)" not in z
+    box_job = request_label(INV_JOB_CONTAINER, "C001",
+                            {"rows": [["Kind", "Tote"], ["Name", "Cables"]], "footer": None},
+                            NO_ONE, INV_JOB_SOURCE_SCAN)
+    z = render_job(box_job)
+    assert "^FDTOTE^FS" in z and "^FDCables^FS" in z
+
+
+def test_an_asset_job_on_a_2x1_printer_fails_with_a_reason(inv):
+    from app.inventory.printing import fields_for_unit, render_job
+    from app.inventory.zpl import NEEDS_WIDE
+    _printer("Small", _station(), INV_JOB_OWNED_UNIT)
+    unit = _unit(inv, [("FESTOPS_LABEL", "A001")])
+    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(unit), NO_ONE,
+                        INV_JOB_SOURCE_SCAN)
+    with pytest.raises(ValueError, match=NEEDS_WIDE):
+        render_job(job)

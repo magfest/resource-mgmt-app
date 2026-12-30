@@ -29,6 +29,8 @@ def qr_graphic(code: str, module_dots: int) -> tuple[str, int]:
         bits = "".join(("1" if dark else "0") * module_dots for dark in modules)
         bits = bits.ljust(row_bytes * 8, "0")
         row = int(bits, 2).to_bytes(row_bytes, "big").hex().upper()
-        rows.extend([row] * module_dots)
-    total = row_bytes * len(rows)
+        # ZPL ASCII compression: ":" repeats the previous row. Spelling every row out
+        # made a 4x2 label about 28 KB and a 500-label batch page about 14 MB.
+        rows.extend([row] + [":"] * (module_dots - 1))
+    total = row_bytes * module_dots * symbol.symbol_size(border=0)[1]
     return f"^GFA,{total},{total},{row_bytes},{''.join(rows)}", width

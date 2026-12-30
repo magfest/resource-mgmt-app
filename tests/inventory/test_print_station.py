@@ -16,7 +16,7 @@ JSON = {"content_type": "application/json"}
 
 
 def _printer(device, name="Zebra A", dpi=203):
-    printer = InvPrinter(name=name, dpi=dpi, width_in=2, height_in=3,
+    printer = InvPrinter(name=name, dpi=dpi, width_in=4, height_in=2,
                          device_id=device.id, device_name=name)
     db.session.add(printer)
     db.session.flush()
@@ -57,7 +57,7 @@ def test_collect_returns_zpl_for_the_printers_dpi_and_size(client, inv):
     assert body["ok"] is True
     assert [j["id"] for j in body["jobs"]] == [job.id]
     assert body["jobs"][0]["device_name"] == "Zebra A"
-    assert "^PW406" in body["jobs"][0]["zpl"]
+    assert "^PW812" in body["jobs"][0]["zpl"]
     assert body["printers"][0]["name"] == "Zebra A"
     assert db.session.get(InvPrintJob, job.id).status == INV_JOB_CLAIMED
 

@@ -10,16 +10,15 @@ from flask import flash, redirect, request, url_for
 
 from app import db
 from app.inventory.ledger import InventoryError
-from app.inventory.pick_labels import PICK_NEEDS_SHEET
 from app.inventory.printing import (
-    cancel_batch, cancel_job, is_sheet, printer_status, request_label,
+    cancel_batch, cancel_job, printer_status, request_label, stock_refusal,
 )
-from app.inventory.zpl import SHEET_SIZE, SUPPORTED_DPI, SUPPORTED_SIZES
+from app.inventory.zpl import LABEL_SIZE, SUPPORTED_DPI, SUPPORTED_SIZES
 from app.models import InvDevice, InvPrinter, InvPrintJob, InvPrintRoute, User
 from app.models.constants import (
     INV_JOB_CLAIMED, INV_JOB_FAILED, INV_JOB_CONTAINER, INV_JOB_ITEM, INV_JOB_OWNED_UNIT,
     INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE, INV_JOB_QUEUED, INV_JOB_RENTED_UNIT, INV_JOB_SENT,
-    INV_JOB_SIGNIN_CARD, INV_JOB_SOURCE_SCAN, INV_PICK_JOB_TYPES, INV_STATION_PRINT,
+    INV_JOB_SIGNIN_CARD, INV_JOB_SOURCE_SCAN, INV_STATION_PRINT,
 )
 
 from . import inventory_bp
@@ -33,8 +32,6 @@ ROUTE_TYPES = (
     (INV_JOB_SIGNIN_CARD, "Sign-in card"),
     (INV_JOB_PICK_ORDER, "Pick: kickoff label"), (INV_JOB_PICK_TOTE, "Pick: tote label"),
 )
-# A 4x6 sheet prints each label four times; four copies of a sign-in card are four credentials.
-CARD_ON_SHEET = "Sign-in cards print on 2 x 3 or 4 x 2 stock; choose another printer."
 QUEUE_LIMIT = 200
 # "reprint-<job id>-<token>" must fit InvPrintJob.client_request_id, a String(64).
 _TOKEN_MAX = 32
@@ -52,7 +49,24 @@ def _size_value(size) -> str:
     return f"{size[0]:g}x{size[1]:g}"
 
 
-SIZE_CHOICES = [(_size_value(s), f"{s[0]:g} x {s[1]:g} in") for s in sorted(SUPPORTED_SIZES)]
+def _size_label(size) -> str:
+    return f"{size[0]:g} x {size[1]:g} in"
+
+
+def _sizes_for(printer: InvPrinter | None) -> list[tuple[float, float]]:
+    """Return the sizes a printer may be saved with.
+
+    A new printer cannot be 2x3; a printer that already is keeps it for sign-in cards.
+    """
+    sizes = sorted(SUPPORTED_SIZES)
+    if printer is not None and printer.id is not None and (
+            float(printer.width_in), float(printer.height_in)) == LABEL_SIZE:
+        sizes.append(LABEL_SIZE)
+    return sizes
+
+
+def _size_choices(printer: InvPrinter | None) -> list[tuple[str, str]]:
+    return [(_size_value(s), _size_label(s)) for s in _sizes_for(printer)]
 
 
 def _print_stations() -> list[InvDevice]:
@@ -70,18 +84,16 @@ def _fill_printer(printer: InvPrinter) -> None:
     if dpi not in SUPPORTED_DPI:
         raise InventoryError(
             f"Choose a dpi of {' or '.join(str(d) for d in SUPPORTED_DPI)}.")
-    size = next((s for s in SUPPORTED_SIZES if _size_value(s) == request.form.get("size")), None)
+    size = next((s for s in _sizes_for(printer) if _size_value(s) == request.form.get("size")),
+                None)
     if size is None:
         raise InventoryError("Choose one of the supported label sizes.")
-    card_route = printer.id is not None and db.session.query(InvPrintRoute).filter_by(
-        job_type=INV_JOB_SIGNIN_CARD, printer_id=printer.id).first()
-    if size == SHEET_SIZE and card_route:
-        raise InventoryError(CARD_ON_SHEET)
-    pick_route = printer.id is not None and db.session.query(InvPrintRoute).filter(
-        InvPrintRoute.job_type.in_(INV_PICK_JOB_TYPES),
-        InvPrintRoute.printer_id == printer.id).first()
-    if size != SHEET_SIZE and pick_route:
-        raise InventoryError(PICK_NEEDS_SHEET)
+    if printer.id is not None:
+        for (job_type,) in db.session.query(InvPrintRoute.job_type).filter_by(
+                printer_id=printer.id).order_by(InvPrintRoute.job_type):
+            refusal = stock_refusal(job_type, size)
+            if refusal:
+                raise InventoryError(refusal)
     stock = (request.form.get("stock") or "").strip()
     if len(stock) > 64:
         raise InventoryError("Describe the stock in 64 characters or fewer.")
@@ -118,7 +130,7 @@ def printers():
     routes = {r.job_type: r.printer_id for r in db.session.query(InvPrintRoute).all()}
     return render_inventory_page(
         "inventory/printers.html", printers=rows, routes=routes, route_types=ROUTE_TYPES,
-        stations=_print_stations(), sizes=SIZE_CHOICES, dpis=SUPPORTED_DPI,
+        stations=_print_stations(), size_choices=_size_choices, dpis=SUPPORTED_DPI,
         size_value=_size_value)
 
 
@@ -172,13 +184,9 @@ def save_routes():
             db.session.rollback()
             flash("That printer does not exist.", "error")
             return redirect(url_for("inventory.printers"))
-        elif job_type == INV_JOB_SIGNIN_CARD and is_sheet(printer):
+        elif refusal := stock_refusal(job_type, (printer.width_in, printer.height_in)):
             db.session.rollback()
-            flash(CARD_ON_SHEET, "error")
-            return redirect(url_for("inventory.printers"))
-        elif job_type in INV_PICK_JOB_TYPES and not is_sheet(printer):
-            db.session.rollback()
-            flash(PICK_NEEDS_SHEET, "error")
+            flash(refusal, "error")
             return redirect(url_for("inventory.printers"))
         elif route is None:
             db.session.add(InvPrintRoute(job_type=job_type, printer_id=printer_id))
@@ -222,8 +230,7 @@ def reprint_job(job_id: int):
     try:
         request_label(job.job_type, job.code, job.fields, admin_actor(), INV_JOB_SOURCE_SCAN,
                       printed_date=job.printed_date, unit=job.unit, container=job.container,
-                      client_request_id=f"reprint-{job.id}-{_page_token()}",
-                      printer=job.printer if is_sheet(job.printer) else None)
+                      client_request_id=f"reprint-{job.id}-{_page_token()}")
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")

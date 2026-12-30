@@ -352,8 +352,8 @@ def print_item_label(item_id: int):
         give_item_number(item, get_user_ctx())
         db.session.commit()
     next_url, next_label = _next_from_picking(item, event_id)
-    return _batch_page([label_spec(item.label_code, fields_for_item(item), None)], 300,
-                       sheets=False, back_url=item_url, next_url=next_url,
+    return _batch_page([label_spec(INV_JOB_ITEM, item.label_code, fields_for_item(item))], 300,
+                       back_url=item_url, next_url=next_url,
                        next_label=next_label, printer_name=_item_printer_name())
 
 

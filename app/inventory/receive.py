@@ -18,7 +18,7 @@ from app.inventory.printing import (
 )
 from app.inventory.resolver import KIND_CONTAINER, resolve
 from app.inventory.sign_in import SIGN_IN_CARD, is_card_code
-from app.inventory.zpl import can_print_code
+from app.inventory.zpl import can_print_tag
 from app.models import InvContainer, InvMovement, InvPrintJob, InvUnit, InvUnitIdentifier
 from app.models.constants import (
     INV_ACTION_ADD, INV_CONDITION_RETIRED, INV_JOB_CLAIMED, INV_JOB_FAILED,
@@ -132,7 +132,7 @@ def check_tag(tag: str) -> None:
         raise InventoryError(SIGN_IN_CARD)
     if labels.is_label(tag):
         raise InventoryError(LABEL_SHAPED)
-    if not can_print_code(tag):
+    if not can_print_tag(tag):
         raise InventoryError(NOT_PRINTABLE)
     held = _active_holder(INV_IDENT_MAGFEST_TAG, normalize_code(tag))
     if held is not None:

@@ -278,7 +278,7 @@ def test_a_container_reprints_with_no_date(client, lab):
     job = db.session.get(InvPrintJob, answer["job_id"])
     assert answer["ok"] is True and job.printed_date is None
     assert job.container_id == box.id and job.job_type == INV_JOB_CONTAINER
-    assert ["Name", "Dock bin"] in job.fields["rows"]
+    assert job.fields["title"] == "Dock bin"
     again = _print(client, "C001", "CURRENT_DETAILS")
     assert again["ok"] is True and InvPrintJob.query.count() == 2
 
