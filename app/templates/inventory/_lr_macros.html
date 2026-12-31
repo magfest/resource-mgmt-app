@@ -1,0 +1,25 @@
+{% macro piece_list(pieces) %}
+<ul style="list-style: none; padding: 0; margin: 8px 0 0;">
+  {% for p in pieces %}
+  <li style="padding: 4px 0 4px {{ [p.level, 6]|min * 18 }}px; border-top: 1px solid #eee; overflow-wrap: anywhere;">{{ p.name }}{% if p.number %} <span class="muted">{{ p.number }}</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro box_title(number, size, carrier, tracking) %}<strong>Box {{ number }}</strong>{% if size %} <span class="muted">{{ size }}</span>{% endif %} <span style="overflow-wrap: anywhere;">{{ carrier or '' }} {{ tracking }}</span>{% endmacro %}
+
+{% macro piece_count(pieces) %}{{ pieces|length }} piece{{ '' if pieces|length == 1 else 's' }}{% endmacro %}
+
+{% macro event_and_department(events, departments, event_id, department_id) %}
+<label style="flex: 1 1 180px;">Event
+  <select name="event_cycle_id" required>
+    {% for e in events %}<option value="{{ e.id }}"{% if e.id == event_id %} selected{% endif %}>{{ e.name }}</option>{% endfor %}
+  </select>
+</label>
+<label style="flex: 1 1 220px;">Department
+  <select name="department_id" required>
+    <option value="">Pick a department</option>
+    {% for d in departments %}<option value="{{ d.id }}"{% if d.id == department_id %} selected{% endif %}>{{ d.name }}</option>{% endfor %}
+  </select>
+</label>
+{% endmacro %}

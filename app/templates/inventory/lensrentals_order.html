@@ -1,0 +1,71 @@
+{% extends "layout/base.html" %}
+{% from "inventory/_lr_macros.html" import event_and_department %}
+{% macro box_fields(box=none) %}
+<div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
+  <label style="flex: 0 1 100px;">Box number
+    <input type="text" name="box_number" value="{{ box.box_number if box else '' }}" required inputmode="numeric" pattern="[0-9]{1,6}" autocomplete="off">
+  </label>
+  <label style="flex: 1 1 220px;">Tracking number
+    <input type="text" name="tracking" value="{{ box.tracking if box else '' }}" required maxlength="60" autocomplete="off">
+  </label>
+  <label style="flex: 1 1 220px;">Notes (optional)
+    <input type="text" name="notes" value="{{ box.notes or '' if box else '' }}" autocomplete="off">
+  </label>
+</div>
+{% endmacro %}
+{% block title %}LensRentals {{ order.order_number }}{% endblock %}
+{% block content %}
+<h1>LensRentals {{ order.order_number }}</h1>
+<p><strong>{{ order.department.name }}</strong> <span class="muted">{{ order.event_cycle.name }} &middot; <a href="{{ url_for('inventory.lensrentals') }}">All LensRentals orders</a></span></p>
+{% if order.notes %}<p style="white-space: pre-line;">{{ order.notes }}</p>{% endif %}
+{% if boxes %}<p><a class="btn btn-small" href="{{ url_for('inventory.lr_order_csv', order_id=order.id) }}">Download CSV</a></p>{% endif %}
+<p id="live-status" role="status" style="color: #b71c1c;"></p>
+<div id="live-rows" data-url="{{ url_for('inventory.lr_order_boxes', order_id=order.id) }}">{% include "inventory/_lr_boxes.html" %}</div>
+{% if is_inv_admin %}
+<form method="post" id="mark-box" action="{{ url_for('inventory.lr_mark', order_id=order.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+</form>
+<details class="card mb-16">
+  <summary>Add a box by hand</summary>
+  <form method="post" action="{{ url_for('inventory.lr_add_box', order_id=order.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {{ box_fields() }}
+    <button type="submit" class="btn">Add box</button>
+  </form>
+</details>
+{% if boxes %}
+<details class="card mb-16">
+  <summary>Edit boxes</summary>
+  {% for row in boxes %}
+  <form method="post" action="{{ url_for('inventory.lr_edit_box', box_id=row.box.id) }}" class="mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {{ box_fields(row.box) }}
+    <button type="submit" class="btn btn-small">Save box {{ row.box.box_number }}</button>
+    {% if not row.received %}<button type="submit" class="btn btn-small" formnovalidate formaction="{{ url_for('inventory.lr_delete_box', box_id=row.box.id) }}" data-confirm="Delete box {{ row.box.box_number }}?">Delete box</button>{% endif %}
+  </form>
+  {% endfor %}
+</details>
+{% endif %}
+<details class="card mb-16">
+  <summary>Edit this order</summary>
+  <form method="post" action="{{ url_for('inventory.lr_edit', order_id=order.id) }}" class="mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px 16px;" class="mb-16">
+      {{ event_and_department(events if order.event_cycle in events else events + [order.event_cycle], departments if order.department in departments else departments + [order.department], order.event_cycle_id, order.department_id) }}
+      <label style="flex: 1 1 100%;">Notes (optional)
+        <textarea name="notes" rows="2">{{ order.notes or '' }}</textarea>
+      </label>
+    </div>
+    <button type="submit" class="btn">Save</button>
+    <p class="muted">A new department gets the whole order, received boxes included.</p>
+  </form>
+  {% if not boxes|selectattr('received')|list %}
+  <form method="post" action="{{ url_for('inventory.lr_delete', order_id=order.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-small" data-confirm="Delete this order and its boxes?">Delete order</button>
+  </form>
+  {% endif %}
+</details>
+{% endif %}
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='inventory/live_rows.js') }}"></script>
+{% endblock %}

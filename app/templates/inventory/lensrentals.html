@@ -1,0 +1,50 @@
+{% extends "layout/base.html" %}
+{% from "inventory/_lr_macros.html" import event_and_department %}
+{% block title %}LensRentals boxes - Inventory{% endblock %}
+{% block content %}
+<h1>LensRentals boxes</h1>
+<p class="muted">Each order belongs to one department. Boxes are scanned in at the Receive station and handed over unopened.</p>
+{% if is_inv_admin %}
+<form method="post" enctype="multipart/form-data" action="{{ url_for('inventory.lr_preview') }}" class="card mb-16">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <strong>Upload a shipping manifest</strong>
+  <p class="muted">On the order's Shipping Manifest page, choose Save As and Webpage, Complete. Upload the .html file. The folder saved beside it is not needed.</p>
+  <p><label>Saved page <input type="file" name="file" accept=".html,.htm,text/html" required></label></p>
+  <button type="submit" class="btn btn-primary">Preview</button>
+  <p class="muted">Upload a newer copy of the same order to update it.</p>
+</form>
+<details class="card mb-16">
+  <summary>Add an order by hand</summary>
+  <form method="post" action="{{ url_for('inventory.lr_create') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
+      {{ event_and_department(events, departments, default_event_id, none) }}
+      <label style="flex: 1 1 160px;">Order number
+        <input type="text" name="order_number" required maxlength="32" autocomplete="off">
+      </label>
+      <label style="flex: 1 1 100%;">Notes (optional)
+        <textarea name="notes" rows="2"></textarea>
+      </label>
+    </div>
+    <button type="submit" class="btn">Add order</button>
+  </form>
+</details>
+{% endif %}
+{% if orders %}
+<table class="responsive-cards">
+  <thead><tr><th>Order</th><th>Department</th><th>Event</th><th>Boxes</th></tr></thead>
+  <tbody>
+  {% for order in orders %}
+    <tr>
+      <td data-label="Order"><a href="{{ url_for('inventory.lr_order', order_id=order.id) }}">{{ order.order_number }}</a></td>
+      <td data-label="Department">{{ order.department.name }}</td>
+      <td data-label="Event">{{ order.event_cycle.name }}</td>
+      <td data-label="Boxes">{{ counts[order.id] }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No LensRentals orders yet.</p>
+{% endif %}
+{% endblock %}

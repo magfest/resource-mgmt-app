@@ -1,0 +1,24 @@
+{% from "inventory/_lr_macros.html" import box_title, piece_count, piece_list %}
+<p><strong>{{ count_text }}</strong></p>
+{% for row in boxes %}
+<div class="card mb-16">
+  <div style="display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; justify-content: space-between;">
+    <span>{{ box_title(row.box.box_number, row.box.size, row.box.carrier, row.box.tracking) }}</span>
+    <span>{% if row.received %}<strong style="color: #1b5e20;">Here</strong>, {{ row.received }} by {{ row.who }}{% else %}<span class="muted">Not here yet</span>{% endif %}</span>
+  </div>
+  {% if row.box.off_page %}<p style="color: #b45309;">Not on the latest page from LensRentals.</p>{% endif %}
+  {% if row.box.notes %}<p style="white-space: pre-line;">{{ row.box.notes }}</p>{% endif %}
+  {% if row.pieces %}
+  <details id="box-{{ row.box.id }}"><summary style="padding: 10px 0;">{{ piece_count(row.pieces) }}</summary>{{ piece_list(row.pieces) }}</details>
+  {% endif %}
+  {% if is_inv_admin %}
+  {% if row.received %}
+  <button type="submit" form="mark-box" name="not_here" value="{{ row.box.id }}" class="btn btn-small" data-confirm="Mark box {{ row.box.box_number }} as not here?">Mark as not here</button>
+  {% else %}
+  <button type="submit" form="mark-box" name="here" value="{{ row.box.id }}" class="btn btn-small" data-confirm="Mark box {{ row.box.box_number }} as here without scanning it?">Mark as here</button>
+  {% endif %}
+  {% endif %}
+</div>
+{% else %}
+<p class="muted">No boxes yet.</p>
+{% endfor %}
