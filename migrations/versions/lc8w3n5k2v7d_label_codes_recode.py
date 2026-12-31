@@ -152,6 +152,42 @@ def recode(conn):
             "UPDATE supply_items SET label_code = :code, barcode = NULL WHERE id = :id"),
             {"code": code, "id": item_id})
 
+    _fail_stale_jobs(conn, now)
+
+
+# Label jobs that print a unit's, container's or item's code; kickoff labels and cards are left out.
+_LABEL_JOBS = "('OWNED_UNIT', 'RENTED_UNIT', 'CONTAINER', 'ITEM', 'PICK_TOTE')"
+_CODE_CHANGED = "The label code changed. Reprint it to print the new code."
+
+
+def _fail_stale_jobs(conn, now):
+    """Fail queued label jobs whose code changed, so none prints an old code.
+
+    A claimed job is left alone, since a printer may be printing it. Reprint takes the
+    current code, so a failed job goes out again with one tap on the print queue.
+    """
+    for job_id, code, unit_id, container_id in _rows(conn, (
+            "SELECT id, code, unit_id, container_id FROM inv_print_jobs "
+            f"WHERE status = 'QUEUED' AND job_type IN {_LABEL_JOBS}")):
+        if unit_id is not None:
+            found = _rows(conn, (
+                "SELECT value FROM inv_unit_identifiers WHERE unit_id = :unit_id "
+                "AND kind = 'FESTOPS_LABEL' AND retired_at IS NULL ORDER BY id"), unit_id=unit_id)
+            current = found[0][0] if found else None
+        elif container_id is not None:
+            current = _rows(conn, "SELECT label_code FROM inv_containers WHERE id = :id",
+                            id=container_id)[0][0]
+        elif _old(code) is None:
+            continue
+        else:
+            found = _rows(conn, "SELECT new_code FROM inv_label_aliases WHERE old_code = :old",
+                          old=_old(code))
+            current = found[0][0] if found else None
+        if current != code:
+            conn.execute(sa.text(
+                "UPDATE inv_print_jobs SET status = 'FAILED', error = :error, finished_at = :now "
+                "WHERE id = :id"), {"error": _CODE_CHANGED, "now": now, "id": job_id})
+
 
 def _retire_a_code(conn, now, unit_id):
     """Retire the unit's live new-shape labels; an old label already put back stays live."""

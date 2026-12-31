@@ -11,7 +11,7 @@ from flask import flash, redirect, request, url_for
 from app import db
 from app.inventory.ledger import InventoryError
 from app.inventory.printing import (
-    cancel_batch, cancel_job, printer_status, request_label, stock_refusal,
+    cancel_batch, cancel_job, current_code, printer_status, request_label, stock_refusal,
 )
 from app.inventory.zpl import LABEL_SIZE, SUPPORTED_DPI, SUPPORTED_SIZES
 from app.models import InvDevice, InvPrinter, InvPrintJob, InvPrintRoute, User
@@ -227,8 +227,15 @@ def reprint_job(job_id: int):
     if job.status not in (INV_JOB_FAILED, INV_JOB_SENT):
         flash("Only a failed or sent label can be printed again.", "error")
         return redirect(url_for("inventory.print_queue"))
+    code = current_code(job)
+    if code is None:
+        flash(f"{job.code} is no longer used. Print a new label from Labels.", "error")
+        return redirect(url_for("inventory.print_queue"))
+    fields = job.fields
+    if "tote_code" in fields:
+        fields = {**fields, "tote_code": code}
     try:
-        request_label(job.job_type, job.code, job.fields, admin_actor(), INV_JOB_SOURCE_SCAN,
+        request_label(job.job_type, code, fields, admin_actor(), INV_JOB_SOURCE_SCAN,
                       printed_date=job.printed_date, unit=job.unit, container=job.container,
                       client_request_id=f"reprint-{job.id}-{_page_token()}")
     except InventoryError as exc:
@@ -236,7 +243,7 @@ def reprint_job(job_id: int):
         flash(str(exc), "error")
         return redirect(url_for("inventory.print_queue"))
     db.session.commit()
-    flash(f"Queued {job.code} again.", "success")
+    flash(f"Queued {code} again.", "success")
     return redirect(url_for("inventory.print_queue"))
 
 

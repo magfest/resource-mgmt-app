@@ -201,3 +201,38 @@ def test_a_unit_with_two_old_labels_gets_one_a_code(inv):
     assert _alias("U-00004").new_code == _alias("U-00005").new_code == a_code[0]
     _run("restore")
     assert sorted(_active(unit.id, "FESTOPS_LABEL")) == ["U-00004", "U-00005"]
+
+
+def test_queued_label_jobs_whose_code_changed_wait_for_a_reprint(old):
+    from app.models import InvPrinter, InvPrintJob
+    printer = InvPrinter(name="Zebra", dpi=203, width_in=4, height_in=2, device_name="Zebra")
+    db.session.add(printer)
+    db.session.flush()
+
+    def job(job_type, code, status="QUEUED", **kw):
+        row = InvPrintJob(printer_id=printer.id, job_type=job_type, code=code, fields={},
+                          source="BATCH", status=status, **kw)
+        db.session.add(row)
+        db.session.flush()
+        return row.id
+
+    jobs = {
+        "unit": job("OWNED_UNIT", "U-00001", unit_id=old["labelled"]),
+        "tag_as_code": job("OWNED_UNIT", "FEST00001", unit_id=old["tagged"]),
+        "container": job("CONTAINER", "C-0050", container_id=old["tote"]),
+        "tote": job("PICK_TOTE", "C-0050"),
+        "item": job("ITEM", "I-0101"),
+        "old_blank": job("CONTAINER", "C-0999"),
+        "new_blank": job("CONTAINER", "C7K2"),
+        "kickoff": job("PICK_ORDER", "SMF27-RIG-SUP-1"),
+        "claimed": job("OWNED_UNIT", "U-00001", status="CLAIMED", unit_id=old["labelled"]),
+        "sent": job("CONTAINER", "C-0050", status="SENT", container_id=old["tote"]),
+    }
+    db.session.commit()
+    _run("recode")
+    status = {key: db.session.get(InvPrintJob, job_id) for key, job_id in jobs.items()}
+    failed = {key for key, row in status.items() if row.status == "FAILED"}
+    assert failed == {"unit", "tag_as_code", "container", "tote", "item", "old_blank"}
+    assert status["unit"].error == "The label code changed. Reprint it to print the new code."
+    assert status["claimed"].status == "CLAIMED" and status["sent"].status == "SENT"
+    assert status["new_blank"].status == status["kickoff"].status == "QUEUED"

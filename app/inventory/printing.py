@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.inventory.ledger import Actor, InventoryError, savepoint
-from app.inventory.labels import PREFIX_PLACE
+from app.inventory.labels import PREFIX_PLACE, alias, old_code
 from app.inventory.unit_fields import model_number
 from app.inventory.pick_zpl import render_kickoff, render_tote
 from app.inventory.zpl import (
@@ -157,6 +157,26 @@ def label_spec(job_type: str, code: str, fields: dict) -> LabelSpec:
             return LabelSpec(code, KIND_PLACE, title or caption)
         return LabelSpec(code, KIND_CONTAINER, title, caption=caption)
     return LabelSpec(code, KIND_BLANK, title)
+
+
+def current_code(job: InvPrintJob) -> str | None:
+    """Return the code a label job should print now, or None when its code is no longer used.
+
+    A job stores the code it was made with. Labels printed before the registry carry an
+    old code, and some printed a MAGFest tag as the code; a reprint takes the unit's or
+    container's code today. Kickoff labels and sign-in cards keep theirs.
+    """
+    if job.job_type in (INV_JOB_PICK_ORDER, INV_JOB_SIGNIN_CARD):
+        return job.code
+    if job.unit_id is not None:
+        return unit_number(job.unit)
+    if job.container_id is not None:
+        return job.container.label_code
+    old = old_code(job.code)
+    if old is None:
+        return job.code
+    found = alias(old)
+    return found.new_code if found is not None else None
 
 
 def render_job(job: InvPrintJob) -> str:

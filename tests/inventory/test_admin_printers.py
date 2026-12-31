@@ -506,3 +506,63 @@ def test_a_pick_printer_cannot_be_changed_off_4x6(client, inv):
                        follow_redirects=True).get_data(as_text=True)
     db.session.refresh(sheet)
     assert float(sheet.height_in) == 6.0 and "Pick labels print on a 4x6 printer" in html
+
+
+def _sent(printer, job_type, code, **kw):
+    job = InvPrintJob(printer_id=printer.id, job_type=job_type, code=code,
+                      fields=kw.pop("fields", {"rows": [], "footer": None}),
+                      source=INV_JOB_SOURCE_BATCH, status=INV_JOB_SENT, **kw)
+    db.session.add(job)
+    db.session.commit()
+    return job
+
+
+def _reprint(client, job):
+    login(client, "test:operator")
+    html = client.post(f"/inv/admin/print-queue/{job.id}/reprint",
+                       follow_redirects=True).get_data(as_text=True)
+    return html, db.session.query(InvPrintJob).filter(InvPrintJob.id != job.id).all()
+
+
+def test_reprint_prints_the_unit_code_in_place_of_an_old_one(client, inv):
+    printer = _printer()
+    _route(INV_JOB_OWNED_UNIT, printer)
+    unit = add_unit(inv.laptop, None, Actor(user_id="test:invadmin"), [("FESTOPS_LABEL", "A7K2")])
+    job = _sent(printer, INV_JOB_OWNED_UNIT, "FEST00001", unit_id=unit.id)
+    _, copies = _reprint(client, job)
+    assert [c.code for c in copies] == ["A7K2"]
+
+
+def test_reprint_prints_the_container_code_in_place_of_an_old_one(client, inv):
+    printer = _printer()
+    _route(INV_JOB_CONTAINER, printer)
+    tote = make_container(inv, "C7K2", kind="BIN")
+    job = _sent(printer, INV_JOB_CONTAINER, "C-0050", container_id=tote.id)
+    _, copies = _reprint(client, job)
+    assert [c.code for c in copies] == ["C7K2"]
+
+
+def test_reprint_of_a_tote_label_names_the_tote_by_its_code(client, inv):
+    from app.models.constants import INV_JOB_PICK_TOTE
+    printer = _printer(width=4, height=6)
+    _route(INV_JOB_PICK_TOTE, printer)
+    from app.inventory.ledger import create_container
+    from app.models import InvLabelAlias
+    print_codes("C7K2")
+    tote = create_container("C7K2", inv.kinds["BIN"], Actor(user_id="test:invadmin"))
+    # Tote jobs carry no container; the old code reaches the tote through its alias.
+    db.session.add(InvLabelAlias(old_code="C-0050", old_kind="LABEL", entity_type="CONTAINER",
+                                 entity_id=tote.id, new_code="C7K2"))
+    job = _sent(printer, INV_JOB_PICK_TOTE, "C-0050",
+                fields={"tote_code": "C-0050", "public_id": "SMF27-RIG-SUP-1"})
+    _, copies = _reprint(client, job)
+    assert [(c.code, c.fields["tote_code"]) for c in copies] == [("C7K2", "C7K2")]
+    assert copies[0].fields["public_id"] == "SMF27-RIG-SUP-1"
+
+
+def test_reprint_of_an_old_blank_label_is_refused(client, inv):
+    printer = _printer()
+    _route(INV_JOB_CONTAINER, printer)
+    job = _sent(printer, INV_JOB_CONTAINER, "C-0999", fields={"blank": "Containers"})
+    html, copies = _reprint(client, job)
+    assert copies == [] and "no longer used" in html
