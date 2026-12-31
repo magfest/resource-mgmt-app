@@ -42,9 +42,12 @@ PREFIX_EXPENDABLE = "E"
 PREFIXES = (PREFIX_ASSET, PREFIX_RENTAL, PREFIX_CONTAINER, PREFIX_PLACE, PREFIX_ITEM,
             PREFIX_EXPENDABLE)
 CONTAINER_PREFIXES = (PREFIX_CONTAINER, PREFIX_PLACE)
-# The entity each letter may bind to. R and E are registered and printable only.
-BINDABLE = {PREFIX_ASSET: INV_CODE_ENTITY_UNIT, PREFIX_CONTAINER: INV_CODE_ENTITY_CONTAINER,
+# The entity each letter may bind to. E is registered and printable only.
+BINDABLE = {PREFIX_ASSET: INV_CODE_ENTITY_UNIT, PREFIX_RENTAL: INV_CODE_ENTITY_UNIT,
+            PREFIX_CONTAINER: INV_CODE_ENTITY_CONTAINER,
             PREFIX_PLACE: INV_CODE_ENTITY_CONTAINER, PREFIX_ITEM: INV_CODE_ENTITY_ITEM}
+# Letters whose blank printed labels a scan may bind. An R code is made at receipt.
+BIND_ON_SCAN = (PREFIX_ASSET, PREFIX_CONTAINER, PREFIX_PLACE, PREFIX_ITEM)
 NOT_IN_USE = "{letter} labels are not in use yet."
 _DRAWS = 200
 # People type O for 0 and I or L for 1; Crockford leaves those letters out for this reason.
@@ -131,12 +134,16 @@ def _new_row(letter: str, **values) -> InvLabelCode:
     raise InventoryError(f"No free {letter} codes are left. Ask an inventory admin.")
 
 
-def mint(prefix: str, count: int) -> list[str]:
-    """Make `count` UNASSIGNED codes for printing ahead of use. Does not commit."""
+def mint(prefix: str, count: int, event_cycle_id: int | None = None) -> list[str]:
+    """Make `count` UNASSIGNED codes for printing ahead of use. Does not commit.
+
+    `event_cycle_id` is set for R codes, which belong to one event's rentals.
+    """
     _active_prefix(prefix)
     if type(count) is not int or not 1 <= count <= MAX_BATCH:
         raise InventoryError(f"Print 1 to {MAX_BATCH} labels at a time.")
-    return [_new_row(prefix, status=INV_CODE_UNASSIGNED).code for _ in range(count)]
+    return [_new_row(prefix, status=INV_CODE_UNASSIGNED, event_cycle_id=event_cycle_id).code
+            for _ in range(count)]
 
 
 def _check_binding(letter: str, entity_type: str, entity_id: int) -> None:
@@ -151,12 +158,14 @@ def _check_binding(letter: str, entity_type: str, entity_id: int) -> None:
         raise InventoryError(f"That already has label {held.code}.")
 
 
-def issue(prefix: str, entity_type: str, entity_id: int) -> str:
+def issue(prefix: str, entity_type: str, entity_id: int,
+          event_cycle_id: int | None = None) -> str:
     """Make a code and bind it in one step, for a label printed on the spot. Does not commit."""
     _active_prefix(prefix)
     _check_binding(prefix, entity_type, entity_id)
     return _new_row(prefix, status=INV_CODE_ACTIVE, entity_type=entity_type,
-                    entity_id=entity_id, assigned_at=datetime.utcnow()).code
+                    entity_id=entity_id, assigned_at=datetime.utcnow(),
+                    event_cycle_id=event_cycle_id).code
 
 
 def _locked(code: str) -> InvLabelCode | None:

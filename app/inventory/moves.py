@@ -27,7 +27,7 @@ from app.models.constants import INV_CONDITION_LOST, INV_STATION_MOVE
 
 SCAN_PLACE_FIRST = "Scan where it's going first: a pallet, a tote or a location."
 USE_SUPPLIES = "To move loose items, tap Move supplies."
-TWO_ASSETS = "Two assets match. Scan the asset tag instead."
+TWO_ASSETS = "Two assets match. Scan the A or R label instead."
 ASSETS_ONE_BY_ONE = "Assets move one by one. Tap Cancel, then scan each asset."
 SOURCE_NOT_A_PLACE = "Scan where they are coming from: a pallet, a tote or a location."
 DESTINATION_AGAIN = "Scan where it's going again."

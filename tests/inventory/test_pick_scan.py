@@ -420,3 +420,30 @@ def test_a_maker_barcode_on_an_item_with_no_q_code_is_refused_too(alloc, inv):
     code = _active(pick, tote)
     with pytest.raises(InventoryError, match="That's the maker's barcode. Scan the Q label."):
         pick_scan("PEN-123", pick.code, code, PICKER)
+
+
+def test_pick_takes_the_matching_asset_the_order_asks_for(alloc, inv):
+    """Two vendors can put the same bare number on their tags."""
+    from app.inventory.rentals import add_line, create_order, receive_rental
+    ids = {}
+    for vendor, item in (("Vendor A", inv.laptop), ("Vendor B", inv.wap)):
+        order = create_order(alloc.event.id, vendor, None, None, "test:invadmin")
+        line = add_line(order, item, None, 5, "TAG")
+        ids[vendor] = receive_rental(line.id, PICKER, tag="0001234")["unit_id"]
+    _, pick, tote = _open(alloc, inv, [(inv.laptop, 2)])
+    code = _active(pick, tote)
+    pick_scan("0001234", pick.code, code, PICKER)
+    assert InvPickEntry.query.one().unit_id == ids["Vendor A"]
+
+
+@pytest.mark.parametrize("items", [("laptop", "wap"), ("pens",)])
+def test_pick_refuses_a_shared_number_it_cannot_settle(alloc, inv, items):
+    from app.inventory.rentals import add_line, create_order, receive_rental
+    for vendor, item in (("Vendor A", inv.laptop), ("Vendor B", inv.wap)):
+        order = create_order(alloc.event.id, vendor, None, None, "test:invadmin")
+        receive_rental(add_line(order, item, None, 5, "TAG").id, PICKER, tag="0001234")
+    _, pick, tote = _open(alloc, inv, [(getattr(inv, name), 2) for name in items])
+    code = _active(pick, tote)
+    with pytest.raises(InventoryError, match="Two assets match"):
+        pick_scan("0001234", pick.code, code, PICKER)
+    assert InvPickEntry.query.count() == 0

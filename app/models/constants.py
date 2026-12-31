@@ -96,6 +96,13 @@ INV_CONDITION_FOUND = "FOUND"
 INV_OWNERSHIP_OWNED = "OWNED"
 INV_OWNERSHIP_RENTED = "RENTED"
 
+# What the Receive station asks for on each piece of a rental line. Some vendors'
+# serials cannot be scanned, so a line may ask for the vendor tag alone.
+INV_RENTAL_SCAN_TAG = "TAG"
+INV_RENTAL_SCAN_SERIAL = "SERIAL"
+INV_RENTAL_SCAN_BOTH = "BOTH"
+INV_RENTAL_SCAN_MODES = (INV_RENTAL_SCAN_TAG, INV_RENTAL_SCAN_SERIAL, INV_RENTAL_SCAN_BOTH)
+
 # What an InvAllocationEvent row records.
 INV_ALLOCATION_ALLOCATE = "ALLOCATE"
 INV_ALLOCATION_MOVE = "MOVE"

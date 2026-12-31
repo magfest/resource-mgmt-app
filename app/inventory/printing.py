@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app import db
 from app.inventory.ledger import Actor, InventoryError, savepoint
 from app.inventory.labels import PREFIX_PLACE, alias, old_code
-from app.inventory.unit_fields import model_number
+from app.inventory.unit_fields import unit_model
 from app.inventory.pick_zpl import render_kickoff, render_tote
 from app.inventory.zpl import (
     CARD_SIZES, INVENTORY_SIZES, KIND_ASSET, KIND_BLANK, KIND_CONTAINER, KIND_ITEM, KIND_PLACE,
@@ -110,7 +110,7 @@ def fields_for_unit(unit) -> dict:
     serial = _active_value(unit, INV_IDENT_SERIAL)
     if serial:
         rows.append(["Serial", serial])
-    model = model_number(unit)
+    model = unit_model(unit)
     if model:
         rows.append(["Model", model])
     return {"title": unit.name or unit.item.item_name, "rows": rows,

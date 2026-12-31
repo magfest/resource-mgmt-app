@@ -124,12 +124,14 @@ def apply_model_defaults(unit: InvUnit) -> None:
     """Copy the item's defaults into fields the unit has no value for.
 
     Defaults are copied once. Changing a default later does not rewrite units.
+    A default Model is skipped when the unit's rental line names the model.
     """
     have = {v.field_id for v in db.session.query(InvUnitValue.field_id)
             .filter_by(unit_id=unit.id)}
+    line_model = unit.rental_line is not None and unit.rental_line.model
     defaults = db.session.query(InvModelDefault).filter_by(item_id=unit.item_id).all()
     for default in defaults:
-        if default.field_id in have:
+        if default.field_id in have or (line_model and default.field.code == MODEL_FIELD_CODE):
             continue
         db.session.add(InvUnitValue(
             unit_id=unit.id, field_id=default.field_id,
@@ -231,3 +233,8 @@ def model_number(unit: InvUnit) -> str | None:
         if value.field.code == MODEL_FIELD_CODE and value.text_value:
             return value.text_value
     return None
+
+
+def unit_model(unit: InvUnit) -> str | None:
+    """The unit's own Model value, else the model on its rental line."""
+    return model_number(unit) or (unit.rental_line.model if unit.rental_line else None)

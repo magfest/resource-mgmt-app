@@ -122,11 +122,10 @@ def test_bind_refuses_retired_and_wrong_entity_type(app, inv):
         bind(code, "CONTAINER", 10)
 
 
-def test_bind_refuses_rental_and_expendable_codes(app, inv):
-    for letter in ("R", "E"):
-        code = mint(letter, 1)[0]
-        with pytest.raises(InventoryError, match=f"^{letter} labels are not in use yet.$"):
-            bind(code, "UNIT", 9)
+def test_bind_refuses_expendable_codes(app, inv):
+    code = mint("E", 1)[0]
+    with pytest.raises(InventoryError, match="^E labels are not in use yet.$"):
+        bind(code, "UNIT", 9)
 
 
 def test_issue_binds_in_one_step_and_one_active_code_per_entity(app, inv):

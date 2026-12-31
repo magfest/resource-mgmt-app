@@ -1,0 +1,205 @@
+"""Rented assets, received one at a time against a vendor's order.
+
+A line says how many are expected and which numbers to scan. Every receipt makes
+an asset with an R code; a label prints only when someone asks, or when the asset
+has no other number. Returns are not built: an earlier rental's vendor tag stays
+in use until its asset is retired. Nothing here commits.
+"""
+from __future__ import annotations
+
+from sqlalchemy import func
+
+from app import db
+from app.inventory import labels
+from app.inventory.codes import SIGN_IN_CARD, barcode_forms, is_card_code, normalize_code
+from app.inventory.ledger import Actor, InventoryError, add_unit
+from app.inventory.receive import AlreadyReceived, label_answer, label_job
+from app.models import (
+    InvRentalLine, InvRentalOrder, InvUnit, InvUnitIdentifier, SupplyItem,
+)
+from app.models.constants import (
+    INV_CODE_ENTITY_UNIT, INV_CONDITION_RETIRED, INV_IDENT_FESTOPS_LABEL,
+    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG, INV_RENTAL_SCAN_MODES,
+)
+
+STEP_TAG = "tag"
+STEP_SERIAL = "serial"
+_STEP_KINDS = {STEP_TAG: INV_IDENT_VENDOR_TAG, STEP_SERIAL: INV_IDENT_SERIAL}
+MAX_NUMBER = 64
+MAX_EXPECTED = 5000
+
+CLOSED = "That rental is closed."
+NO_RENTAL = "Pick a rental."
+NEEDS_LABEL = "No tag or serial. It needs a label."
+SAME_NUMBER = "That is the same number as the vendor tag. Scan the SERIAL."
+TOO_LONG = f"That number is longer than {MAX_NUMBER} characters."
+IN_USE = "{code} is already used for something else in RMS. Tap Skip and print a label."
+
+
+def _text(value, limit: int, what: str) -> str | None:
+    """Trim and collapse spaces; None when blank."""
+    text = " ".join((value or "").split())
+    if len(text) > limit:
+        raise InventoryError(f"{what} can be at most {limit} characters.")
+    return text or None
+
+
+def _vendor(name) -> tuple[str, str]:
+    """Return the vendor's spelling and key, reusing the spelling of its first order."""
+    typed = _text(name, 128, "The vendor name")
+    if typed is None:
+        raise InventoryError("Enter the vendor.")
+    key = typed.lower()
+    known = (db.session.query(InvRentalOrder.vendor_name).filter_by(vendor_key=key)
+             .order_by(InvRentalOrder.id).first())
+    return (known[0] if known else typed), key
+
+
+def create_order(event_cycle_id: int, vendor, reference, notes, user_id) -> InvRentalOrder:
+    name, key = _vendor(vendor)
+    order = InvRentalOrder(event_cycle_id=event_cycle_id, vendor_name=name, vendor_key=key,
+                           reference=_text(reference, 128, "The order number"),
+                           notes=(notes or "").strip() or None, created_by_user_id=user_id)
+    db.session.add(order)
+    db.session.flush()
+    return order
+
+
+def _line_values(item, model, expected_count, scan_mode) -> dict:
+    if item is None or not item.is_active or not item.is_serialized:
+        raise InventoryError("Pick an active item that is tracked as assets.")
+    if type(expected_count) is not int or not 1 <= expected_count <= MAX_EXPECTED:
+        raise InventoryError(f"Expect 1 to {MAX_EXPECTED}.")
+    if scan_mode not in INV_RENTAL_SCAN_MODES:
+        raise InventoryError("Pick what to scan.")
+    return {"item_id": item.id, "model": _text(model, 64, "The model"),
+            "expected_count": expected_count, "scan_mode": scan_mode}
+
+
+def add_line(order: InvRentalOrder, item, model, expected_count, scan_mode) -> InvRentalLine:
+    line = InvRentalLine(order_id=order.id,
+                         **_line_values(item, model, expected_count, scan_mode))
+    db.session.add(line)
+    db.session.flush()
+    db.session.expire(order, ["lines"])
+    return line
+
+
+def open_lines(event_cycle_id: int) -> list[InvRentalLine]:
+    """Lines the scanner may receive: order not closed, item still in use."""
+    return (db.session.query(InvRentalLine)
+            .join(InvRentalOrder, InvRentalOrder.id == InvRentalLine.order_id)
+            .join(SupplyItem, SupplyItem.id == InvRentalLine.item_id)
+            .filter(InvRentalOrder.event_cycle_id == event_cycle_id,
+                    InvRentalOrder.closed_at.is_(None), SupplyItem.is_active.is_(True))
+            .order_by(InvRentalOrder.vendor_name, InvRentalLine.id).all())
+
+
+def received_counts(line_ids) -> dict[int, int]:
+    """Each line's assets that are not retired, so an undone receipt is not counted."""
+    ids = list(line_ids)
+    counts = dict.fromkeys(ids, 0)
+    if ids:
+        counts.update(dict(
+            db.session.query(InvUnit.rental_line_id, func.count(InvUnit.id))
+            .filter(InvUnit.rental_line_id.in_(ids),
+                    InvUnit.condition != INV_CONDITION_RETIRED)
+            .group_by(InvUnit.rental_line_id).all()))
+    return counts
+
+
+def _holders(kind: str, normalized: str):
+    """Assets in use that hold this active number."""
+    return (db.session.query(InvUnit)
+            .join(InvUnitIdentifier, InvUnitIdentifier.unit_id == InvUnit.id)
+            .filter(InvUnitIdentifier.kind == kind,
+                    InvUnitIdentifier.normalized_value == normalized,
+                    InvUnitIdentifier.retired_at.is_(None),
+                    InvUnit.condition != INV_CONDITION_RETIRED)
+            .order_by(InvUnit.id))
+
+
+def _means_something_else(code: str) -> bool:
+    if labels.is_label(code) or _holders(INV_IDENT_MAGFEST_TAG, code).first() is not None:
+        return True
+    return (db.session.query(SupplyItem.id)
+            .filter(SupplyItem.barcode.in_(barcode_forms(code))).first()) is not None
+
+
+def check_code(line: InvRentalLine, step: str, code: str) -> None:
+    """Refuse a number that is a repeat or already means something else. Reads only.
+
+    A vendor tag repeats within its vendor and a serial within its item. Tags can be
+    bare digits, such as 0001234, so the whole text is compared, never its value.
+    """
+    if step not in _STEP_KINDS:
+        raise InventoryError("Scan a code.")
+    if line.order.closed_at is not None:
+        raise InventoryError(CLOSED)
+    normalized = normalize_code(code)
+    if not normalized:
+        raise InventoryError("Scan a code.")
+    if is_card_code(normalized):
+        raise InventoryError(SIGN_IN_CARD)
+    if len(normalized) > MAX_NUMBER:
+        raise InventoryError(TOO_LONG)
+    held = _holders(_STEP_KINDS[step], normalized)
+    held = held.filter(InvUnit.vendor_name == line.order.vendor_name if step == STEP_TAG
+                       else InvUnit.item_id == line.item_id)
+    unit = held.first()
+    if unit is not None:
+        raise AlreadyReceived(unit)
+    if _means_something_else(normalized):
+        raise InventoryError(IN_USE.format(code=normalized))
+
+
+def _locked_line(line_id) -> InvRentalLine:
+    """Lock every order of the line's vendor, then return the line as it is now.
+
+    No index makes a vendor tag unique, so two scanners sending one tag must take turns.
+    """
+    line = db.session.get(InvRentalLine, line_id) if type(line_id) is int else None
+    if line is None:
+        raise InventoryError(NO_RENTAL)
+    (db.session.query(InvRentalOrder).filter_by(vendor_key=line.order.vendor_key)
+     .order_by(InvRentalOrder.id).with_for_update().populate_existing().all())
+    db.session.refresh(line)
+    if line.order.closed_at is not None:
+        raise InventoryError(CLOSED)
+    return line
+
+
+def receive_rental(line_id, actor: Actor, tag=None, serial=None, container=None,
+                   print_label: bool = False, client_request_id=None) -> dict:
+    """Create one rented asset on a line. The caller rolls back on a refusal.
+
+    `shared` in the answer means another asset holds the same vendor tag, so a scan of
+    the tag alone cannot tell the two apart.
+    """
+    tag, serial = (tag or "").strip() or None, (serial or "").strip() or None
+    line = _locked_line(line_id)
+    if not line.item.is_active or not line.item.is_serialized:
+        raise InventoryError(f"{line.item.item_name} is not in use.")
+    if container is not None and not container.is_active:
+        raise InventoryError(f"{container.label_code} is not in use.")
+    if tag and serial and normalize_code(tag) == normalize_code(serial):
+        raise InventoryError(SAME_NUMBER)
+    if not tag and not serial and not print_label:
+        raise InventoryError(NEEDS_LABEL)
+    if tag:
+        check_code(line, STEP_TAG, tag)
+    if serial:
+        check_code(line, STEP_SERIAL, serial)
+    shared = bool(tag) and _holders(INV_IDENT_VENDOR_TAG, normalize_code(tag)).first() is not None
+    code = labels.mint(labels.PREFIX_RENTAL, 1, event_cycle_id=line.order.event_cycle_id)[0]
+    identifiers = [(INV_IDENT_FESTOPS_LABEL, code)]
+    if tag:
+        identifiers.append((INV_IDENT_VENDOR_TAG, tag))
+    if serial:
+        identifiers.append((INV_IDENT_SERIAL, serial))
+    unit = add_unit(line.item, container, actor, identifiers, rental_line=line)
+    labels.bind(code, INV_CODE_ENTITY_UNIT, unit.id)
+    label = label_answer(unit, label_job(unit, actor, client_request_id)) if print_label else None
+    return {"code": code, "unit_id": unit.id, "tag": tag, "serial": serial,
+            "received": received_counts([line.id])[line.id], "expected": line.expected_count,
+            "shared": shared, "label": label}

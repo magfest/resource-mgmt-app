@@ -634,7 +634,7 @@ def seed_reference_data():
 # The migration that creates inv_label_prefixes inserts these same rows; keep both in step.
 LABEL_PREFIXES = (
     ("A", "Assets", "An owned asset. One code for the life of the asset."),
-    ("R", "Rentals", "A rented asset. Not in use yet."),
+    ("R", "Rentals", "A rented asset. One code per rental."),
     ("C", "Containers", "A tote, bin, pallet, cage or gaylord."),
     ("P", "Places", "A fixed place, such as a warehouse location."),
     ("Q", "Quantity items", "A counted catalog item. A scan opens the number pad."),
