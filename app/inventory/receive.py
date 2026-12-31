@@ -272,13 +272,14 @@ def undo_message(unit_id: int) -> str:
     """What to tell the person after an undo: the label was stopped, or it may exist.
 
     FAILED counts as printed; a claim that timed out may have reached the printer.
+    Blank when no label was ever asked for, as with most rentals.
     """
-    collected = (db.session.query(InvPrintJob.id)
-                 .filter(InvPrintJob.unit_id == unit_id,
-                         InvPrintJob.status.in_(
-                             (INV_JOB_CLAIMED, INV_JOB_SENT, INV_JOB_FAILED)))
-                 .first())
-    return THROW_AWAY if collected is not None else LABEL_CANCELLED
+    statuses = {status for (status,) in
+                db.session.query(InvPrintJob.status).filter(InvPrintJob.unit_id == unit_id)}
+    if not statuses:
+        return ""
+    collected = statuses & {INV_JOB_CLAIMED, INV_JOB_SENT, INV_JOB_FAILED}
+    return THROW_AWAY if collected else LABEL_CANCELLED
 
 
 def reprint_unit(unit_id, actor: Actor, client_request_id=None) -> dict:

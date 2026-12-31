@@ -31,6 +31,7 @@ from app.inventory.printing import (
     reprint_options, unit_number,
 )
 from app.inventory.receipts import refusal, run_once
+from app.inventory.rentals import received_counts
 from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CARD, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNKNOWN,
     KIND_UNUSED, Resolution, resolve,
@@ -372,14 +373,18 @@ def scan_receive():
 @inventory_bp.post("/scan/api/receive/undo")
 @api
 def scan_receive_undo():
-    """Undo the asset this scanner received last."""
+    """Undo the asset this scanner received last. A rental's answer has the line's new count."""
     data = _json_body()
 
     def undo() -> dict:
         actor = scan_actor()
         unit_id = data.get("unit_id")
         undo_receive(unit_id if type(unit_id) is int else -1, actor)
-        return {"unit_id": unit_id, "message": undo_message(unit_id)}
+        answer = {"unit_id": unit_id, "message": undo_message(unit_id)}
+        line_id = db.session.get(InvUnit, unit_id).rental_line_id
+        if line_id is not None:
+            answer["received"] = received_counts([line_id])[line_id]
+        return answer
 
     return jsonify(run_once(data.get("client_request_id"), undo))
 

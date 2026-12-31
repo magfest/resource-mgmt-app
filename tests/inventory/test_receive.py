@@ -535,6 +535,111 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
+# Drives the rental side of the page on the same stub document and shell.
+RENTAL_SCRIPT = PAGE_SCRIPT.split("require(process.env.RECEIVE_JS);\nconst tick")[0] + r"""
+Object.assign(document.currentScript.dataset, {
+  rentalLinesUrl: '/lines', rentalCheckUrl: '/rcheck', rentalReceiveUrl: '/rreceive'});
+const line = (id, mode) => ({id: id, vendor: 'Vendor A', reference: '1234', item: 'Radio',
+                             model: 'Model R', received: 38, expected: 40, scan_mode: mode});
+let lines = [line(1, 'TAG')];
+let check = {ok: true};
+const messages = [];
+InvScan.showMessage = (text) => messages.push(text);
+InvScan.read = (path, body) => {
+  reads.push([path, body]);
+  return Promise.resolve(path === '/lines' ? {ok: true, lines: lines} : check);
+};
+require(process.env.RECEIVE_JS);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const has = (text) => texts(panel).some((x) => x.includes(text));
+const tap = async (label) => { const b = find(panel, label); assert.ok(b, 'button ' + label); b.handlers.click(); await tick(); };
+const answer = (extra) => Object.assign({ok: true, unit_id: 7, code: 'R001', tag: null, serial: null,
+                                         received: 39, expected: 40, shared: false, label: null}, extra);
+(async () => {
+  assert.ok(has('Receive owned assets'), 'owned is the default');
+  await tap('Rental');
+  assert.ok(!find(panel, 'Choose item') && !has('Target count') && !has('Scan for each asset'));
+  assert.ok(has("Where it's going"));
+  await tap('Start scanning');
+  assert.equal(messages[messages.length - 1], 'Choose a rental first.');
+  lines = [];
+  await tap('Choose rental');
+  assert.ok(messages[messages.length - 1].startsWith('No open rentals.'));
+  lines = [line(1, 'TAG')];
+  await tap('Choose rental');
+  assert.ok(has('Vendor A, order 1234') && has('Radio, Model R') && has('38 of 40'));
+
+  await tap('Start scanning');
+  assert.ok(has('Scan the VENDOR TAG') && find(panel, 'Skip vendor tag'));
+  let p = onScan('0001234'); await tick();
+  assert.equal(writes[0].path, '/rreceive');
+  assert.deepEqual(writes[0].body, {line_id: 1, tag: '0001234', serial: null,
+                                    container_code: null, print_label: false});
+  writes[0].resolve(answer({tag: '0001234', shared: true}));
+  await p;
+  assert.ok(has('39 of 40') && has('Last: R001, 0001234'));
+  assert.ok(has('Another asset has this number too. Print a label.'));
+  assert.ok(find(panel, 'Print label') && !find(panel, 'Reprint last') && !has('sent to printer'));
+
+  p = onScan('0001235'); await tick();
+  writes[1].resolve(answer({unit_id: 8, code: 'R002', tag: '0001235', received: 41}));
+  await p;
+  assert.ok(has('41 of 40') && has('more than expected'));
+
+  await tap('Undo last');
+  assert.deepEqual([writes[2].path, writes[2].body.unit_id], ['/undo', 8]);
+  writes[2].resolve({ok: true, received: 40, message: ''}); await tick();
+  assert.ok(has('40 of 40') && has('R002 undone.'));
+
+  await tap('Skip vendor tag');
+  assert.equal(writes.length, 3, 'nothing is sent for a piece with no number');
+  assert.ok(has('No tag or serial. It needs a label.'));
+  await tap('Go back');
+  assert.ok(has('Scan the VENDOR TAG'));
+  await tap('Skip vendor tag');
+  await tap('Receive and print label');
+  assert.equal(writes[3].body.print_label, true);
+  writes[3].resolve(answer({code: 'R003', label: {station_seen: true, waiting: 0}})); await tick();
+  assert.ok(has('R003 sent to printer') && has('Scan the VENDOR TAG'));
+
+  await tap('Skip vendor tag');
+  p = onScan('0001236'); await tick();
+  assert.deepEqual([writes[4].body.tag, writes[4].body.print_label], ['0001236', false],
+                   'a scan on the label screen starts the next piece');
+  writes[4].resolve({ok: false, message: 'Already received',
+                     already: {code: 'R009', unit_id: 9, item_name: 'Radio'}});
+  await p;
+  assert.ok(has('Already received') && find(panel, 'Print label') && find(panel, 'Keep scanning'));
+  await tap('Print label');
+  assert.deepEqual([writes[5].path, writes[5].body.unit_id], ['/reprint', 9]);
+  writes[5].resolve({ok: true, code: 'R009', station_seen: true, waiting: 0}); await tick();
+
+  await tap('Change setup');
+  lines = [line(2, 'BOTH')];
+  await tap('Vendor A, order 1234: Radio, Model R');
+  await tap('Start scanning');
+  await onScan('LT-1');
+  assert.deepEqual(reads[reads.length - 1], ['/rcheck', {line_id: 2, step: 'tag', code: 'LT-1'}]);
+  assert.ok(has('Vendor tag: LT-1') && has('Scan the SERIAL') && writes.length === 6);
+  p = onScan('SER-1'); await tick();
+  assert.deepEqual([writes[6].body.line_id, writes[6].body.tag, writes[6].body.serial],
+                   [2, 'LT-1', 'SER-1']);
+  writes[6].resolve(answer({code: 'R010', tag: 'LT-1', serial: 'SER-1'})); await p;
+  assert.ok(has('Last: R010, LT-1, SER-1'));
+  await tap('Change setup');
+  lines = [Object.assign(line(2, 'BOTH'), {received: 39})];
+  await tap('Vendor A, order 1234: Radio, Model R');
+  await tap('Undo last');
+  writes[7].resolve({ok: true, received: 38, message: ''}); await tick();
+  assert.ok(has('38 of 40'), 'undo updates the count after the same rental is chosen again');
+  await tap('Start scanning');
+  check = {ok: false, message: 'Already received', already: {code: 'R010', unit_id: 10}};
+  await onScan('LT-1');
+  assert.ok(has('Already received') && writes.length === 8);
+  console.log('rental ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
 STATIC = os.path.join(os.path.dirname(__file__), "..", "..", "app", "static", "inventory")
 
 
@@ -573,3 +678,12 @@ def test_receive_gives_a_tagged_asset_an_a_number_too(client, rc):
     assert {i.kind for i in unit.identifiers} == {"FESTOPS_LABEL", "MAGFEST_TAG", "SERIAL"}
     assert lookup(code).entity_id == unit.id
     assert InvPrintJob.query.one().code == code
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_rental_flow_on_the_receive_page(tmp_path):
+    """Runs the page script on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, RENTAL_SCRIPT, "rental_check.js",
+                   RECEIVE_JS=os.path.abspath(os.path.join(STATIC, "station_receive.js")))
+    assert result.returncode == 0, result.stderr
+    assert "rental ok" in result.stdout

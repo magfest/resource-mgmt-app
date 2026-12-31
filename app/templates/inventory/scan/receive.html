@@ -2,6 +2,9 @@
 {% block content %}{% endblock %}
 {% block scripts %}
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='inventory/station_receive.js') }}"
+        data-rental-lines-url="{{ url_for('inventory.scan_rental_lines') }}"
+        data-rental-check-url="{{ url_for('inventory.scan_rental_check') }}"
+        data-rental-receive-url="{{ url_for('inventory.scan_rental_receive') }}"
         data-items-url="{{ url_for('inventory.scan_receive_items') }}"
         data-location-url="{{ url_for('inventory.scan_receive_location') }}"
         data-check-tag-url="{{ url_for('inventory.scan_receive_check_tag') }}"
