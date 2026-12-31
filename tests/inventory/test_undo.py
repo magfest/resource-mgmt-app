@@ -518,6 +518,22 @@ const tick = () => new Promise(r => setImmediate(r));
   const r = await rejecting.tap();
   assert.equal(r.ok, false);
   assert.equal(rejecting.view().visible, true);
+  // A confirmed undo forgets the scan it reversed, so the shell's repeat guard lets a rescan run.
+  const forgotten = [];
+  let answer = {ok: true};
+  const forgetting = createUndoControl({now: () => 0, windowMs: 30000,
+    send: () => Promise.resolve(answer), forget: (code) => forgotten.push(code)});
+  forgetting.offer({kind: 'pick', name: 'Laptop A7K2', code: 'A7K2'});
+  await forgetting.tap();
+  assert.deepEqual(forgotten, ['A7K2']);
+  answer = {ok: false, message: 'Changed since.'};
+  forgetting.offer({kind: 'pick', name: 'Laptop A7K3', code: 'A7K3'});
+  await forgetting.tap();
+  assert.deepEqual(forgotten, ['A7K2'], 'a refused undo forgets nothing');
+  answer = {ok: true};
+  forgetting.offer({kind: 'count', name: 'Pens'});
+  await forgetting.tap();
+  assert.deepEqual(forgotten, ['A7K2'], 'an offer with no scanned code forgets nothing');
   console.log('undo control ok');
 })().catch(e => { console.error(e); process.exit(1); });
 """

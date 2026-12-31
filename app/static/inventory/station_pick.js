@@ -182,8 +182,8 @@
     asking = null;
   }
 
-  function offerUndo(name) {
-    S.offerUndo({kind: 'pick', name: name, onUndone: refresh});
+  function offerUndo(name, code) {
+    S.offerUndo({kind: 'pick', name: name, code: code, onUndone: refresh});
   }
 
   // Undo changed the order on the server; the open order's own code redraws it.
@@ -255,7 +255,9 @@
 
   // Only an answer that wrote something reports ok, so the shell's repeat guard skips a
   // second trigger pull on the same tag but lets a prompt be asked again.
-  function answered(answer) {
+  // code is the scan's; a keyed quantity has none, since its scan asked a question and
+  // was never recorded.
+  function answered(answer, code) {
     if (answer.need_name || answer.fatal) { return {ok: false}; }
     if (!answer.ok) { fail(answer.message); render(); refocus(); return {ok: false}; }
     take(answer);
@@ -268,7 +270,7 @@
     S.feedback('ok');
     S.showMessage(answer.message, 'info');
     refocus();
-    if (answer.undo_name) { offerUndo(answer.undo_name); }
+    if (answer.undo_name) { offerUndo(answer.undo_name, code); }
     return {ok: !!(answer.undo_name || answer.added)};
   }
 
@@ -279,7 +281,7 @@
     }
     return gate.run(function () {
       return S.write(cfg.scanUrl, {code: code, pick_code: pickCode, tote_code: toteCode})
-        .then(answered);
+        .then(function (answer) { return answered(answer, code); });
     }).catch(function () {
       fail(MESSAGES.failed);
       return {ok: false};
