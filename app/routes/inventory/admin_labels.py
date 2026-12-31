@@ -5,6 +5,7 @@ delivers each job. The .zpl download remains for a station that is down: send
 the file with Zebra Setup Utilities. Heroku cannot reach the warehouse LAN, so
 the server never talks to a printer.
 """
+from collections import Counter
 from dataclasses import dataclass
 import secrets
 
@@ -18,12 +19,9 @@ from app.inventory.labels import (
 )
 from app.inventory.printing import (
     fields_for_container, fields_for_item, fields_for_unit, label_spec, local_today,
-    request_label, unit_number,
+    picked_printer, printer_choices, request_label, unit_number,
 )
-from app.inventory.zpl import (
-    SMALL_SIZE, SUPPORTED_DPI, WIDE_ONLY_KINDS, WIDE_SIZE, LabelSpec, can_print_code,
-    render_batch,
-)
+from app.inventory.zpl import WIDE_SIZE, LabelSpec, can_print_code, render_batch
 from app.models import InvContainer, InvLabelPrefix, InvUnitIdentifier, SupplyItem
 from app.inventory.ledger import InventoryError
 from app.models.constants import (
@@ -48,19 +46,8 @@ def _send_token() -> str:
     return secrets.token_hex(8)
 
 
-def _dpi() -> int:
-    dpi = request.form.get("dpi", type=int)
-    return dpi if dpi in SUPPORTED_DPI else 300
-
-
-# Roll stock the .zpl download can be laid out for, keyed by form value. 2x1 holds
-# item and blank labels only.
-DOWNLOAD_SIZES = {"4x2": WIDE_SIZE, "2x1": SMALL_SIZE}
-
-
-def _size() -> str:
-    size = request.form.get("size")
-    return size if size in DOWNLOAD_SIZES else "4x2"
+# The .zpl layout, as (dpi, width, height), when no printer is picked; every label fits it.
+DEFAULT_LAYOUT = (300, *WIDE_SIZE)
 
 
 @dataclass
@@ -154,29 +141,31 @@ def _sort_codes(raw: str, find) -> tuple[list[_Found], list[str], list[str], lis
     return found[:MAX_BATCH], unknown, unprintable, [f.code for f in found[MAX_BATCH:]]
 
 
-def _specs_from_codes(raw: str):
-    found, unknown, unprintable, overflow = _sort_codes(raw, find_label)
-    return [f.spec() for f in found], unknown, unprintable, overflow
+def _layout_of(printer) -> tuple:
+    return printer.dpi, float(printer.width_in), float(printer.height_in)
 
 
-def _batch_page(specs, dpi, unknown=(), unprintable=(), overflow=(),
+def _batch_page(found: list[_Found], unknown=(), unprintable=(), overflow=(),
                 back_url: str | None = None, next_url: str | None = None,
-                next_label: str = "Next item", printer_name: str | None = None):
-    """Render the batch screen. `printer_name` names the routed printer on the queue button.
+                next_label: str = "Next item"):
+    """Render the batch screen, where a person picks the printer.
 
-    On 2x1 stock, labels that need 4x2 are listed apart and left out of the batch.
+    The page holds one .zpl per printer layout, so the download matches the pick.
     """
-    size = _size()
-    stock = DOWNLOAD_SIZES[size]
-    wide_only = [s.code for s in specs if stock == SMALL_SIZE and s.kind in WIDE_ONLY_KINDS]
-    specs = [s for s in specs if s.code not in wide_only]
-    return render_inventory_page("inventory/label_batch.html", specs=specs, dpi=dpi,
-                                 size=size, zpl=render_batch(specs, dpi, *stock),
+    specs = [f.spec() for f in found]
+    choices = printer_choices(f.job_type for f in found)
+    layouts = {_layout_of(p) for p in choices.printers}
+    if choices.default_id is None:
+        layouts.add(DEFAULT_LAYOUT)
+    return render_inventory_page("inventory/label_batch.html", specs=specs,
+                                 printer_choices=choices,
+                                 copies=Counter(s.code for s in specs),
+                                 zpl={"-".join(f"{n:g}" for n in layout):
+                                      render_batch(specs, *layout)
+                                      for layout in sorted(layouts)},
                                  unknown=unknown, unprintable=unprintable, overflow=overflow,
-                                 wide_only=wide_only,
                                  max_batch=MAX_BATCH, send_token=secrets.token_hex(8),
-                                 back_url=back_url, next_url=next_url, next_label=next_label,
-                                 printer_name=printer_name)
+                                 back_url=back_url, next_url=next_url, next_label=next_label)
 
 
 @inventory_bp.get("/admin/labels")
@@ -202,22 +191,20 @@ def new_labels():
         return redirect(url_for("inventory.labels"))
     db.session.commit()
     fields = blank_fields(prefix)
-    return _batch_page([label_spec(_JOB_TYPE_BY_PREFIX[prefix], c, fields) for c in codes],
-                       _dpi())
+    return _batch_page([_Found(c, _JOB_TYPE_BY_PREFIX[prefix], fields) for c in codes])
 
 
 @inventory_bp.post("/admin/labels/reprint")
 @require_inventory_operator
 def reprint_labels():
-    specs, unknown, unprintable, overflow = _specs_from_codes(request.form.get("codes"))
-    return _batch_page(specs, _dpi(), unknown, unprintable, overflow)
+    return _batch_page(*_sort_codes(request.form.get("codes"), find_label))
 
 
-def send_labels(found: list[_Found]) -> None:
+def send_labels(found: list[_Found], printer=None) -> None:
     """Queue one job per label as one batch. A repeated send_token returns the first send's jobs.
 
     Raises:
-        InventoryError: A job type has no route; nothing is queued once the caller rolls back.
+        InventoryError: No printer is given and a job type has no route; nothing is queued once the caller rolls back.
     """
     token = _send_token()
     batch_id = secrets.token_hex(8)
@@ -226,7 +213,7 @@ def send_labels(found: list[_Found]) -> None:
         request_label(hit.job_type, hit.code, hit.fields, actor, INV_JOB_SOURCE_BATCH,
                       printed_date=local_today() if hit.unit else None,
                       unit=hit.unit, container=hit.container, batch_id=batch_id,
-                      client_request_id=f"{token}-{n}")
+                      client_request_id=f"{token}-{n}", printer=printer)
 
 
 @inventory_bp.post("/admin/labels/queue")
@@ -254,12 +241,13 @@ def queue_labels():
         flash("Nothing to queue.", "error")
         return redirect(url_for("inventory.print_queue"))
     try:
-        send_labels(found)
+        send_labels(found, picked_printer(request.form.get("printer_id"),
+                                          {f.job_type for f in found}))
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")
         # Show the batch again; its cards already name the codes that were skipped.
-        return _batch_page([f.spec() for f in found], _dpi(), unknown, unprintable, overflow)
+        return _batch_page(found, unknown, unprintable, overflow)
     db.session.commit()
     flash_skipped()
     flash(f"Sent {len(found)} label{'' if len(found) == 1 else 's'} to the print queue.",

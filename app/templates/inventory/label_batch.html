@@ -1,15 +1,13 @@
 {% extends "layout/base.html" %}
+{% from "inventory/_printer_select.html" import printer_select %}
 {% block title %}Print labels - Inventory{% endblock %}
 {% block content %}
-<h1>{{ specs|length }} label{{ '' if specs|length == 1 else 's' }} at {{ dpi }} dpi on {{ size|replace('x', ' x ') }} in</h1>
+<h1>{{ specs|length }} label{{ '' if specs|length == 1 else 's' }}</h1>
 {% if unknown %}
 <div class="card mb-16"><strong>Not printed, no record holds these numbers:</strong> {{ unknown|join(', ') }}</div>
 {% endif %}
 {% if unprintable %}
 <div class="card mb-16"><strong>Not printed, a QR code cannot hold these numbers:</strong> {{ unprintable|join(', ') }}</div>
-{% endif %}
-{% if wide_only %}
-<div class="card mb-16"><strong>Not printed, these need 4 x 2 stock:</strong> {{ wide_only|join(', ') }}</div>
 {% endif %}
 {% if overflow %}
 <div class="card mb-16"><strong>Not printed, over the limit of {{ max_batch }}:</strong> {{ overflow|join(', ') }}</div>
@@ -19,15 +17,14 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="codes" value="{{ specs|map(attribute='code')|join('\n') }}">
   <input type="hidden" name="send_token" value="{{ send_token }}">
-  <input type="hidden" name="dpi" value="{{ dpi }}">
-  <input type="hidden" name="size" value="{{ size }}">
-  <button type="submit" class="btn btn-primary">{{ 'Send to ' ~ printer_name if printer_name else 'Send to print queue' }}</button>
+  {{ printer_select(printer_choices) }}
+  <button type="submit" class="btn btn-primary">Send to print queue</button>
 </form>
 <div class="mb-16">
   <button type="button" class="btn" id="download-zpl">Download .zpl</button>
 </div>
 <div class="muted small mb-16">
-  If the print station is down: download the file and send it to the printer with Zebra Setup Utilities.
+  If the print station is down: download the file and send it to the printer picked above with Zebra Setup Utilities.
 </div>
 {% else %}
 <p>Nothing to print.</p>
@@ -35,13 +32,15 @@
 {% if back_url or next_url %}
 <p class="mb-16">{% if next_url %}<a class="btn" href="{{ next_url }}">{{ next_label }}</a> {% endif %}{% if back_url %}<a href="{{ back_url }}">Back to the item</a>{% endif %}</p>
 {% endif %}
-<ul>{% for s in specs %}<li><code>{{ s.code }}</code> {% if s.title %}{{ s.title }} {% endif %}{{ s.rows|map('last')|join(', ') }}</li>{% endfor %}</ul>
-<textarea id="zpl" hidden>{{ zpl }}</textarea>
+<ul>{% for s in specs|unique(attribute='code') %}<li><code>{{ s.code }}</code> {% if s.title %}{{ s.title }} {% endif %}{{ s.rows|map('last')|join(', ') }}{% if copies[s.code] > 1 %} <strong>x {{ copies[s.code] }}</strong>{% endif %}</li>{% endfor %}</ul>
+{% for layout, text in zpl.items() %}<textarea hidden data-zpl="{{ layout }}">{{ text }}</textarea>{% endfor %}
 {% if specs %}
 <script nonce="{{ csp_nonce }}">
   (function () {
-    var zpl = document.getElementById('zpl').value;
+    var picker = document.querySelector('select[name="printer_id"]');
     document.getElementById('download-zpl').addEventListener('click', function () {
+      var layout = picker ? picker.selectedOptions[0].dataset.layout : '300-4-2';
+      var zpl = document.querySelector('textarea[data-zpl="' + layout + '"]').value;
       var link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([zpl], { type: 'text/plain' }));
       link.download = 'labels.zpl';

@@ -2,6 +2,7 @@
 
 The rights live in app/inventory/item_rights.py; this module only reads them.
 """
+import secrets
 from decimal import Decimal, InvalidOperation
 
 from flask import abort, flash, redirect, request, url_for
@@ -12,22 +13,27 @@ from app.inventory.checks import unit_code
 from app.inventory.codes import normalize_code
 from app.inventory.item_numbers import give_item_number
 from app.inventory.item_rights import item_rights
+from app.inventory.labels import MAX_BATCH
 from app.inventory.ledger import InventoryError
 from app.inventory.picking import no_barcode_items, pick_overview
-from app.inventory.printing import fields_for_item, label_spec, local_stamp, printer_for
+from app.inventory.printing import (
+    fields_for_item, local_stamp, picked_printer, printer_choices,
+)
+from app.inventory.receipts import run_once
+from app.inventory.receive import MAX_BULK_ASSETS, receive_many
 from app.inventory.stock_report import supplies_on_hand
 from app.inventory.unit_fields import active_fields, display_value
 from app.models import (
     CONFIG_AUDIT_UPDATE, EventCycle, InvCheckItem, InvGearKind, InvModelDefault, InvStock,
     InvUnit, SupplyCategory, SupplyItem, TechOpsServiceType,
 )
-from app.models.constants import INV_JOB_ITEM
+from app.models.constants import INV_JOB_ITEM, INV_JOB_OWNED_UNIT
 from app.routes import get_user_ctx
 
 from . import inventory_bp
-from .admin_labels import _batch_page
+from .admin_labels import _batch_page, _Found
 from .helpers import (
-    is_inventory_admin, render_inventory_page, require_inventory_admin,
+    admin_actor, is_inventory_admin, render_inventory_page, require_inventory_admin,
     require_inventory_operator, require_item_viewer, require_ordering_editor,
     require_shared_editor,
 )
@@ -104,6 +110,9 @@ def item_page(item_id: int):
         extra["assets"] = sorted(
             ({"unit": u, "number": unit_code(u)} for u in units),
             key=lambda a: ((a["unit"].name or a["number"] or "").lower(), a["unit"].id))
+        extra["max_assets"] = MAX_BULK_ASSETS
+        extra["printer_choices"] = printer_choices([INV_JOB_OWNED_UNIT])
+        extra["page_token"] = secrets.token_hex(8)
     if rights.sees_stock and not tracked:
         stock = next((r for r in supplies_on_hand() if r["item_id"] == item.id), None)
         if stock:
@@ -117,7 +126,7 @@ def item_page(item_id: int):
             .order_by(TechOpsServiceType.sort_order, TechOpsServiceType.name).all()
             if s.is_active or s.id == item.techops_service_type_id]
     return render_inventory_page(
-        "inventory/item.html", item=item, rights=rights, tabs=tabs, **extra,
+        "inventory/item.html", item=item, rights=rights, tabs=tabs, max_copies=MAX_BATCH, **extra,
         status_line=_status_line(item, rights), active_tab=request.args.get("tab"),
         picking=request.args.get("picking", type=int),
         categories=(db.session.query(SupplyCategory).filter_by(is_active=True)
@@ -332,10 +341,39 @@ def save_item_on_hand(item_id: int):
     return _save_stock_fields(item, back, pack_size_raw=request.form.get("pack_size", ""))
 
 
+@inventory_bp.post("/admin/items/<int:item_id>/assets")
+@require_inventory_admin
+def add_item_assets(item_id: int):
+    """Add assets that carry no tag or serial, with a label each. One page load adds once."""
+    item = db.session.get(SupplyItem, item_id)
+    if item is None:
+        abort(404)
+    back = redirect(url_for("inventory.item_page", item_id=item.id, tab="assets"))
+    token = (request.form.get("page_token") or "").strip()
+    count = request.form.get("count", type=int)
+    added = []
+
+    def add() -> dict:
+        printer = picked_printer(request.form.get("printer_id"), [INV_JOB_OWNED_UNIT])
+        added.append(receive_many(item, count, admin_actor(), printer))
+        return {}
+
+    answer = run_once(f"assets-{item.id}-{token}" if token else "", add)
+    if not answer["ok"]:
+        flash(answer["message"], "error")
+    elif not added:
+        flash("Those assets were already added, so nothing new was made. "
+              "To add more, enter a number below.", "warning")
+    else:
+        flash(f"Added {count} asset{'' if count == 1 else 's'} and sent "
+              f"{'its label' if count == 1 else 'their labels'} to the print queue.", "success")
+    return back
+
+
 @inventory_bp.post("/admin/items/<int:item_id>/label")
 @require_inventory_operator
 def print_item_label(item_id: int):
-    """Show a count-only item's Q label, giving the item a Q code when it has none.
+    """Show copies of a count-only item's Q label, giving the item a Q code when it has none.
 
     Opened from the Picking page (`picking` holds the event id), it also links the next
     item on that page's no-Q-label list.
@@ -345,6 +383,10 @@ def print_item_label(item_id: int):
         abort(404)
     event_id = request.form.get("picking", type=int)
     item_url = url_for("inventory.item_page", item_id=item.id, tab="on_hand", picking=event_id)
+    copies = request.form.get("copies", type=int) if "copies" in request.form else 1
+    if copies is None or not 1 <= copies <= MAX_BATCH:
+        flash(f"Print 1 to {MAX_BATCH} labels at a time.", "error")
+        return redirect(item_url)
     if not item.label_code:
         if not is_inventory_admin(get_user_ctx()):
             flash("Only an inventory admin can give an item a Q code.", "error")
@@ -352,16 +394,9 @@ def print_item_label(item_id: int):
         give_item_number(item, get_user_ctx())
         db.session.commit()
     next_url, next_label = _next_from_picking(item, event_id)
-    return _batch_page([label_spec(INV_JOB_ITEM, item.label_code, fields_for_item(item))], 300,
-                       back_url=item_url, next_url=next_url,
-                       next_label=next_label, printer_name=_item_printer_name())
-
-
-def _item_printer_name() -> str | None:
-    try:
-        return printer_for(INV_JOB_ITEM).name
-    except InventoryError:
-        return None
+    label = _Found(item.label_code, INV_JOB_ITEM, fields_for_item(item))
+    return _batch_page([label] * copies, back_url=item_url, next_url=next_url,
+                       next_label=next_label)
 
 
 def _next_from_picking(item: SupplyItem, event_id: int | None) -> tuple[str | None, str]:

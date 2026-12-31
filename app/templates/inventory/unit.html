@@ -1,4 +1,5 @@
 {% extends "layout/base.html" %}
+{% from "inventory/_printer_select.html" import printer_select %}
 {% from "inventory/_flag_rows.html" import resolve_form %}
 {% from "components/_request_tabs.html" import request_tabs with context %}
 {% block title %}{{ unit.name or number or "No number yet" }} - Assets - Inventory{% endblock %}
@@ -226,6 +227,7 @@
   <select name="mode" aria-label="How to print">
     {% for mode, words in print_modes %}<option value="{{ mode }}">{{ words }}</option>{% endfor %}
   </select>
+  {{ printer_select(printer_choices) }}
   <button type="submit" class="btn btn-small">Print label</button>
   {% if print_options.details_changed %}<div class="muted">The details changed since the last label.</div>{% endif %}
 </form>

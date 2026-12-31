@@ -657,7 +657,7 @@ def test_item_label_page_offers_no_sheet_printer(client, inv, sheet_route):
     login(client, "test:invadmin")
     html = client.post(LABEL.format(inv.pens.id)).get_data(as_text=True)
     assert "4 per sheet" not in html
-    assert "Send to Item printer" in html
+    assert "selected>Item printer (2 x 1 in)</option>" in html
 
 
 def test_item_label_page_has_a_back_link(client, inv):

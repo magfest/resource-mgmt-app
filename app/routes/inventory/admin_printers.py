@@ -11,7 +11,8 @@ from flask import flash, redirect, request, url_for
 from app import db
 from app.inventory.ledger import InventoryError
 from app.inventory.printing import (
-    cancel_batch, cancel_job, current_code, printer_status, request_label, stock_refusal,
+    cancel_batch, cancel_job, current_code, printer_status, reprint_printer,
+    request_label, stock_refusal,
 )
 from app.inventory.zpl import LABEL_SIZE, SUPPORTED_DPI, SUPPORTED_SIZES
 from app.models import InvDevice, InvPrinter, InvPrintJob, InvPrintRoute, User
@@ -237,7 +238,8 @@ def reprint_job(job_id: int):
     try:
         request_label(job.job_type, code, fields, admin_actor(), INV_JOB_SOURCE_SCAN,
                       printed_date=job.printed_date, unit=job.unit, container=job.container,
-                      client_request_id=f"reprint-{job.id}-{_page_token()}")
+                      client_request_id=f"reprint-{job.id}-{_page_token()}",
+                      printer=reprint_printer(job))
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")
