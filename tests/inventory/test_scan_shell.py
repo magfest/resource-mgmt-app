@@ -357,6 +357,9 @@ assert.strictEqual(g.check('a', 5000), 4);
 assert.strictEqual(g.check('a', 6001), null); assert.strictEqual(g.check('b', 6002), null);
 g.record('b', 6002); g.record('a', 6003);
 assert.strictEqual(g.check('b', 6500), 1); assert.strictEqual(g.check('a', 6500), 1);
+// An undone scan is forgotten, so its rescan runs; other codes stay guarded.
+g.forget('a');
+assert.strictEqual(g.check('a', 6500), null); assert.strictEqual(g.check('b', 6500), 1);
 
 const tick = () => new Promise(r => setImmediate(r));
 const deferred = () => { let res; const p = new Promise(r => { res = r; }); return {p, res}; };
@@ -389,6 +392,9 @@ const deferred = () => { let res; const p = new Promise(r => { res = r; }); retu
   q2.submit('X'); q2.submit('Y'); await tick(); await tick(); await tick();
   assert.deepStrictEqual(q2.submit('X'), {queued: true});
   assert.deepStrictEqual(q2.submit('Y'), {repeat: 1});
+  q2.forget('Y');
+  assert.deepStrictEqual(q2.submit('Y'), {queued: true});
+  await tick(); await tick(); await tick();
 
   // Write queue: order, block, retry with the same payload, cancel, drain.
   let sent = [], fail = true, blocks = 0, unblocks = 0;

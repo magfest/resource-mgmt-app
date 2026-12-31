@@ -113,7 +113,8 @@
   }
 
   // Remembers codes whose scan answered ok. check() returns whole seconds since the
-  // same code was recorded inside the window, or null. It records nothing.
+  // same code was recorded inside the window, or null. It records nothing. forget()
+  // drops a code whose write was undone, so a rescan of it is a new scan.
   function createRepeatGuard(windowMs) {
     var seen = {};
     return {
@@ -128,7 +129,8 @@
           if (nowMs - seen[k] >= windowMs) { delete seen[k]; }
         });
         seen[code] = nowMs;
-      }
+      },
+      forget: function (code) { delete seen[code]; }
     };
   }
 
@@ -165,7 +167,8 @@
         pump();
         return {queued: true};
       },
-      size: function () { return waiting.length + (running ? 1 : 0); }
+      size: function () { return waiting.length + (running ? 1 : 0); },
+      forget: function (code) { opts.guard.forget(code); }
     };
   }
 
@@ -300,7 +303,8 @@
   // Offers "Undo" for a window after a finished check or count. offer() opens it; tap()
   // sends one request and returns the same promise to a repeat tap; scan() and write()
   // close it. scan() returns a promise while an undo is in flight, so the scan waits for
-  // the undo to settle, or null. send(id) resolves with the server answer.
+  // the undo to settle, or null. send(id) resolves with the server answer. A confirmed
+  // undo passes the spec's scanned code to forget(), so the repeat guard lets a rescan run.
   function createUndoControl(opts) {
     var spec = null;
     var at = 0;
@@ -337,6 +341,7 @@
         }).then(function (answer) {
           var finished = answer.ok === true || (answer.cancelled !== true && answer.message !== MESSAGES.offline);
           flight = null;
+          if (answer.ok === true && spec && spec.code && opts.forget) { opts.forget(spec.code); }
           if (finished || closeOnSettle || !live()) { open = false; }
           closeOnSettle = false;
           change();
@@ -410,6 +415,7 @@
   var audio = null;
   var gate = createPromptGate();   // holds station prompts while the flag flow is open
   var scansBusy = function () { return false; };   // start() replaces it with the scan queue size
+  var forgetScan = function () {};                 // start() replaces it with the repeat guard's forget
   var activityHooks = [];  // station callbacks run on a tap in the flag flow
 
   function newId() {
@@ -540,6 +546,7 @@
       var req = undoRequest(undoCtl.spec(), body.dataset.undoUrl, id);
       return writes.write(req.path, req.payload);
     },
+    forget: function (code) { forgetScan(code); },
     onChange: function () { renderUndo(); }
   });
 
@@ -568,7 +575,8 @@
 
   // A station calls this after a finished check or submitted count: {kind: 'check' | 'count',
   // name: 'FEST10001', onUndone: fn}. The button hides itself after 30 seconds.
-  // A url and payload in the spec send the undo to that route instead.
+  // A url and payload in the spec send the undo to that route instead. A code in the
+  // spec names the scan that made the write; a confirmed undo lets that code scan again.
   function offerUndo(spec) {
     undoCtl.offer(spec);
     if (undoTimer !== null) { clearTimeout(undoTimer); }
@@ -993,6 +1001,7 @@
       onScan: config.onScan, guard: createRepeatGuard(REPEAT_MS), now: Date.now
     });
     scansBusy = function () { return scans.size() > 0; };
+    forgetScan = function (code) { scans.forget(code); };
     var pauseWatch = createPauseWatch({
       delayMs: PAUSE_SHOW_MS,
       schedule: function (fn, ms) { return setTimeout(fn, ms); },
