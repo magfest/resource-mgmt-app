@@ -8,23 +8,30 @@ in use until its asset is retired. Nothing here commits.
 from __future__ import annotations
 
 from sqlalchemy import func
+from sqlalchemy.orm import joinedload, selectinload
 
 from app import db
 from app.inventory import labels
 from app.inventory.codes import SIGN_IN_CARD, barcode_forms, is_card_code, normalize_code
 from app.inventory.ledger import Actor, InventoryError, add_unit
+from app.inventory.people import actor_name, names_for
+from app.inventory.printing import local_when
 from app.inventory.receive import AlreadyReceived, label_answer, label_job
 from app.models import (
-    InvRentalLine, InvRentalOrder, InvUnit, InvUnitIdentifier, SupplyItem,
+    InvMovement, InvPrintJob, InvRentalLine, InvRentalOrder, InvUnit, InvUnitIdentifier,
+    SupplyItem,
 )
 from app.models.constants import (
-    INV_CODE_ENTITY_UNIT, INV_CONDITION_RETIRED, INV_IDENT_FESTOPS_LABEL,
-    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG, INV_RENTAL_SCAN_MODES,
+    INV_ACTION_ADD, INV_CODE_ENTITY_UNIT, INV_CONDITION_RETIRED, INV_IDENT_FESTOPS_LABEL,
+    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG, INV_JOB_CANCELLED,
+    INV_JOB_CLAIMED, INV_JOB_FAILED, INV_JOB_QUEUED, INV_JOB_SENT, INV_RENTAL_SCAN_MODES,
 )
 
 STEP_TAG = "tag"
 STEP_SERIAL = "serial"
 _STEP_KINDS = {STEP_TAG: INV_IDENT_VENDOR_TAG, STEP_SERIAL: INV_IDENT_SERIAL}
+_LABEL_WORDS = {INV_JOB_QUEUED: "Waiting", INV_JOB_CLAIMED: "Waiting", INV_JOB_SENT: "Printed",
+                INV_JOB_FAILED: "Failed"}
 MAX_NUMBER = 64
 MAX_EXPECTED = 5000
 
@@ -203,3 +210,47 @@ def receive_rental(line_id, actor: Actor, tag=None, serial=None, container=None,
     return {"code": code, "unit_id": unit.id, "tag": tag, "serial": serial,
             "received": received_counts([line.id])[line.id], "expected": line.expected_count,
             "shared": shared, "label": label}
+
+
+def count_words(received: int, expected: int) -> str:
+    text = f"{received} of {expected} received"
+    if received < expected:
+        return f"{text}, {expected - received} to come"
+    return f"{text}, {received - expected} extra" if received > expected else text
+
+
+def line_rows(line: InvRentalLine, q: str = "") -> list[dict]:
+    """The line's assets that are not retired, newest first.
+
+    `q` matches part of the R code, vendor tag or serial. `label` is the state of the
+    newest label job, or blank when none was asked for.
+    """
+    units = (db.session.query(InvUnit).options(selectinload(InvUnit.identifiers))
+             .filter(InvUnit.rental_line_id == line.id,
+                     InvUnit.condition != INV_CONDITION_RETIRED)
+             .order_by(InvUnit.id.desc()).all())
+    mine = db.session.query(InvUnit.id).filter(InvUnit.rental_line_id == line.id)
+    added = {m.unit_id: m for m in db.session.query(InvMovement)
+             .options(joinedload(InvMovement.shift))
+             .filter(InvMovement.action == INV_ACTION_ADD, InvMovement.unit_id.in_(mine))}
+    # Ordered oldest first, so the newest job of each asset is the one kept.
+    jobs = dict(db.session.query(InvPrintJob.unit_id, InvPrintJob.status)
+                .filter(InvPrintJob.unit_id.in_(mine), InvPrintJob.status != INV_JOB_CANCELLED)
+                .order_by(InvPrintJob.id).all())
+    names = names_for(m.performed_by_user_id for m in added.values())
+    wanted = normalize_code(q)
+    rows = []
+    for unit in units:
+        values = {i.kind: i.value for i in unit.identifiers if i.retired_at is None}
+        code, tag, serial = (values.get(kind, "") for kind in
+                             (INV_IDENT_FESTOPS_LABEL, INV_IDENT_VENDOR_TAG, INV_IDENT_SERIAL))
+        if wanted and not any(wanted in value.upper() for value in (code, tag, serial)):
+            continue
+        movement = added.get(unit.id)
+        rows.append({
+            "unit_id": unit.id, "code": code, "tag": tag, "serial": serial,
+            "label": _LABEL_WORDS.get(jobs.get(unit.id), ""),
+            "received": local_when(unit.created_at),
+            "who": actor_name(movement.performed_by_user_id, movement.shift, names)
+            if movement else ""})
+    return rows

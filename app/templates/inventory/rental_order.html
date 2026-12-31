@@ -1,0 +1,55 @@
+{% extends "layout/base.html" %}
+{% block title %}{{ order.vendor_name }} - Rentals{% endblock %}
+{% block content %}
+<h1>{{ order.vendor_name }}{% if order.reference %}, order {{ order.reference }}{% endif %}</h1>
+<p class="muted">{{ order.event_cycle.name }}{% if order.closed_at %} &middot; Closed{% endif %} &middot; <a href="{{ url_for('inventory.rentals') }}">All rentals</a></p>
+{% if order.notes %}<p style="white-space: pre-line;">{{ order.notes }}</p>{% endif %}
+{% if order.lines %}
+<table class="responsive-cards mb-16">
+  <thead><tr><th>Item</th><th>Model</th><th>Received</th><th>Scan</th></tr></thead>
+  <tbody>
+  {% for line in order.lines %}
+    <tr>
+      <td data-label="Item"><a href="{{ url_for('inventory.rental_line', line_id=line.id) }}">{{ line.item.item_name }}</a></td>
+      <td data-label="Model">{{ line.model or 'Not set' }}</td>
+      <td data-label="Received">{{ counts[line.id] }}</td>
+      <td data-label="Scan">{{ scan_words[line.scan_mode] }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nothing added yet.</p>
+{% endif %}
+{% if is_inv_admin and not order.closed_at %}
+<form method="post" action="{{ url_for('inventory.add_rental_line', order_id=order.id) }}" class="card mb-16">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <strong>Add what is coming</strong>
+  {% if items %}
+  <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
+    <label style="flex: 1 1 200px;">Item
+      <select name="item_id" required>
+        <option value="">Pick an item</option>
+        {% for i in items %}<option value="{{ i.id }}">{{ i.item_name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label style="flex: 1 1 200px;">Model
+      <input type="text" name="model" maxlength="64" autocomplete="off">
+    </label>
+    <label style="flex: 1 1 140px;">How many expected
+      <input type="number" name="expected_count" required min="1" max="{{ max_expected }}" inputmode="numeric" style="display: block; width: 100%; box-sizing: border-box; padding: 6px 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit;">
+    </label>
+    <label style="flex: 1 1 200px;">Scan on each one
+      <select name="scan_mode" required>
+        {% for value, word in scan_words.items() %}<option value="{{ value }}">{{ word }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <button type="submit" class="btn btn-primary">Add</button>
+  <p class="muted">Pick only what a scanner can read. A radio with no serial barcode is Vendor tag.</p>
+  {% else %}
+  <p class="muted">No item is tracked as assets yet. Add one on the <a href="{{ url_for('inventory.items') }}">Items page</a>.</p>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}

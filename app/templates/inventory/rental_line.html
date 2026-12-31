@@ -1,0 +1,18 @@
+{% extends "layout/base.html" %}
+{% block title %}{{ line.item.item_name }} - Rentals{% endblock %}
+{% block content %}
+<h1>{{ line.item.item_name }}{% if line.model %}, {{ line.model }}{% endif %}</h1>
+<p class="muted"><a href="{{ url_for('inventory.rental_order', order_id=line.order_id) }}">{{ line.order.vendor_name }}{% if line.order.reference %}, order {{ line.order.reference }}{% endif %}</a>{% if line.order.closed_at %} &middot; Closed{% endif %} &middot; Scan: {{ scan_words[line.scan_mode] }}</p>
+<style nonce="{{ csp_nonce }}">
+  /* On a phone each asset is a card; a blank row in it only adds height. */
+  @media (max-width: 767.98px) { #rental-rows td.blank { display: none; } }
+</style>
+<form method="get" class="mb-16" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end;">
+  <label style="flex: 1 1 200px; max-width: 360px;">Find a vendor tag, serial or R code
+    <input type="text" name="q" value="{{ q }}" maxlength="64" autocomplete="off">
+  </label>
+  <button type="submit" class="btn btn-small">Search</button>
+  {% if q %}<a href="{{ url_for('inventory.rental_line', line_id=line.id) }}">Show all</a>{% endif %}
+</form>
+<div id="rental-rows">{% include "inventory/_rental_rows.html" %}</div>
+{% endblock %}
