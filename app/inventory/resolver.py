@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from app import db
 from app.inventory import labels
-from app.inventory.codes import normalize_code, normalize_mac
+from app.inventory.codes import barcode_forms, normalize_code, normalize_mac
 from app.inventory.sign_in import is_card_code
 from app.models import InvContainer, InvUnit, InvUnitIdentifier, SupplyItem
 from app.models.constants import (
@@ -80,8 +80,13 @@ def _from_items(code: str, items: list[SupplyItem]) -> Resolution | None:
 
 
 def _item_barcode(code: str) -> list[SupplyItem]:
-    return (db.session.query(SupplyItem).filter_by(barcode=code)
-            .order_by(SupplyItem.id).all())
+    """Return the items whose maker barcode matches, trying the scan's check-digit forms in turn."""
+    for form in barcode_forms(code):
+        items = (db.session.query(SupplyItem).filter_by(barcode=form)
+                 .order_by(SupplyItem.id).all())
+        if items:
+            return items
+    return []
 
 
 def _entity(code: str) -> Resolution | None:

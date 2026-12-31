@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 
 from app import db
-from app.inventory.codes import normalize_identifier, normalize_mac
+from app.inventory.codes import barcode_forms, normalize_identifier, normalize_mac
 from app.inventory.describe import describe_movement, unit_tag
 from app.inventory.ledger import (
     Actor, InventoryError, add_identifier, add_unit, replace_number,
@@ -321,3 +321,19 @@ def test_retire_received_unit_retires_every_identifier_and_stops_resolving(inv):
 
 
 
+
+
+def test_barcode_forms_add_or_drop_the_check_digit():
+    # A CT60 sends EAN and UPC codes without their last digit, the check digit.
+    assert barcode_forms("03600029145") == ["03600029145", "036000291452"]
+    assert barcode_forms("036000291452") == ["036000291452", "0360002914522", "03600029145"]
+    assert barcode_forms("400638133393") == ["400638133393", "4006381333931"]
+    assert barcode_forms("9638507") == ["9638507", "96385074"]
+    assert barcode_forms("4006381333931") == ["4006381333931", "40063813339314", "400638133393"]
+
+
+def test_barcode_forms_leave_other_text_alone():
+    assert barcode_forms("PEN-12") == ["PEN-12"]
+    assert barcode_forms("123456") == ["123456"]
+    # 12345670 ends in a valid EAN-8 check digit; 12345671 does not, so nothing is dropped.
+    assert barcode_forms("12345671") == ["12345671"]

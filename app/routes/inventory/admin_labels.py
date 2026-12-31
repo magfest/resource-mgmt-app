@@ -11,7 +11,7 @@ import secrets
 from flask import flash, redirect, request, url_for
 
 from app import db
-from app.inventory.codes import normalize_code
+from app.inventory.codes import barcode_forms, normalize_code
 from app.inventory.labels import (
     CONTAINER_PREFIXES, MAX_BATCH, PREFIX_ASSET, PREFIX_CONTAINER, PREFIX_EXPENDABLE,
     PREFIX_ITEM, PREFIX_PLACE, PREFIX_RENTAL, PREFIXES, label_code, lookup, mint,
@@ -92,7 +92,11 @@ def find_label(code: str) -> _Found | None:
         InvUnitIdentifier.retired_at.is_(None)).first()
     if ident is None:
         # A maker barcode finds its item; the label printed is the item's Q code.
-        item = db.session.query(SupplyItem).filter_by(barcode=code).first()
+        item = None
+        for form in barcode_forms(code):
+            item = db.session.query(SupplyItem).filter_by(barcode=form).first()
+            if item is not None:
+                break
         if item is None or not item.label_code:
             return None
         return _Found(item.label_code, INV_JOB_ITEM, fields_for_item(item))

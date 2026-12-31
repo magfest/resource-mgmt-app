@@ -734,3 +734,15 @@ def test_maker_barcode_cannot_equal_another_items_label_code(client, inv):
                            data={"pack_size": "", "barcode": "Q7K2", "barcode_was": ""},
                            follow_redirects=True)
     assert "Q7K2 is already on Laptop." in response.get_data(as_text=True)
+
+
+def test_a_barcode_one_check_digit_from_another_items_is_refused(client, inv):
+    inv.laptop.barcode = "036000291452"
+    db.session.commit()
+    login(client, "test:invadmin")
+    page = client.post(f"/inv/admin/items/{inv.pens.id}/on-hand",
+                       data={"pack_size": "", "barcode": "03600029145"},
+                       follow_redirects=True).get_data(as_text=True)
+    db.session.expire_all()
+    assert db.session.get(SupplyItem, inv.pens.id).barcode is None
+    assert "03600029145 is already on Laptop." in page

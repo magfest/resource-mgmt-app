@@ -129,9 +129,12 @@ def _not_on() -> InventoryError:
 
 
 def _looks_like_upc(code: str | None) -> bool:
-    """True for a bare UPC, EAN or GTIN: 8, 12, 13 or 14 digits."""
+    """True for a bare UPC, EAN or GTIN, with or without its check digit: 7, 8 or 11 to 14 digits.
+
+    A CT60 drops the check digit, so a UPC-A arrives as 11 digits and an EAN-8 as 7.
+    """
     code = (code or "").strip()
-    return code.isdigit() and len(code) in (8, 12, 13, 14)
+    return code.isdigit() and len(code) in (7, 8, 11, 12, 13, 14)
 
 
 def _still_open(pick: InvPick) -> bool:

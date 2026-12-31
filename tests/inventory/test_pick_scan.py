@@ -159,6 +159,14 @@ def test_unknown_digits_get_the_maker_barcode_message(alloc, inv):
         pick_scan("012345678905", pick.code, code, PICKER)
 
 
+def test_a_upc_without_its_check_digit_gets_the_maker_barcode_message(alloc, inv):
+    _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
+    code = _active(pick, tote)
+    for scanned in ("01234567890", "9638507"):
+        with pytest.raises(InventoryError, match="That's the maker's barcode. Scan the Q label."):
+            pick_scan(scanned, pick.code, code, PICKER)
+
+
 def test_unknown_letters_keep_the_unknown_message(alloc, inv):
     _, pick, tote = _open(alloc, inv, [(inv.pens, 40)])
     code = _active(pick, tote)

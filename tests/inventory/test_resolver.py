@@ -202,3 +202,23 @@ def test_item_found_by_maker_barcode_still_resolves(inv):
     inv.pens.barcode = "012345678905"
     db.session.flush()
     assert resolve("012345678905").item == inv.pens
+
+
+def test_a_scan_without_the_check_digit_finds_the_item(inv):
+    inv.pens.barcode = "4006381333931"
+    db.session.flush()
+    assert resolve("400638133393").item == inv.pens
+
+
+def test_a_full_scan_finds_an_item_saved_without_the_check_digit(inv):
+    inv.pens.barcode = "03600029145"
+    db.session.flush()
+    assert resolve("036000291452").item == inv.pens
+
+
+def test_an_exact_barcode_wins_over_one_that_differs_by_a_check_digit(inv):
+    inv.pens.barcode = "036000291452"
+    inv.laptop.barcode = "03600029145"
+    db.session.flush()
+    assert resolve("036000291452").item == inv.pens
+    assert resolve("03600029145").item == inv.laptop

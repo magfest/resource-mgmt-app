@@ -9,6 +9,7 @@ from flask import abort, flash, redirect, request, url_for
 from sqlalchemy.orm import joinedload
 
 from app import db
+from app.inventory.codes import barcode_forms
 from app.inventory.labels import label_code
 from app.inventory.ledger import InventoryError
 from app.inventory.unit_fields import active_fields, set_model_default
@@ -50,8 +51,10 @@ def _barcode_error(item_id: int | None, barcode: str | None) -> str | None:
     # A scan tries label codes before maker barcodes, so this barcode would never be reached.
     if label_code(barcode) is not None:
         return "That is a label code, not a maker barcode."
+    # A scan matches a barcode with or without its check digit, so those forms collide too.
+    forms = barcode_forms(barcode)
     other = db.session.query(SupplyItem).filter(
-        (SupplyItem.barcode == barcode) | (SupplyItem.label_code == barcode),
+        SupplyItem.barcode.in_(forms) | (SupplyItem.label_code == barcode),
         SupplyItem.id != item_id).first()
     if other:
         return f"{barcode} is already on {other.item_name}."
