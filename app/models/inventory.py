@@ -674,7 +674,10 @@ class InvScanRequest(db.Model):
 
 
 class InvLabelSequence(db.Model):
-    """Next unissued number for one label prefix."""
+    """Unused: the label-code registry in inv_label_codes replaced these per-prefix counters.
+
+    Nothing reads or writes the table. It stays until a migration drops it.
+    """
     __tablename__ = "inv_label_sequences"
 
     prefix = db.Column(db.String(4), primary_key=True)
