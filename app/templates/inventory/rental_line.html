@@ -14,5 +14,13 @@
   <button type="submit" class="btn btn-small">Search</button>
   {% if q %}<a href="{{ url_for('inventory.rental_line', line_id=line.id) }}">Show all</a>{% endif %}
 </form>
-<div id="rental-rows">{% include "inventory/_rental_rows.html" %}</div>
+<p id="rental-status" role="status" style="color: #b71c1c;"></p>
+<form method="post" action="{{ url_for('inventory.print_rental_labels', line_id=line.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div id="rental-rows" data-url="{{ url_for('inventory.rental_line_rows', line_id=line.id, q=q or none) }}">{% include "inventory/_rental_rows.html" %}</div>
+  <div style="position: sticky; bottom: 0; background: #fff; padding: 10px 0;">
+    <button type="submit" class="btn btn-primary">Print labels for ticked</button>
+  </div>
+</form>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='inventory/rental_line.js') }}"></script>
 {% endblock %}

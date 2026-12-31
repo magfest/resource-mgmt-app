@@ -147,7 +147,7 @@ def _layout_of(printer) -> tuple:
 
 def _batch_page(found: list[_Found], unknown=(), unprintable=(), overflow=(),
                 back_url: str | None = None, next_url: str | None = None,
-                next_label: str = "Next item"):
+                next_label: str = "Next item", back_label: str = "Back to the item"):
     """Render the batch screen, where a person picks the printer.
 
     The page holds one .zpl per printer layout, so the download matches the pick.
@@ -165,7 +165,8 @@ def _batch_page(found: list[_Found], unknown=(), unprintable=(), overflow=(),
                                       for layout in sorted(layouts)},
                                  unknown=unknown, unprintable=unprintable, overflow=overflow,
                                  max_batch=MAX_BATCH, send_token=secrets.token_hex(8),
-                                 back_url=back_url, next_url=next_url, next_label=next_label)
+                                 back_url=back_url, back_label=back_label,
+                                 next_url=next_url, next_label=next_label)
 
 
 @inventory_bp.get("/admin/labels")

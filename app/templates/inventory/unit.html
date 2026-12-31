@@ -4,6 +4,7 @@
 {% from "components/_request_tabs.html" import request_tabs with context %}
 {% block title %}{{ unit.name or number or "No number yet" }} - Assets - Inventory{% endblock %}
 {% block content %}
+{% set number_word = "R number" if unit.ownership == "RENTED" else "A number" %}
 <style nonce="{{ csp_nonce }}">
   .unit-page h2 { margin: 24px 0 8px; font-size: 1.15em; }
   .unit-page, .unit-page td, .unit-page .note-body { overflow-wrap: anywhere; }
@@ -189,12 +190,12 @@
     <label>Number <input type="text" name="value" required maxlength="128"></label>
   </div>
   <button type="submit" class="btn btn-small">Add</button>
-  <div class="muted">A new asset tag is added beside the asset's A number. To change a serial, add the new one, then retire the old one.</div>
+  <div class="muted">A new asset tag is added beside the asset's {{ number_word }}. To change a serial, add the new one, then retire the old one.</div>
 </form>
 {% if can_give_number %}
 <form method="post" action="{{ url_for('inventory.unit_give_number', unit_id=unit.id) }}" class="card mb-16">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <button type="submit" class="btn btn-small">Give this asset an A number and print</button>
+  <button type="submit" class="btn btn-small">Give this asset an {{ number_word }} and print</button>
   <div class="muted">This asset has no number to scan.</div>
 </form>
 {% endif %}
@@ -209,6 +210,9 @@
   </label>
   <button type="submit" class="btn btn-small">Save condition</button>
 </form>
+{% if unit.rental_line_id %}
+<p class="muted">This asset is on a rental, so its item cannot change.</p>
+{% else %}
 <form method="post" action="{{ url_for('inventory.unit_set_item', unit_id=unit.id) }}" class="card mb-16">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Item
@@ -218,6 +222,7 @@
   </label>
   <button type="submit" class="btn btn-small">Change item</button>
 </form>
+{% endif %}
 
 {% endif %}
 

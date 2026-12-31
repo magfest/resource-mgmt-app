@@ -25,7 +25,7 @@ from app.models import InvContainer, InvMovement, InvPrintJob, InvUnit, InvUnitI
 from app.models.constants import (
     INV_ACTION_ADD, INV_CONDITION_RETIRED, INV_JOB_CLAIMED, INV_JOB_FAILED,
     INV_JOB_SENT, INV_IDENT_FESTOPS_LABEL, INV_CODE_ENTITY_UNIT,
-    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_JOB_OWNED_UNIT,
+    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG, INV_JOB_OWNED_UNIT,
     INV_JOB_QUEUED, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, INV_OWNERSHIP_RENTED,
 )
 
@@ -140,6 +140,10 @@ def check_tag(tag: str) -> None:
         raise InventoryError(NOT_PRINTABLE)
     held = _active_holder(INV_IDENT_MAGFEST_TAG, normalize_code(tag))
     if held is not None:
+        raise AlreadyReceived(held)
+    # Taking a rental's vendor tag as an asset tag would make a second asset for one piece.
+    held = _active_holder(INV_IDENT_VENDOR_TAG, normalize_code(tag))
+    if held is not None and held.ownership == INV_OWNERSHIP_RENTED:
         raise AlreadyReceived(held)
     refusal = retired_tag_refusal(tag)
     if refusal:

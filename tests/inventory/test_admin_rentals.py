@@ -1,5 +1,8 @@
 """The Rentals pages: orders, lines, and the list of what has been received."""
+import os
 import re
+import shutil
+import subprocess
 from html import unescape
 
 import pytest
@@ -161,3 +164,175 @@ def test_rows_do_not_query_per_asset(inv, line):
 def test_home_links_to_rentals(client, inv):
     login(client, "test:operator")
     assert f'href="{RENTALS}"' in client.get("/inv/").get_data(as_text=True)
+
+
+def _print(client, line, *unit_ids):
+    return client.post(f"{RENTALS}/lines/{line.id}/labels", data={"unit_id": list(unit_ids)},
+                       follow_redirects=True).get_data(as_text=True)
+
+
+def test_ticked_rows_open_the_batch_page(client, inv, line):
+    first, second, third = _receive(line, "0001234", "0001235", "0001236")
+    route_printer("RENTED_UNIT")
+    db.session.commit()
+    codes = {r["unit_id"]: r["code"] for r in line_rows(line)}
+    login(client, "test:operator")
+    page = client.get(f"{RENTALS}/lines/{line.id}").get_data(as_text=True)
+    assert f'name="unit_id" value="{first}"' in page
+    html = _print(client, line, first, second)
+    assert codes[first] in html and codes[second] in html and codes[third] not in html
+    assert 'name="printer_id"' in html and f'href="{RENTALS}/lines/{line.id}"' in html
+    assert InvPrintJob.query.count() == 0, "the person picks the printer first"
+
+
+def test_assets_from_another_line_or_retired_are_left_out(client, inv, line):
+    other = add_line(line.order, inv.wap, None, 5, "TAG")
+    mine, gone = _receive(line, "0001234", "0001235")
+    elsewhere, = _receive(other, "0001236")
+    codes = {r["unit_id"]: r["code"] for r in line_rows(line) + line_rows(other)}
+    set_condition(db.session.get(InvUnit, gone), "RETIRED")
+    db.session.commit()
+    login(client, "test:operator")
+    html = _print(client, line, mine, gone, elsewhere)
+    assert codes[mine] in html and codes[gone] not in html and codes[elsewhere] not in html
+
+
+def test_no_ticks_returns_with_a_message(client, inv, line):
+    login(client, "test:operator")
+    assert "Tick at least one asset." in _print(client, line)
+
+
+def test_an_admin_edits_closes_and_deletes(client, inv, line):
+    login(client, "test:invadmin")
+    order_id, order_url = line.order_id, f"{RENTALS}/{line.order_id}"
+    line_url = f"{RENTALS}/lines/{line.id}"
+
+    def post(url, **data):
+        return _text(client.post(url, data=data, follow_redirects=True).get_data(as_text=True))
+
+    assert "Vendor B, order 99" in post(f"{order_url}/edit", vendor="Vendor B", reference="99")
+    assert "Enter the vendor." in post(f"{order_url}/edit", vendor=" ")
+    assert "0 of 7 received" in post(f"{line_url}/edit", item_id=inv.wap.id, model="Model Y",
+                                     expected_count="7", scan_mode="SERIAL")
+    assert (line.item_id, line.scan_mode) == (inv.wap.id, "SERIAL")
+    _receive(line, "0001234")
+    page = client.get(order_url).get_data(as_text=True)
+    assert f"{line_url}/delete" not in page and f"{order_url}/delete" not in page
+    assert "0 of 9" not in post(f"{line_url}/edit", model="Model Z", expected_count="9",
+                                scan_mode="TAG")
+    assert (line.item_id, line.model, line.expected_count) == (inv.wap.id, "Model Z", 9)
+    assert "cannot be deleted" in post(f"{line_url}/delete")
+    assert "cannot be deleted" in post(f"{order_url}/delete")
+    assert "Closed" in post(f"{order_url}/close", closed="1")
+    assert db.session.get(InvRentalOrder, order_id).closed_at is not None
+    post(f"{order_url}/close", closed="0")
+    assert db.session.get(InvRentalOrder, order_id).closed_at is None
+
+
+def test_an_admin_deletes_an_empty_line_and_order(client, inv, line):
+    login(client, "test:invadmin")
+    order_url, line_url = f"{RENTALS}/{line.order_id}", f"{RENTALS}/lines/{line.id}"
+    page = client.get(order_url).get_data(as_text=True)
+    assert f"{line_url}/delete" in page and f"{order_url}/delete" in page
+    assert client.post(f"{line_url}/delete").location.endswith(order_url)
+    assert client.post(f"{order_url}/delete").location.endswith(RENTALS)
+    assert InvRentalOrder.query.count() == InvRentalLine.query.count() == 0
+
+
+def test_operators_cannot_edit(client, inv, line):
+    login(client, "test:operator")
+    for url in (f"{RENTALS}/{line.order_id}", f"{RENTALS}/lines/{line.id}"):
+        assert client.post(f"{url}/edit", data={}).status_code == 403
+        assert client.post(f"{url}/delete").status_code == 403
+    assert client.post(f"{RENTALS}/{line.order_id}/close", data={}).status_code == 403
+
+
+REFRESH_SCRIPT = r"""
+const assert = require('assert');
+let boxes = [];
+const rows = {
+  dataset: {url: '/rows?q=0001'}, _html: '', writes: 0,
+  get innerHTML() { return this._html; },
+  set innerHTML(html) {
+    this._html = html; this.writes += 1;
+    boxes = [...html.matchAll(/value="(\d+)"/g)].map((m) => ({
+      value: m[1], checked: false, focus() { document.activeElement = this; }}));
+  },
+  contains: (node) => boxes.includes(node),
+  querySelectorAll: () => boxes
+};
+const status = {textContent: ''};
+const listeners = {};
+let every, now = 0;
+Date.now = () => now;
+const onVisible = () => listeners.visibilitychange();
+globalThis.document = {
+  hidden: false, activeElement: null,
+  getElementById: (id) => ({'rental-rows': rows, 'rental-status': status})[id],
+  addEventListener: (type, fn) => { listeners[type] = fn; }
+};
+globalThis.setInterval = (fn, ms) => { every = {fn, ms}; };
+const html = (...ids) => ids.map((id) => `<input value="${id}">`).join('');
+const calls = [];
+let reply = () => Promise.resolve({ok: true, text: () => Promise.resolve(html(3, 2, 1))});
+globalThis.fetch = (url, options) => { calls.push([url, options]); return reply(); };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+rows.innerHTML = html(2, 1);
+require(process.env.PAGE_JS);
+(async () => {
+  assert.equal(every.ms, 10000);
+  boxes[1].checked = true; boxes[1].focus();
+  every.fn(); await tick();
+  assert.equal(calls[0][0], '/rows?q=0001');
+  assert.equal(calls[0][1].redirect, 'manual');
+  assert.deepEqual(boxes.map((b) => [b.value, b.checked]), [['3', false], ['2', false], ['1', true]]);
+  assert.equal(document.activeElement, boxes[2], 'the keyboard stays on the same row');
+  const writes = rows.writes;
+  every.fn(); await tick();
+  assert.equal(rows.writes, writes, 'an unchanged list is left alone');
+  for (const bad of [() => Promise.reject(new Error('offline')), () => Promise.resolve({ok: false})]) {
+    const good = reply; status.textContent = ''; reply = bad;
+    every.fn(); await tick();
+    assert.equal(status.textContent, 'Not updating. Reload the page.');
+    assert.equal(boxes.length, 3);
+    reply = good; every.fn(); await tick();
+    assert.equal(status.textContent, '', 'a good refresh clears the warning');
+  }
+  let finish; reply = () => new Promise((r) => { finish = r; });
+  const before = calls.length;
+  every.fn(); every.fn();
+  assert.equal(calls.length, before + 1, 'one request at a time');
+  finish({ok: false}); await tick();
+  document.hidden = true; every.fn(); onVisible();
+  assert.equal(calls.length, before + 1, 'a hidden tab does not fetch');
+  document.hidden = false; onVisible();
+  assert.equal(calls.length, before + 2, 'coming back fetches at once');
+  finish({ok: true, text: () => Promise.resolve('')}); await tick();
+  now = 30 * 60 * 1000 + 1; every.fn();
+  assert.equal(calls.length, before + 2, 'an unattended page stops asking');
+  assert.equal(status.textContent, 'Paused. Tap the page to keep updating.');
+  listeners.pointerdown();
+  assert.equal(calls.length, before + 3, 'a tap starts it again');
+  console.log('refresh ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_refresh_keeps_ticks_and_search(tmp_path):
+    """Runs the page script on a stub DOM under node; it does not drive a browser."""
+    path = tmp_path / "refresh_check.js"
+    path.write_text(REFRESH_SCRIPT)
+    script = os.path.abspath(os.path.join(
+        os.path.dirname(__file__), "..", "..", "app", "static", "inventory", "rental_line.js"))
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True,
+                            env={**os.environ, "PAGE_JS": script})
+    assert result.returncode == 0, result.stderr
+    assert "refresh ok" in result.stdout
+
+
+def test_the_line_page_refreshes_with_its_search(client, inv, line):
+    login(client, "test:operator")
+    page = client.get(f"{RENTALS}/lines/{line.id}?q=0001").get_data(as_text=True)
+    assert f'data-url="{RENTALS}/lines/{line.id}/rows?q=0001"' in page
+    assert "rental_line.js" in page

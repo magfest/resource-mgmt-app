@@ -3,21 +3,23 @@ import pytest
 
 from app import db
 from app.inventory import labels
+from app.inventory.cards import _unit_card
 from app.inventory.checks import open_check
 from app.inventory.ledger import (
-    Actor, InventoryError, add_unit, replace_number, set_condition,
+    Actor, InventoryError, add_identifier, add_unit, replace_number, set_condition,
 )
 from app.inventory.printing import fields_for_unit
 from app.inventory.receive import AlreadyReceived, undo_receive
 from app.inventory.rentals import (
-    add_line, check_code, create_order, open_lines, received_counts, receive_rental,
+    add_line, check_code, create_order, delete_line, delete_order, open_lines,
+    received_counts, receive_rental, set_closed, update_line, update_order,
 )
 from app.inventory.resolver import KIND_AMBIGUOUS, KIND_UNIT, KIND_UNKNOWN, resolve
 from app.inventory.unit_about import detail_rows
 from app.inventory.unit_station import finish_unit, give_unit_number
 from app.models import (
-    EventCycle, InvLabelCode, InvModelDefault, InvPrintJob, InvUnit, InvUnitIdentifier,
-    InvUnitValue,
+    EventCycle, InvLabelCode, InvModelDefault, InvPrintJob, InvRentalLine, InvRentalOrder,
+    InvUnit, InvUnitIdentifier, InvUnitValue,
 )
 from app.models.constants import INV_CODE_ENTITY_UNIT, INV_IDENT_FESTOPS_LABEL, INV_STATION_UNIT
 from tests.inventory.helpers import make_container, route_printer, seed_gear_kind
@@ -242,3 +244,176 @@ def test_a_rental_refuses_an_a_label(inv, event):
     unit = db.session.get(InvUnit, _receive(_line(event, inv.laptop), tag="1")["unit_id"])
     with pytest.raises(InventoryError, match="^A rented asset keeps its R code.$"):
         replace_number(unit, INV_IDENT_FESTOPS_LABEL, labels.mint("A", 1)[0], ACTOR)
+
+
+def test_a_vendor_change_reaches_received_assets(inv, event):
+    line = _line(event, inv.laptop)
+    answer = _receive(line, tag="0001234")
+    update_order(line.order, "Vendor B", "99", " call first ")
+    db.session.commit()
+    unit = db.session.get(InvUnit, answer["unit_id"])
+    assert (unit.vendor_name, unit.rental_reference) == ("Vendor B", "99")
+    assert (line.order.vendor_key, line.order.notes) == ("vendor b", "call first")
+    with pytest.raises(AlreadyReceived):
+        receive_rental(line.id, ACTOR, tag="0001234")
+
+
+def test_a_vendor_change_that_clashes_is_refused(inv, event):
+    line = _line(event, inv.laptop)
+    _receive(_line(event, inv.wap, vendor="Vendor B"), tag="0001234")
+    unit_id = _receive(line, tag="0001234")["unit_id"]
+    with pytest.raises(InventoryError, match="Vendor B already has .* tag 0001234"):
+        update_order(line.order, "vendor b", "99", None)
+    db.session.rollback()
+    assert (line.order.vendor_name, line.order.reference) == ("Vendor A", "1234")
+    assert db.session.get(InvUnit, unit_id).vendor_name == "Vendor A"
+
+
+def test_a_retired_asset_does_not_block_a_vendor_change(inv, event):
+    line = _line(event, inv.laptop)
+    other = _receive(_line(event, inv.wap, vendor="Vendor B"), tag="0001234")
+    _receive(line, tag="0001234")
+    set_condition(db.session.get(InvUnit, other["unit_id"]), "RETIRED")
+    update_order(line.order, "Vendor B", None, None)
+    assert line.order.vendor_name == "Vendor B"
+
+
+def test_an_order_can_fix_its_vendor_spelling(inv, event):
+    line = _line(event, inv.laptop, vendor="vendor a")
+    unit_id = _receive(line, tag="1")["unit_id"]
+    update_order(line.order, "Vendor A", "1234", None)
+    assert line.order.vendor_name == "Vendor A"
+    assert db.session.get(InvUnit, unit_id).vendor_name == "Vendor A"
+
+
+def test_a_line_with_receipts_keeps_its_item(inv, event):
+    line = _line(event, inv.laptop)
+    undo_receive(_receive(line, tag="1")["unit_id"], ACTOR)
+    db.session.commit()
+    with pytest.raises(InventoryError, match="its item cannot change"):
+        update_line(line, inv.wap, "Model Y", 5, "BOTH")
+    update_line(line, inv.laptop, "Model Y", 5, "BOTH")
+    assert (line.item_id, line.model, line.expected_count, line.scan_mode) == (
+        inv.laptop.id, "Model Y", 5, "BOTH")
+
+
+def test_a_line_without_receipts_can_change_its_item(inv, event):
+    line = _line(event, inv.laptop)
+    update_line(line, inv.wap, None, 5, "TAG")
+    assert line.item_id == inv.wap.id
+    with pytest.raises(InventoryError, match="Pick an active item"):
+        update_line(line, inv.pens, None, 5, "TAG")
+    inv.wap.is_active = False
+    update_line(line, inv.wap, None, 6, "TAG")
+    assert line.expected_count == 6, "a retired item does not block a count change"
+
+
+def test_a_line_or_order_with_receipts_cannot_be_deleted(inv, event):
+    line = _line(event, inv.laptop)
+    undo_receive(_receive(line, tag="1")["unit_id"], ACTOR)
+    db.session.commit()
+    for call in (lambda: delete_line(line), lambda: delete_order(line.order)):
+        with pytest.raises(InventoryError, match="cannot be deleted"):
+            call()
+    assert InvRentalLine.query.count() == 1
+
+
+def test_an_empty_one_can(inv, event):
+    line = _line(event, inv.laptop)
+    add_line(line.order, inv.wap, None, 5, "TAG")
+    line_id, order = line.id, line.order
+    delete_line(line)
+    db.session.commit()
+    assert [x.item_id for x in order.lines] == [inv.wap.id]
+    with pytest.raises(InventoryError, match="^Pick a rental.$"):
+        receive_rental(line_id, ACTOR, tag="1")
+    delete_order(order)
+    db.session.commit()
+    assert InvRentalLine.query.count() == InvRentalOrder.query.count() == 0
+
+
+def test_close_hides_and_reopen_shows(inv, event):
+    line = _line(event, inv.laptop)
+    set_closed(line.order, True)
+    db.session.commit()
+    closed_at = line.order.closed_at
+    set_closed(line.order, True)
+    assert open_lines(event.id) == [] and line.order.closed_at == closed_at
+    _refused(line, "^That rental is closed.$", tag="1")
+    set_closed(line.order, False)
+    db.session.commit()
+    assert open_lines(event.id) == [line]
+
+
+def test_a_receipt_waiting_on_a_vendor_change_or_delete_is_refused(inv, event, monkeypatch):
+    """The lock wait is simulated: the other request's commit lands as the lock is taken."""
+    from app.inventory import rentals
+    line = _line(event, inv.laptop)
+    real = rentals._lock_orders
+
+    def meanwhile(change):
+        def lock(*args):
+            change()
+            return real(*args)
+        monkeypatch.setattr(rentals, "_lock_orders", lock)
+
+    def rename():
+        InvRentalOrder.query.update({"vendor_name": "Vendor B", "vendor_key": "vendor b"},
+                                    synchronize_session=False)
+
+    meanwhile(rename)
+    _refused(line, "^That rental just changed. Scan it again.$", tag="1")
+    meanwhile(lambda: InvRentalLine.query.delete(synchronize_session=False))
+    _refused(line, "^Pick a rental.$", tag="1")
+
+
+def test_a_spelling_fix_reaches_every_order_of_the_vendor(inv, event):
+    line, other = _line(event, inv.laptop, vendor="vendor a"), _line(event, inv.wap)
+    unit_id = _receive(other, tag="1")["unit_id"]
+    update_order(line.order, "Vendor A", "99", None)
+    db.session.commit()
+    unit = db.session.get(InvUnit, unit_id)
+    assert (other.order.vendor_name, unit.vendor_name) == ("Vendor A", "Vendor A")
+    assert (other.order.reference, unit.rental_reference) == ("1234", "1234")
+
+
+def _already(line, step, code):
+    with pytest.raises(AlreadyReceived) as refused:
+        check_code(line, step, code)
+    return refused.value.already["unit_id"]
+
+
+def test_the_r_label_of_a_received_piece_is_a_repeat(inv, event):
+    line = _line(event, inv.laptop, mode="BOTH")
+    route_printer("RENTED_UNIT")
+    answer = _receive(line, print_label=True)
+    for step in ("tag", "serial"):
+        assert _already(line, step, answer["code"].lower()) == answer["unit_id"]
+
+
+def test_a_repeat_scanned_into_the_other_step_is_caught(inv, event):
+    line = _line(event, inv.laptop, mode="BOTH")
+    unit_id = _receive(line, tag="A0038", serial="SER-1")["unit_id"]
+    assert _already(line, "tag", "ser-1") == _already(line, "serial", "a0038") == unit_id
+    other = _line(event, inv.laptop, vendor="Vendor B", mode="BOTH")
+    check_code(other, "tag", "SER-1")
+    check_code(other, "serial", "A0038")
+
+
+def test_an_asset_tag_added_to_a_rental_is_a_repeat(inv, event):
+    line = _line(event, inv.laptop)
+    unit_id = _receive(line, tag="1")["unit_id"]
+    add_identifier(db.session.get(InvUnit, unit_id), "MAGFEST_TAG", "FEST00009")
+    assert _already(line, "tag", "FEST00009") == unit_id
+
+
+def test_an_item_switched_to_counted_stock_is_not_offered(inv, event):
+    _line(event, inv.laptop)
+    inv.laptop.is_serialized = False
+    db.session.commit()
+    assert open_lines(event.id) == []
+
+
+def test_lookup_shows_the_line_model(inv, event):
+    unit = db.session.get(InvUnit, _receive(_line(event, inv.laptop), tag="1")["unit_id"])
+    assert ["Model", "Model X"] in _unit_card(unit)["fields"]

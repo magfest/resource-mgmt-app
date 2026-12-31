@@ -7,7 +7,9 @@ in use until its asset is retired. Nothing here commits.
 """
 from __future__ import annotations
 
-from sqlalchemy import func
+from datetime import datetime
+
+from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload, selectinload
 
 from app import db
@@ -24,7 +26,8 @@ from app.models import (
 from app.models.constants import (
     INV_ACTION_ADD, INV_CODE_ENTITY_UNIT, INV_CONDITION_RETIRED, INV_IDENT_FESTOPS_LABEL,
     INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG, INV_JOB_CANCELLED,
-    INV_JOB_CLAIMED, INV_JOB_FAILED, INV_JOB_QUEUED, INV_JOB_SENT, INV_RENTAL_SCAN_MODES,
+    INV_JOB_CLAIMED, INV_JOB_FAILED, INV_JOB_QUEUED, INV_JOB_SENT, INV_OWNERSHIP_RENTED,
+    INV_RENTAL_SCAN_MODES,
 )
 
 STEP_TAG = "tag"
@@ -36,6 +39,7 @@ MAX_NUMBER = 64
 MAX_EXPECTED = 5000
 
 CLOSED = "That rental is closed."
+CHANGED = "That rental just changed. Scan it again."
 NO_RENTAL = "Pick a rental."
 NEEDS_LABEL = "No tag or serial. It needs a label."
 SAME_NUMBER = "That is the same number as the vendor tag. Scan the SERIAL."
@@ -62,6 +66,16 @@ def _vendor(name) -> tuple[str, str]:
     return (known[0] if known else typed), key
 
 
+def _lock_orders(order_id: int, *vendor_keys: str) -> None:
+    """Lock an order and every order of these vendors, and reload them.
+
+    No index makes a vendor tag unique, so receipts and vendor edits take turns here.
+    """
+    (db.session.query(InvRentalOrder)
+     .filter(or_(InvRentalOrder.id == order_id, InvRentalOrder.vendor_key.in_(vendor_keys)))
+     .order_by(InvRentalOrder.id).with_for_update().populate_existing().all())
+
+
 def create_order(event_cycle_id: int, vendor, reference, notes, user_id) -> InvRentalOrder:
     name, key = _vendor(vendor)
     order = InvRentalOrder(event_cycle_id=event_cycle_id, vendor_name=name, vendor_key=key,
@@ -72,8 +86,80 @@ def create_order(event_cycle_id: int, vendor, reference, notes, user_id) -> InvR
     return order
 
 
-def _line_values(item, model, expected_count, scan_mode) -> dict:
-    if item is None or not item.is_active or not item.is_serialized:
+def _taken_by_vendor(order: InvRentalOrder, vendor_name: str) -> str | None:
+    """A tag on this order that another asset in use from the named vendor already has."""
+    ours = (db.session.query(InvUnit.id)
+            .join(InvRentalLine, InvRentalLine.id == InvUnit.rental_line_id)
+            .filter(InvRentalLine.order_id == order.id))
+    active = (InvUnitIdentifier.kind == INV_IDENT_VENDOR_TAG,
+              InvUnitIdentifier.retired_at.is_(None))
+    tags = (db.session.query(InvUnitIdentifier.normalized_value)
+            .filter(*active, InvUnitIdentifier.unit_id.in_(ours)))
+    found = (db.session.query(InvUnitIdentifier.normalized_value)
+             .join(InvUnit, InvUnit.id == InvUnitIdentifier.unit_id)
+             .filter(*active, InvUnit.vendor_name == vendor_name, InvUnit.id.notin_(ours),
+                     InvUnitIdentifier.normalized_value.in_(tags))
+             .order_by(InvUnitIdentifier.normalized_value).first())
+    return found[0] if found else None
+
+
+def update_order(order: InvRentalOrder, vendor, reference, notes) -> None:
+    """Change an order's vendor, number and notes, and the assets already received on it.
+
+    A new spelling of the same vendor reaches every order of that vendor, so they keep one.
+    """
+    typed = _text(vendor, 128, "The vendor name") or ""
+    _lock_orders(order.id, order.vendor_key, typed.lower())
+    respelled = typed.lower() == order.vendor_key
+    name, key = (typed, order.vendor_key) if respelled else _vendor(vendor)
+    reference = _text(reference, 128, "The order number")
+    tag = _taken_by_vendor(order, name)
+    if tag is not None:
+        raise InventoryError(f"{name} already has an asset in use with the tag {tag}. "
+                             f"Nothing was changed.")
+    renamed = (db.session.query(InvRentalOrder).filter_by(vendor_key=key).all()
+               if respelled else [order])
+    order.reference, order.notes = reference, (notes or "").strip() or None
+    for changed in renamed:
+        changed.vendor_name, changed.vendor_key = name, key
+        for unit in (db.session.query(InvUnit)
+                     .join(InvRentalLine, InvRentalLine.id == InvUnit.rental_line_id)
+                     .filter(InvRentalLine.order_id == changed.id)):
+            unit.vendor_name, unit.rental_reference = name, changed.reference
+    db.session.flush()
+
+
+def set_closed(order: InvRentalOrder, closed: bool) -> None:
+    """Close an order, which hides it from the scanner, or open it again."""
+    _lock_orders(order.id)
+    if closed != (order.closed_at is not None):
+        order.closed_at = datetime.utcnow() if closed else None
+    db.session.flush()
+
+
+def lines_with_receipts(line_ids) -> set[int]:
+    """The lines that ever received an asset, undone and retired ones included."""
+    return {line_id for (line_id,) in db.session.query(InvUnit.rental_line_id)
+            .filter(InvUnit.rental_line_id.in_(list(line_ids))).distinct()}
+
+
+def delete_order(order: InvRentalOrder) -> None:
+    _lock_orders(order.id)
+    if lines_with_receipts(line.id for line in order.lines):
+        raise InventoryError("Something was received on this order, so it cannot be deleted. "
+                             "Close it instead.")
+    for line in list(order.lines):
+        db.session.delete(line)
+    db.session.flush()
+    db.session.expire(order, ["lines"])
+    db.session.delete(order)
+    db.session.flush()
+
+
+def _line_values(item, model, expected_count, scan_mode, keep_item_id=None) -> dict:
+    """Check a line's values. A line may keep an item that has since been turned off."""
+    if item is None or (item.id != keep_item_id
+                        and not (item.is_active and item.is_serialized)):
         raise InventoryError("Pick an active item that is tracked as assets.")
     if type(expected_count) is not int or not 1 <= expected_count <= MAX_EXPECTED:
         raise InventoryError(f"Expect 1 to {MAX_EXPECTED}.")
@@ -92,13 +178,35 @@ def add_line(order: InvRentalOrder, item, model, expected_count, scan_mode) -> I
     return line
 
 
+def update_line(line: InvRentalLine, item, model, expected_count, scan_mode) -> None:
+    """Change a line. Assets already received show the new model at once."""
+    _lock_orders(line.order_id)
+    values = _line_values(item, model, expected_count, scan_mode, keep_item_id=line.item_id)
+    if values["item_id"] != line.item_id and lines_with_receipts([line.id]):
+        raise InventoryError("Something was received on this line, so its item cannot change.")
+    for name, value in values.items():
+        setattr(line, name, value)
+    db.session.flush()
+
+
+def delete_line(line: InvRentalLine) -> None:
+    _lock_orders(line.order_id)
+    if lines_with_receipts([line.id]):
+        raise InventoryError("Something was received on this line, so it cannot be deleted.")
+    order = line.order
+    db.session.delete(line)
+    db.session.flush()
+    db.session.expire(order, ["lines"])
+
+
 def open_lines(event_cycle_id: int) -> list[InvRentalLine]:
     """Lines the scanner may receive: order not closed, item still in use."""
     return (db.session.query(InvRentalLine)
             .join(InvRentalOrder, InvRentalOrder.id == InvRentalLine.order_id)
             .join(SupplyItem, SupplyItem.id == InvRentalLine.item_id)
             .filter(InvRentalOrder.event_cycle_id == event_cycle_id,
-                    InvRentalOrder.closed_at.is_(None), SupplyItem.is_active.is_(True))
+                    InvRentalOrder.closed_at.is_(None), SupplyItem.is_active.is_(True),
+                    SupplyItem.is_serialized.is_(True))
             .order_by(InvRentalOrder.vendor_name, InvRentalLine.id).all())
 
 
@@ -133,11 +241,24 @@ def _means_something_else(code: str) -> bool:
             .filter(SupplyItem.barcode.in_(barcode_forms(code))).first()) is not None
 
 
+def _same_piece(line: InvRentalLine, step: str, code: str) -> InvUnit | None:
+    """An asset in use that carries this code as another of its numbers."""
+    labelled = _holders(INV_IDENT_FESTOPS_LABEL, code).first()
+    if labelled is not None:
+        return labelled
+    rented = InvUnit.ownership == INV_OWNERSHIP_RENTED
+    other_kind = INV_IDENT_SERIAL if step == STEP_TAG else INV_IDENT_VENDOR_TAG
+    return (_holders(INV_IDENT_MAGFEST_TAG, code).filter(rented).first()
+            or _holders(other_kind, code).filter(
+                rented, InvUnit.vendor_name == line.order.vendor_name).first())
+
+
 def check_code(line: InvRentalLine, step: str, code: str) -> None:
     """Refuse a number that is a repeat or already means something else. Reads only.
 
-    A vendor tag repeats within its vendor and a serial within its item. Tags can be
-    bare digits, such as 0001234, so the whole text is compared, never its value.
+    A vendor tag repeats within its vendor and a serial within its item. A piece can carry
+    several barcodes, so its R code, or its tag scanned as a serial, is a repeat too. Tags
+    can be bare digits, such as 0001234, so the whole text is compared, never its value.
     """
     if step not in _STEP_KINDS:
         raise InventoryError("Scan a code.")
@@ -153,7 +274,7 @@ def check_code(line: InvRentalLine, step: str, code: str) -> None:
     held = _holders(_STEP_KINDS[step], normalized)
     held = held.filter(InvUnit.vendor_name == line.order.vendor_name if step == STEP_TAG
                        else InvUnit.item_id == line.item_id)
-    unit = held.first()
+    unit = held.first() or _same_piece(line, step, normalized)
     if unit is not None:
         raise AlreadyReceived(unit)
     if _means_something_else(normalized):
@@ -161,16 +282,20 @@ def check_code(line: InvRentalLine, step: str, code: str) -> None:
 
 
 def _locked_line(line_id) -> InvRentalLine:
-    """Lock every order of the line's vendor, then return the line as it is now.
+    """Lock the line's vendor, then return the line as it is now.
 
-    No index makes a vendor tag unique, so two scanners sending one tag must take turns.
+    An edit may have committed during the wait, so the line and vendor are checked again.
     """
     line = db.session.get(InvRentalLine, line_id) if type(line_id) is int else None
     if line is None:
         raise InventoryError(NO_RENTAL)
-    (db.session.query(InvRentalOrder).filter_by(vendor_key=line.order.vendor_key)
-     .order_by(InvRentalOrder.id).with_for_update().populate_existing().all())
-    db.session.refresh(line)
+    vendor_key = line.order.vendor_key
+    _lock_orders(line.order_id, vendor_key)
+    line = (db.session.query(InvRentalLine).filter_by(id=line_id).populate_existing().first())
+    if line is None:
+        raise InventoryError(NO_RENTAL)
+    if line.order.vendor_key != vendor_key:
+        raise InventoryError(CHANGED)
     if line.order.closed_at is not None:
         raise InventoryError(CLOSED)
     return line

@@ -545,6 +545,11 @@ let lines = [line(1, 'TAG')];
 let check = {ok: true};
 const messages = [];
 InvScan.showMessage = (text) => messages.push(text);
+InvScan.write = (path, body, id) => new Promise((resolve) => writes.push({path, body, id, resolve}));
+let ids = 0;
+InvScan.requestId = () => 'id-' + (++ids);
+const forgotten = [];
+InvScan.forgetScan = (code) => forgotten.push(code);
 InvScan.read = (path, body) => {
   reads.push([path, body]);
   return Promise.resolve(path === '/lines' ? {ok: true, lines: lines} : check);
@@ -590,6 +595,7 @@ const answer = (extra) => Object.assign({ok: true, unit_id: 7, code: 'R001', tag
   assert.deepEqual([writes[2].path, writes[2].body.unit_id], ['/undo', 8]);
   writes[2].resolve({ok: true, received: 40, message: ''}); await tick();
   assert.ok(has('40 of 40') && has('R002 undone.'));
+  assert.deepEqual(forgotten, ['0001235'], 'an undone tag can be scanned again at once');
 
   await tap('Skip vendor tag');
   assert.equal(writes.length, 3, 'nothing is sent for a piece with no number');
@@ -636,6 +642,38 @@ const answer = (extra) => Object.assign({ok: true, unit_id: 7, code: 'R001', tag
   check = {ok: false, message: 'Already received', already: {code: 'R010', unit_id: 10}};
   await onScan('LT-1');
   assert.ok(has('Already received') && writes.length === 8);
+  // A refused serial keeps the tag, so only the serial is scanned again.
+  await tap('Keep scanning');
+  check = {ok: true};
+  await onScan('LT-2');
+  p = onScan('SER-2'); await tick();
+  await tap('Change setup');
+  assert.ok(has('Vendor tag: LT-2'), 'setup stays shut while a save is on its way');
+  assert.equal(messages[messages.length - 1], 'Still saving. Try again in a moment.');
+  writes[8].resolve({ok: false, message: 'refused'}); await p;
+  assert.ok(has('Vendor tag: LT-2') && has('Scan the SERIAL'));
+  await tap('Skip serial');
+  assert.deepEqual([writes[9].body.tag, writes[9].body.serial], ['LT-2', null]);
+  writes[9].resolve(answer({code: 'R011', tag: 'LT-2'})); await tick();
+  assert.ok(has('Scan the VENDOR TAG'));
+
+  // Cancel after a lost reply: the next tap repeats the same request, even after Go back.
+  await tap('Skip vendor tag'); await tap('Skip serial');
+  await tap('Receive and print label');
+  writes[10].resolve({ok: false, cancelled: true, message: 'Not saved.'}); await tick();
+  await tap('Go back'); await tap('Skip vendor tag'); await tap('Skip serial');
+  await tap('Receive and print label');
+  assert.ok(writes[10].id && writes[11].id === writes[10].id);
+  writes[11].resolve(answer({code: 'R012', label: {station_seen: true, waiting: 0}})); await tick();
+  await tap('Skip vendor tag'); await tap('Skip serial');
+  await tap('Receive and print label');
+  assert.notEqual(writes[12].id, writes[11].id, 'the next piece is a new request');
+  writes[12].resolve(answer({code: 'R013', label: {station_seen: true, waiting: 0}})); await tick();
+
+  await tap('Skip vendor tag'); await tap('Skip serial');
+  check = {ok: false, message: 'refused'};
+  await onScan('BAD');
+  assert.ok(!find(panel, 'Receive and print label') && has('Scan the VENDOR TAG'));
   console.log('rental ok');
 })().catch((e) => { console.error(e); process.exit(1); });
 """

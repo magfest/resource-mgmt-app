@@ -1,4 +1,29 @@
 {% extends "layout/base.html" %}
+{% macro line_fields(line=none, fixed_item=false) %}
+  <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
+    {% if fixed_item %}
+    <div style="flex: 1 1 200px;">Item<br>{{ line.item.item_name }}</div>
+    {% else %}
+    <label style="flex: 1 1 200px;">Item
+      <select name="item_id" required>
+        {% if not line %}<option value="">Pick an item</option>{% elif line.item not in items %}<option value="{{ line.item_id }}" selected>{{ line.item.item_name }}</option>{% endif %}
+        {% for i in items %}<option value="{{ i.id }}"{% if line and i.id == line.item_id %} selected{% endif %}>{{ i.item_name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
+    <label style="flex: 1 1 200px;">Model
+      <input type="text" name="model" value="{{ line.model or '' if line else '' }}" maxlength="64" autocomplete="off">
+    </label>
+    <label style="flex: 1 1 140px;">How many expected
+      <input type="number" name="expected_count" value="{{ line.expected_count if line else '' }}" required min="1" max="{{ max_expected }}" inputmode="numeric" style="display: block; width: 100%; box-sizing: border-box; padding: 6px 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit;">
+    </label>
+    <label style="flex: 1 1 200px;">Scan on each one
+      <select name="scan_mode" required>
+        {% for value, word in scan_words.items() %}<option value="{{ value }}"{% if line and value == line.scan_mode %} selected{% endif %}>{{ word }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+{% endmacro %}
 {% block title %}{{ order.vendor_name }} - Rentals{% endblock %}
 {% block content %}
 <h1>{{ order.vendor_name }}{% if order.reference %}, order {{ order.reference }}{% endif %}</h1>
@@ -26,30 +51,61 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <strong>Add what is coming</strong>
   {% if items %}
-  <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
-    <label style="flex: 1 1 200px;">Item
-      <select name="item_id" required>
-        <option value="">Pick an item</option>
-        {% for i in items %}<option value="{{ i.id }}">{{ i.item_name }}</option>{% endfor %}
-      </select>
-    </label>
-    <label style="flex: 1 1 200px;">Model
-      <input type="text" name="model" maxlength="64" autocomplete="off">
-    </label>
-    <label style="flex: 1 1 140px;">How many expected
-      <input type="number" name="expected_count" required min="1" max="{{ max_expected }}" inputmode="numeric" style="display: block; width: 100%; box-sizing: border-box; padding: 6px 10px; border: 1px solid #ccc; border-radius: 6px; font: inherit;">
-    </label>
-    <label style="flex: 1 1 200px;">Scan on each one
-      <select name="scan_mode" required>
-        {% for value, word in scan_words.items() %}<option value="{{ value }}">{{ word }}</option>{% endfor %}
-      </select>
-    </label>
-  </div>
+  {{ line_fields() }}
   <button type="submit" class="btn btn-primary">Add</button>
   <p class="muted">Pick only what a scanner can read. A radio with no serial barcode is Vendor tag.</p>
   {% else %}
   <p class="muted">No item is tracked as assets yet. Add one on the <a href="{{ url_for('inventory.items') }}">Items page</a>.</p>
   {% endif %}
 </form>
+{% endif %}
+{% if is_inv_admin %}
+{% for line in order.lines %}
+<details class="card mb-16">
+  <summary>Edit {{ line.item.item_name }}{% if line.model %}, {{ line.model }}{% endif %}</summary>
+  <form method="post" action="{{ url_for('inventory.edit_rental_line', line_id=line.id) }}" class="mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {{ line_fields(line, line.id in used) }}
+    <button type="submit" class="btn">Save</button>
+  </form>
+  {% if line.id not in used %}
+  <form method="post" action="{{ url_for('inventory.delete_rental_line', line_id=line.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-small" data-confirm="Delete this line?">Delete line</button>
+  </form>
+  {% endif %}
+</details>
+{% endfor %}
+<details class="card mb-16">
+  <summary>Edit this order</summary>
+  <form method="post" action="{{ url_for('inventory.edit_rental', order_id=order.id) }}" class="mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px 16px;" class="mb-16">
+      <label style="flex: 1 1 200px;">Vendor
+        <input type="text" name="vendor" value="{{ order.vendor_name }}" required maxlength="128" autocomplete="off">
+      </label>
+      <label style="flex: 1 1 200px;">Vendor's order number (optional)
+        <input type="text" name="reference" value="{{ order.reference or '' }}" maxlength="128" autocomplete="off">
+      </label>
+      <label style="flex: 1 1 100%;">Notes (optional)
+        <textarea name="notes" rows="2">{{ order.notes or '' }}</textarea>
+      </label>
+    </div>
+    <button type="submit" class="btn">Save</button>
+    <p class="muted">A new vendor or order number also shows on everything already received.</p>
+  </form>
+  <form method="post" action="{{ url_for('inventory.close_rental', order_id=order.id) }}" class="mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="closed" value="{{ 0 if order.closed_at else 1 }}">
+    <button type="submit" class="btn">{{ 'Open again' if order.closed_at else 'Close this order' }}</button>
+    <span class="muted">{{ 'Scanners can receive on it again.' if order.closed_at else 'Scanners stop listing it. Nothing received is changed.' }}</span>
+  </form>
+  {% if not used %}
+  <form method="post" action="{{ url_for('inventory.delete_rental', order_id=order.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-small" data-confirm="Delete this order and its lines?">Delete order</button>
+  </form>
+  {% endif %}
+</details>
 {% endif %}
 {% endblock %}

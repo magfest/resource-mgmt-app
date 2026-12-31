@@ -131,6 +131,18 @@ def test_undo_returns_the_new_count_and_names_no_label(client, line):
     assert _receive(client, line, tag="0001235")["ok"], "an undone tag can be scanned again"
 
 
+def test_the_owned_side_refuses_a_rental_tag(client, inv, line):
+    received = _receive(client, line, tag="0001234")
+    route_printer("OWNED_UNIT", name="Owned")
+    db.session.commit()
+    url = "/inv/scan/api/receive"
+    for r in (client.post(f"{url}/check-tag", json={"tag": "0001234"}).get_json(),
+              client.post(url, json={"client_request_id": _rid(), "item_id": inv.laptop.id,
+                                     "tag": "0001234"}).get_json()):
+        assert r["ok"] is False and r["already"]["code"] == received["code"]
+    assert InvUnit.query.count() == 1
+
+
 def test_reprint_prints_a_rental(client, line):
     received = _receive(client, line, tag="0001234")
     r = client.post("/inv/scan/api/receive/reprint", json={

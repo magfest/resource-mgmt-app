@@ -1096,7 +1096,7 @@
   root.InvScan = {
     start: start, write: write, read: read, feedback: feedback, showMessage: showMessage,
     showPanel: showPanel, choose: choose, numberPad: numberPad, askText: askText, esc: esc,
-    messages: MESSAGES, labelCode: labelCode, signIn: signIn, printerWaiting: printerWaiting, requestId: requestId, holdLeave: holdLeave, onActivity: onActivity, offerUndo: offerUndo, setFlagSubject: setFlagSubject,
+    messages: MESSAGES, labelCode: labelCode, signIn: signIn, printerWaiting: printerWaiting, requestId: requestId, holdLeave: holdLeave, onActivity: onActivity, offerUndo: offerUndo, forgetScan: function (code) { forgetScan(code); }, setFlagSubject: setFlagSubject,
     currentMessage: function () { return msg.textContent; },
     // A station whose start-up writes its own message leads it with this, so the notice stays.
     startNotice: function () { return startNoticeText; }

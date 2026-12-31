@@ -14,6 +14,7 @@
   var MESSAGES = {
     notStarted: 'Press Start scanning first.',
     needItem: 'Choose an item first.',
+    stillSaving: 'Still saving. Try again in a moment.',
     needRental: 'Choose a rental first.',
     noRentals: 'No open rentals. An inventory admin adds them on the Rentals page.',
     needsLabel: 'No tag or serial. It needs a label.',
@@ -58,6 +59,8 @@
         return advance(step, code);
       },
       skip: function () { return advance(steps[index], null); },
+      // Back to the last step with the earlier numbers kept.
+      redo: function () { index = steps.length - 1; held[steps[index]] = null; },
       reset: function () { index = 0; held = {tag: null, serial: null}; }
     };
   }
@@ -75,10 +78,12 @@
       busy: function () { return tail !== null; },
       run: function (fn) {
         var result = (tail || Promise.resolve()).then(fn);
-        var mine = result.then(function () {}, function () {});
+        var mine = result.then(function () {}, function () {}).then(function () {
+          if (tail === mine) { tail = null; }
+        });
         tail = mine;
-        mine.then(function () { if (tail === mine) { tail = null; } });
-        return result;
+        // The gate is free again by the time the caller hears back.
+        return mine.then(function () { return result; });
       }
     };
   }
@@ -100,10 +105,16 @@
   var locating = false;    // setup is waiting for a container scan
   var loop = createLoop(setup.mode);
   var done = 0;
-  var last = null;         // {unit_id, code, line} of the asset received last; line is a rental line's id
+  // The asset received last: {unit_id, code, line, scanned}. `line` is a rental line's id and
+  // `scanned` the code that saved it.
+  var last = null;
   var note = null;         // {code, text, waiting} outcome shown above the buttons
   var already = null;      // the answer's `already` while the Already received screen shows
   var unnumbered = false;  // the No tag or serial screen shows
+  // One request id for a piece with no number, kept until something saves. If a reply is lost
+  // and the person cancels, tapping again repeats the request and cannot make a second asset.
+  var unnumberedId = null;
+  var scanned = null;      // the code being handled
   var busy = false;        // a Reprint or Undo is in flight
   var gate = createGate(); // scans and Skip run through it, one at a time
 
@@ -234,6 +245,10 @@
     box.appendChild(button(loop.skipText(), 'rcv-skip', skip));
     box.appendChild(footer());
     box.appendChild(button('Change setup', 'rcv-link', function () {
+      if (gate.busy()) {
+        S.showMessage(MESSAGES.stillSaving, 'info');
+        return;
+      }
       running = false;
       already = null;
       loop.reset();
@@ -355,6 +370,7 @@
     running = true;
     already = null;
     unnumbered = false;
+    unnumberedId = null;
     note = null;
     loop = createLoop(scanMode(), setup.source);
     render();
@@ -441,6 +457,7 @@
   // Skip does nothing while a scan or submit is in flight; a second tap must not skip the next step.
   function skip() {
     if (gate.busy()) { return; }
+    scanned = null;
     gate.run(function () { return handleStep(loop.skip()); });
     refocus();
   }
@@ -467,6 +484,7 @@
     if (isRental() && !act.payload.tag && !act.payload.serial) {
       loop.reset();
       unnumbered = true;
+      unnumberedId = unnumberedId || S.requestId();
       render();
       return Promise.resolve({ok: false});
     }
@@ -483,7 +501,8 @@
   function rentalReceived(answer) {
     setup.line.received = answer.received;
     setup.line.expected = answer.expected;
-    last = {unit_id: answer.unit_id, code: answer.code, line: setup.line.id};
+    last = {unit_id: answer.unit_id, code: answer.code, line: setup.line.id, scanned: scanned};
+    unnumberedId = null;
     var waiting = !!answer.label && S.printerWaiting(answer.label);
     note = {code: answer.code, waiting: waiting,
             text: answer.label ? answer.code + (waiting ? ' is queued' : ' sent to printer')
@@ -500,8 +519,11 @@
     } else {
       body.item_id = setup.item.id;
     }
-    return S.write(isRental() ? cfg.rentalReceiveUrl : cfg.receiveUrl, body).then(function (answer) {
-      loop.reset();
+    var url = isRental() ? cfg.rentalReceiveUrl : cfg.receiveUrl;
+    return S.write(url, body, printLabel ? unnumberedId : null).then(function (answer) {
+      var refused = !answer.ok && !answer.already && !answer.need_name && !answer.fatal;
+      // A refused serial keeps the vendor tag, so the person can scan or skip the serial alone.
+      if (isRental() && refused && payload.tag && payload.serial) { loop.redo(); } else { loop.reset(); }
       if (answer.need_name || answer.fatal) { return {ok: false}; }
       if (answer.ok && isRental()) {
         rentalReceived(answer);
@@ -513,7 +535,7 @@
       }
       if (answer.ok) {
         done += 1;
-        last = {unit_id: answer.unit_id, code: answer.code};
+        last = {unit_id: answer.unit_id, code: answer.code, scanned: scanned};
         var waiting = S.printerWaiting(answer);
         note = {code: answer.code, waiting: waiting,
                 text: waiting ? answer.code + ' is queued' : answer.code + ' sent to printer'};
@@ -552,12 +574,14 @@
       }
       S.feedback('error');
       S.showMessage(answer.message, 'error');
+      render();
       return {ok: false};
     });
   }
 
   function onScan(code) {
     return gate.run(function () {
+      scanned = code;
       if (!running) { return setupScan(code); }
       already = null;
       unnumbered = false;
@@ -604,6 +628,7 @@
         done = Math.max(0, done - 1);
       }
       note = {code: null, waiting: false, text: (last.code + ' undone. ' + answer.message).trim()};
+      if (last.scanned) { S.forgetScan(last.scanned); }
       last = null;
       S.feedback('ok');
       S.showMessage('', 'info');
