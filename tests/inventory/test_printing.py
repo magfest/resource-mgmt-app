@@ -12,7 +12,7 @@ from app.inventory.printing import (
 )
 from app.models import InvPrinter, InvPrintJob, InvPrintRoute
 from app.models.constants import (
-    INV_JOB_CANCELLED, INV_JOB_CLAIMED,
+    INV_JOB_CANCELLED, INV_JOB_CLAIMED, INV_JOB_CONTAINER,
     INV_JOB_FAILED, INV_JOB_OWNED_UNIT, INV_JOB_QUEUED, INV_JOB_RENTED_UNIT,
     INV_JOB_SENT, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, INV_STATION_PRINT,
 )
@@ -398,12 +398,11 @@ def test_jobs_queued_with_the_old_fields_print_on_the_new_layout(inv, printer):
     assert "^FDTOTE^FS" in z and "^FDCables^FS" in z
 
 
-def test_an_asset_job_on_a_2x1_printer_fails_with_a_reason(inv):
-    from app.inventory.printing import fields_for_unit, render_job
+def test_a_container_job_on_a_2x1_printer_fails_with_a_reason(inv):
+    from app.inventory.printing import render_job
     from app.inventory.zpl import NEEDS_WIDE
-    _printer("Small", _station(), INV_JOB_OWNED_UNIT)
-    unit = _unit(inv, [("FESTOPS_LABEL", "A001")])
-    job = request_label(INV_JOB_OWNED_UNIT, "A001", fields_for_unit(unit), NO_ONE,
+    _printer("Small", _station(), INV_JOB_CONTAINER)
+    job = request_label(INV_JOB_CONTAINER, "C001", {"caption": "Tote"}, NO_ONE,
                         INV_JOB_SOURCE_SCAN)
     with pytest.raises(ValueError, match=NEEDS_WIDE):
         render_job(job)

@@ -1,5 +1,6 @@
 {% extends "layout/base.html" %}
 {% from "components/_request_tabs.html" import request_tabs with context %}
+{% from "inventory/_printer_select.html" import printer_select %}
 {% block title %}{{ item.item_name }} - Items - Inventory{% endblock %}
 {% block content %}
 <style nonce="{{ csp_nonce }}">
@@ -199,6 +200,20 @@
   </ol>
   {% endif %}
   {% elif tab == 'assets' %}
+  {% if is_inv_admin and item.is_active %}
+  {% if item.needs_asset_tag %}
+  <p class="muted">Each of these needs an asset tag, so add them at a Receive station.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('inventory.add_item_assets', item_id=item.id) }}" class="card stack mb-16">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="page_token" value="{{ page_token }}">
+    <label>How many to add <input type="number" name="count" min="1" max="{{ max_assets }}" step="1" required inputmode="numeric" style="width: 8em;"></label>
+    {{ printer_select(printer_choices) }}
+    <button type="submit" class="btn btn-primary" data-confirm="Add these assets and print a label for each one?">Add and print labels</button>
+    <div class="muted">For assets with no tag or serial number. Each one gets its own A number.</div>
+  </form>
+  {% endif %}
+  {% endif %}
   {% if assets %}
   <ul class="plain">
     {% for a in assets %}
@@ -225,6 +240,7 @@
   <form method="post" action="{{ url_for('inventory.print_item_label', item_id=item.id) }}" class="mb-16">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if picking %}<input type="hidden" name="picking" value="{{ picking }}">{% endif %}
+    <label>Copies <input type="number" name="copies" value="1" min="1" max="{{ max_copies }}" step="1" required inputmode="numeric" style="width: 6em;"></label>
     <button type="submit" class="btn">Print label</button>
     {% if not item.label_code %}<span class="muted small">Gives this item a Q code.</span>{% endif %}
   </form>

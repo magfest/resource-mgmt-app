@@ -5,6 +5,8 @@ since only some of a group may be scanned. Nothing here commits.
 """
 from __future__ import annotations
 
+from uuid import uuid4
+
 from app import db
 from app.inventory import labels
 from app.inventory.audit import ACTION_RECEIPT_UNDO, audit_who, has_unit_change, record_unit_change
@@ -24,11 +26,13 @@ from app.models.constants import (
     INV_ACTION_ADD, INV_CONDITION_RETIRED, INV_JOB_CLAIMED, INV_JOB_FAILED,
     INV_JOB_SENT, INV_IDENT_FESTOPS_LABEL, INV_CODE_ENTITY_UNIT,
     INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_JOB_OWNED_UNIT,
-    INV_JOB_QUEUED, INV_JOB_SOURCE_SCAN, INV_OWNERSHIP_OWNED,
+    INV_JOB_QUEUED, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, INV_OWNERSHIP_OWNED,
 )
 
 # zpl._field cuts text at 64 characters, and a label must never print a cut serial.
 MAX_SERIAL = 64
+# Each asset takes several queries, and Heroku ends a request after 30 seconds.
+MAX_BULK_ASSETS = 100
 LABEL_SHAPED = "That is a label. Scan the asset tag, or tap Skip."
 NOT_PRINTABLE = "This asset tag is too long or has characters a label cannot print."
 SAME_CODE = "That is the same number as the asset tag. Scan the SERIAL."
@@ -200,6 +204,30 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
     if not queue_label:
         return {"code": unit_number(unit), "unit_id": unit.id}
     return label_answer(unit, label_job(unit, actor, client_request_id))
+
+
+def receive_many(item, count, actor: Actor, printer=None) -> int:
+    """Create `count` owned assets with no tag or serial and queue a label for each.
+
+    For gear told apart only by its label, such as whiteboards. The labels are one
+    batch, so scanner labels print ahead of them and the batch can be cancelled
+    together. They go to the routed printer unless one is given. The caller rolls
+    back on a refusal.
+    """
+    if type(count) is not int or not 1 <= count <= MAX_BULK_ASSETS:
+        raise InventoryError(f"Add 1 to {MAX_BULK_ASSETS} assets at a time.")
+    if item.needs_asset_tag:
+        raise InventoryError(
+            f"{item.item_name} needs an asset tag on each one. Add them at a Receive station.")
+    printer = printer or printer_for(INV_JOB_OWNED_UNIT)
+    batch_id = uuid4().hex
+    for _ in range(count):
+        received = receive_unit(item, actor, queue_label=False)
+        unit = db.session.get(InvUnit, received["unit_id"])
+        request_label(INV_JOB_OWNED_UNIT, received["code"], fields_for_unit(unit), actor,
+                      INV_JOB_SOURCE_BATCH, printed_date=local_today(), unit=unit,
+                      batch_id=batch_id, printer=printer)
+    return count
 
 
 def _last_received(actor: Actor) -> InvMovement | None:

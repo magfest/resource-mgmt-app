@@ -28,7 +28,7 @@ def _size(zpl):
 
 
 @pytest.mark.parametrize("spec,stock", [
-    (ASSET, (4, 2)), (ITEM, (4, 2)), (ITEM, (2, 1)), (CONTAINER, (4, 2)), (PLACE, (4, 2)),
+    (ASSET, (4, 2)), (ASSET, (2, 1)), (ITEM, (4, 2)), (ITEM, (2, 1)), (CONTAINER, (4, 2)), (PLACE, (4, 2)),
     (BLANK, (4, 2)), (BLANK, (2, 1))])
 @pytest.mark.parametrize("dpi", [300, 203])
 def test_every_kind_prints_one_qr_and_its_code_inside_the_label(spec, stock, dpi):
@@ -91,8 +91,19 @@ def test_a_sheet_or_2x3_printer_refuses_an_inventory_label(stock):
         render_label(ITEM, 300, *stock)
 
 
-@pytest.mark.parametrize("spec", [ASSET, CONTAINER, PLACE])
-def test_assets_containers_and_places_need_4x2_stock(spec):
+def test_a_2x1_asset_label_drops_the_footer_and_keeps_the_details():
+    texts = _texts(render_label(ASSET, 300, 2, 1))
+    assert {"Lobby TV 3", "Tag: FEST00001", "S/N: SN-123456", "Model: QN65"} <= set(texts)
+    assert "Return to MAGFest FestOps" not in texts
+
+
+def test_a_2x1_asset_label_with_no_details_prints_its_name():
+    texts = _texts(render_label(LabelSpec("A7K2", "asset", "Whiteboard 4x6"), 300, 2, 1))
+    assert set(texts) == {"Whiteboard 4x6", "A7K2"}
+
+
+@pytest.mark.parametrize("spec", [CONTAINER, PLACE])
+def test_containers_and_places_need_4x2_stock(spec):
     with pytest.raises(ValueError, match=NEEDS_WIDE):
         render_label(spec, 300, 2, 1)
 

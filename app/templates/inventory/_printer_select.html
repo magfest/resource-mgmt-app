@@ -1,0 +1,16 @@
+{# Pick the printer for a print form. `choices` is a PrinterChoices; with no printers it draws nothing. #}
+{% macro printer_select(choices) %}
+{% if choices.printers %}
+<label>Printer
+  <select name="printer_id"{% if not choices.mixed %} required{% endif %}>
+    {% if choices.default_id is none %}
+    <option value="" data-layout="300-4-2">{{ "Each label's usual printer" if choices.mixed else 'Pick a printer' }}</option>
+    {% endif %}
+    {% for p in choices.printers %}
+    {% set w, h = '%g'|format(p.width_in), '%g'|format(p.height_in) %}
+    <option value="{{ p.id }}" data-layout="{{ p.dpi }}-{{ w }}-{{ h }}"{{ ' selected' if p.id == choices.default_id }}>{{ p.name }} ({{ w }} x {{ h }} in{{ ', ' ~ p.stock if p.stock }})</option>
+    {% endfor %}
+  </select>
+</label>
+{% endif %}
+{% endmacro %}

@@ -6,6 +6,7 @@ collection and never stored. Nothing here commits. Times are naive UTC.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -209,7 +210,7 @@ def stock_refusal(job_type: str, size: tuple[float, float]) -> str | None:
         return None if size in CARD_SIZES else CARD_ON_SHEET
     if job_type in (INV_JOB_PICK_ORDER, INV_JOB_PICK_TOTE):
         return None if size == SHEET_SIZE else PICK_NEEDS_SHEET
-    if job_type == INV_JOB_ITEM:
+    if job_type in (INV_JOB_ITEM, INV_JOB_OWNED_UNIT, INV_JOB_RENTED_UNIT):
         return None if size in INVENTORY_SIZES else NOT_INVENTORY_STOCK
     return None if size == WIDE_SIZE else NEEDS_WIDE
 
@@ -236,6 +237,67 @@ def missing_routes(job_types: tuple[str, ...]) -> list[str]:
               .join(InvPrinter, InvPrinter.id == InvPrintRoute.printer_id)
               .filter(InvPrintRoute.job_type.in_(job_types), InvPrinter.is_active.is_(True))}
     return [INV_JOB_WORDS[job_type] for job_type in job_types if job_type not in routed]
+
+
+CANNOT_PRINT = "That printer cannot print these labels. Pick another."
+
+
+def _takes(printer: InvPrinter, job_types) -> bool:
+    size = (printer.width_in, printer.height_in)
+    return printer.is_active and not any(stock_refusal(t, size) for t in job_types)
+
+
+@dataclass(frozen=True)
+class PrinterChoices:
+    """The printers a print form offers. `default_id` is the one every label is routed to.
+
+    `mixed` means the labels are of several types, so with no printer picked each
+    goes to its own routed printer.
+    """
+    printers: tuple[InvPrinter, ...]
+    default_id: int | None
+    mixed: bool
+
+
+def printer_choices(job_types) -> PrinterChoices:
+    """Return the active printers whose stock fits every one of the label types."""
+    job_types = set(job_types)
+    printers = tuple(p for p in db.session.query(InvPrinter).order_by(InvPrinter.name)
+                     if _takes(p, job_types))
+    routes = {r.job_type: r.printer_id for r in db.session.query(InvPrintRoute)
+              .filter(InvPrintRoute.job_type.in_(job_types))}
+    routed = {routes.get(job_type) for job_type in job_types}
+    default = routed.pop() if len(routed) == 1 else None
+    if default not in {p.id for p in printers}:
+        default = None
+    return PrinterChoices(printers, default, len(job_types) > 1)
+
+
+def picked_printer(raw: str | None, job_types) -> InvPrinter | None:
+    """Return the printer a form picked, or None when it left the choice to the routes."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    printer = (db.session.get(InvPrinter, int(raw))
+               if raw.isascii() and raw.isdigit() and len(raw) <= 9 else None)
+    if printer is None or not _takes(printer, job_types):
+        raise InventoryError(CANNOT_PRINT)
+    return printer
+
+
+def reprint_printer(job: InvPrintJob) -> InvPrinter | None:
+    """Return the job's own printer when the routed one holds another size, else None.
+
+    A reprint keeps the label's size. At the same size it follows the route, so
+    routing a label type away from a jammed printer moves its reprints too.
+    """
+    if not _takes(job.printer, (job.job_type,)):
+        return None
+    route = db.session.query(InvPrintRoute).filter_by(job_type=job.job_type).first()
+    if route is not None and (route.printer.width_in, route.printer.height_in) == (
+            job.printer.width_in, job.printer.height_in):
+        return None
+    return job.printer
 
 
 def sheet_printers() -> list[InvPrinter]:
@@ -468,12 +530,13 @@ def reprint_options(unit) -> dict:
             "quick_reprint": same_code}
 
 
-def _unit_job_type(unit) -> str:
+def unit_job_type(unit) -> str:
     return INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED else INV_JOB_OWNED_UNIT
 
 
-def reprint(unit, mode, actor: Actor, client_request_id=None) -> InvPrintJob:
-    """Queue a unit's label again.
+def reprint(unit, mode, actor: Actor, client_request_id=None,
+            printer: InvPrinter | None = None) -> InvPrintJob:
+    """Queue a unit's label again, on the routed printer unless one is given.
 
     ORIGINAL_DATE and TODAY copy the last job's text and code;
     ORIGINAL_DATE dates the label from the earliest job that carries the current number; they refuse when the
@@ -501,8 +564,9 @@ def reprint(unit, mode, actor: Actor, client_request_id=None) -> InvPrintJob:
                        else job.printed_date or local_today())
         else:
             printed = local_today()
-    return request_label(_unit_job_type(unit), code, fields, actor, INV_JOB_SOURCE_SCAN,
-                         printed_date=printed, unit=unit, client_request_id=client_request_id)
+    return request_label(unit_job_type(unit), code, fields, actor, INV_JOB_SOURCE_SCAN,
+                         printed_date=printed, unit=unit, client_request_id=client_request_id,
+                         printer=printer)
 
 
 def print_container(container, actor: Actor, client_request_id=None) -> InvPrintJob:

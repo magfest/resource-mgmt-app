@@ -29,10 +29,10 @@ KIND_ITEM = "item"
 KIND_CONTAINER = "container"
 KIND_PLACE = "place"
 KIND_BLANK = "blank"
-# These carry rows or a caption that a 2x1 label has no room for.
-WIDE_ONLY_KINDS = {KIND_ASSET, KIND_CONTAINER, KIND_PLACE}
+# These are read from a distance, so they need the larger type of a 4x2 label.
+WIDE_ONLY_KINDS = {KIND_CONTAINER, KIND_PLACE}
 NOT_INVENTORY_STOCK = "Inventory labels print on 4x2 or 2x1 stock."
-NEEDS_WIDE = "Asset, container and place labels print on 4x2 stock."
+NEEDS_WIDE = "Container and place labels print on 4x2 stock."
 
 # Narrow bar width in dots for a sign-in card's Code 128, about 0.01 in at each resolution.
 _MODULE_DOTS = {203: 2, 300: 3}
@@ -284,8 +284,25 @@ def _fit_rows(rows, keep: int):
     return [row for row in rows if row in kept or row in others][:keep]
 
 
+_SHORT_ROW_LABELS = {"Asset tag": "Tag", "Vendor tag": "Vendor", "Serial": "S/N"}
+
+
+def _small_asset_fields(spec: LabelSpec, lay: _Upright) -> list[str]:
+    """The 2x1 asset label: the name in up to 2 lines, then up to 3 rows. No footer fits."""
+    dpi = lay.dpi
+    fields = []
+    if spec.title:
+        fields.append(lay.text(_dots(0.08, dpi), _dots(0.16, dpi), spec.title, lines=2))
+    for index, (label, value) in enumerate(_fit_rows(spec.rows, 3)):
+        fields.append(lay.text(_dots(0.45 + index * 0.165, dpi), _dots(0.13, dpi),
+                               f"{_SHORT_ROW_LABELS.get(label, label)}: {value}"))
+    return fields
+
+
 def _asset_fields(spec: LabelSpec, lay: _Upright) -> list[str]:
     """Layout A: the name, then the asset tag, serial and model, then the footer."""
+    if lay.width <= 700:
+        return _small_asset_fields(spec, lay)
     dpi = lay.dpi
     fields = []
     top = _dots(0.1, dpi)

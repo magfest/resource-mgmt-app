@@ -25,7 +25,8 @@ from app.inventory.names import name_key, set_unit_name
 from app.inventory.tree import display_name
 from app.inventory.printing import (
     REPRINT_CURRENT_DETAILS, REPRINT_MODES, REPRINT_TODAY, REPRINT_ORIGINAL_DATE,
-    local_day, local_iso, local_today, local_when, reprint, reprint_options,
+    local_day, local_iso, local_today, local_when, picked_printer, printer_choices,
+    reprint, reprint_options, unit_job_type,
 )
 from app.inventory.resolver import KIND_AMBIGUOUS, KIND_UNIT, resolve
 from app.inventory.unit_fields import (
@@ -265,7 +266,7 @@ def unit_page(unit_id: int):
                "condition_pills": CONDITION_PILLS, "condition_words": CONDITION_WORDS}
     options = reprint_options(unit)
     context.update(print_modes=[(m, REPRINT_WORDS[m]) for m in _print_modes(options)],
-                   print_options=options)
+                   print_options=options, printer_choices=printer_choices([unit_job_type(unit)]))
     if is_inventory_admin(user_ctx):
         context.update(
             model=model_number(unit),
@@ -510,5 +511,7 @@ def unit_print(unit_id: int):
     if mode not in REPRINT_MODES:
         flash("Pick how to print the label.", "error")
         return _back(unit, tab="edit")
-    return _commit_or_flash(lambda: reprint(unit, mode, admin_actor()),
+    return _commit_or_flash(
+        lambda: reprint(unit, mode, admin_actor(), printer=picked_printer(
+            request.form.get("printer_id"), [unit_job_type(unit)])),
                             "Label sent to the print queue.", unit)
