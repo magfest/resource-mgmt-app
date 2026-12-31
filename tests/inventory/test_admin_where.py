@@ -27,9 +27,9 @@ def test_nobody_is_refused(inv, client):
 
 
 def test_unplaced_and_not_placed_rows(inv, client):
-    warehouse = make_container(inv, "C-9001", "LOCATION", name="Warehouse")
-    _unit(inv, "U-0001", warehouse)
-    _unit(inv, "U-0002")
+    warehouse = make_container(inv, "C8S9", "LOCATION", name="Warehouse")
+    _unit(inv, "A001", warehouse)
+    _unit(inv, "A002")
     login(client, "test:operator")
     body = client.get("/inv/admin/where").get_data(as_text=True)
     assert "In the Warehouse, exact location not assigned (1)" in body
@@ -38,9 +38,9 @@ def test_unplaced_and_not_placed_rows(inv, client):
 
 
 def test_unit_row_links_to_its_page(inv, client):
-    warehouse = make_container(inv, "C-9001", "LOCATION", name="Warehouse")
-    pallet = make_container(inv, "C-9012", "PALLET", parent=warehouse, name="Pallet 3")
-    unit = _unit(inv, "U-0001", pallet)
+    warehouse = make_container(inv, "C8S9", "LOCATION", name="Warehouse")
+    pallet = make_container(inv, "C8SM", "PALLET", parent=warehouse, name="Pallet 3")
+    unit = _unit(inv, "A001", pallet)
     login(client, "test:operator")
     body = client.get("/inv/admin/where").get_data(as_text=True)
     assert f"/inv/admin/units/{unit.id}" in body
@@ -52,8 +52,8 @@ def test_home_links_the_page(inv, client):
 
 
 def test_no_inline_handlers(inv, client):
-    warehouse = make_container(inv, "C-9001", "LOCATION", name="Warehouse")
-    _unit(inv, "U-0001", warehouse)
+    warehouse = make_container(inv, "C8S9", "LOCATION", name="Warehouse")
+    _unit(inv, "A001", warehouse)
     login(client, "test:operator")
     body = client.get("/inv/admin/where").get_data(as_text=True)
     assert "onclick=" not in body and "onchange=" not in body
@@ -61,8 +61,8 @@ def test_no_inline_handlers(inv, client):
 
 def test_one_asset_and_one_supply_use_the_singular(inv, client):
     from app.models import InvStock
-    warehouse = make_container(inv, "C-9001", "LOCATION", name="Warehouse")
-    _unit(inv, "U-0001", warehouse)
+    warehouse = make_container(inv, "C8S9", "LOCATION", name="Warehouse")
+    _unit(inv, "A001", warehouse)
     db.session.add(InvStock(item_id=inv.pens.id, container_id=warehouse.id, quantity=4))
     db.session.commit()
     login(client, "test:operator")
@@ -73,8 +73,8 @@ def test_one_asset_and_one_supply_use_the_singular(inv, client):
 
 def test_not_placed_and_lost_start_closed_and_stay_closed(inv, client):
     from app.models.constants import INV_CONDITION_LOST
-    _unit(inv, "U-0001")
-    lost = _unit(inv, "U-0002")
+    _unit(inv, "A001")
+    lost = _unit(inv, "A002")
     lost.condition = INV_CONDITION_LOST
     db.session.commit()
     login(client, "test:operator")

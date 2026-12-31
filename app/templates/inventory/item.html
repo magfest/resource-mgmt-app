@@ -98,7 +98,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label><input type="checkbox" name="needs_asset_tag" value="1" {% if item.needs_asset_tag %}checked{% endif %}> Needs an asset tag</label>
     <input type="hidden" name="barcode_was" value="{{ item.barcode or '' }}">
-    <label>Barcode <input type="text" name="barcode" value="{{ item.barcode or '' }}" maxlength="64"></label>
+    <label>Maker barcode <input type="text" name="barcode" value="{{ item.barcode or '' }}" maxlength="64"></label>
     <button type="submit" class="btn btn-primary">Save</button>
   </form>
   <form method="post" action="{{ url_for('inventory.set_gear_kind', item_id=item.id) }}" class="stack mt-16">
@@ -114,7 +114,7 @@
   {% else %}
   <table class="pair">
     <tr><th>Needs an asset tag</th><td>{{ 'Yes' if item.needs_asset_tag else 'No' }}</td></tr>
-    <tr><th>Barcode</th><td>{{ item.barcode or 'None' }}</td></tr>
+    <tr><th>Maker barcode</th><td>{{ item.barcode or 'None' }}</td></tr>
     <tr><th>Asset type</th><td>{{ item.gear_kind.name if item.gear_kind else 'None' }}</td></tr>
   </table>
   {% endif %}
@@ -218,24 +218,27 @@
   {% else %}
   <div class="muted mb-16">None on hand.</div>
   {% endif %}
-  {% if item.barcode or is_inv_admin %}
+  <table class="pair">
+    <tr><th>Label code</th><td>{{ item.label_code or 'None' }}</td></tr>
+  </table>
+  {% if item.label_code or is_inv_admin %}
   <form method="post" action="{{ url_for('inventory.print_item_label', item_id=item.id) }}" class="mb-16">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if picking %}<input type="hidden" name="picking" value="{{ picking }}">{% endif %}
     <button type="submit" class="btn">Print label</button>
-    {% if not item.barcode %}<span class="muted small">Gives this item the next I- number.</span>{% endif %}
+    {% if not item.label_code %}<span class="muted small">Gives this item a Q code.</span>{% endif %}
   </form>
   {% endif %}
   {% if not rights.can_edit_inventory %}
   <table class="pair">
-    <tr><th>Barcode</th><td>{{ item.barcode or 'None' }}</td></tr>
+    <tr><th>Maker barcode</th><td>{{ item.barcode or 'None' }}</td></tr>
     <tr><th>Pack size</th><td>{{ item.pack_size if item.pack_size is not none else 'None' }}</td></tr>
   </table>
   {% else %}
   <form method="post" action="{{ url_for('inventory.save_item_on_hand', item_id=item.id) }}" class="stack mt-16">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="barcode_was" value="{{ item.barcode or '' }}">
-    <label>Barcode <input type="text" name="barcode" value="{{ item.barcode or '' }}" maxlength="64"></label>
+    <label>Maker barcode <input type="text" name="barcode" value="{{ item.barcode or '' }}" maxlength="64"></label>
     <label>Pack size <input type="number" name="pack_size" value="{{ item.pack_size if item.pack_size is not none else '' }}" min="1" step="1"></label>
     <button type="submit" class="btn btn-primary">Save</button>
   </form>

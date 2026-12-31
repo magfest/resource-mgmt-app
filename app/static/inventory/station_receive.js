@@ -24,7 +24,7 @@
 
   // The numbers for one asset. scan() and skip() return {kind: 'hold'}, {kind: 'refuse', message},
   // or {kind: 'submit', payload: {tag, serial}}. A skipped step sends no value; the server
-  // then makes a U- number for a missing tag.
+  // gives every asset an A code, so a missing tag leaves the asset with that number alone.
   function createLoop(mode) {
     var steps = STEPS[mode] || STEPS.BOTH;
     var index = 0;

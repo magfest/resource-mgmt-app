@@ -31,12 +31,12 @@ def _started(alloc, inv, dept, tote_code, lines, counted=0):
 
 
 def test_operator_sees_counts_orders_and_shopping_list(client, alloc, inv):
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 40)], counted=15)
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 40)], counted=15)
     supply_order(alloc, alloc.beta, [(inv.pens, 5)])
     db.session.commit()
     login(client, "test:operator")
     page = client.get(PAGE).get_data(as_text=True)
-    for text in ("Picking", "TST27-ALPHA-SUP-1", "TST27-BETA-SUP-1", "C-0050",
+    for text in ("Picking", "TST27-ALPHA-SUP-1", "TST27-BETA-SUP-1", "C01J",
                  "In progress", "No pick", "Blue Pen", "25"):
         assert text in page, text
     assert "Print 1 kickoff label" not in page, "only a Supply admin sees the print button"
@@ -88,13 +88,13 @@ def _lists(alloc):
 
 
 def test_shopping_counts_started_orders_only(alloc, inv, sheet_route):
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 40), (inv.laptop, 2)], counted=15)
-    _, partial = _started(alloc, inv, alloc.beta, "C-0051", [(inv.pens, 10)], counted=4)
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 40), (inv.laptop, 2)], counted=15)
+    _, partial = _started(alloc, inv, alloc.beta, "C01K", [(inv.pens, 10)], counted=4)
     finish_pick(partial, PICKER)
-    _, complete = _started(alloc, inv, alloc.alpha, "C-0052", [(inv.pens, 3)], counted=3)
+    _, complete = _started(alloc, inv, alloc.alpha, "C01M", [(inv.pens, 3)], counted=3)
     finish_pick(complete, PICKER)
     supply_order(alloc, alloc.beta, [(inv.pens, 100)])  # not started
-    make_asset(inv.laptop, "U-00001")
+    make_asset(inv.laptop, "A001")
     overview = pick_overview(alloc.event)
     assert sorted(row.state for row in overview) == [
         "COMPLETE", PICK_IN_PROGRESS, "NO_PICK", PICK_PARTIAL]
@@ -108,7 +108,7 @@ def test_shopping_counts_started_orders_only(alloc, inv, sheet_route):
 
 def test_unscanned_line_with_stock_is_not_picked_yet(alloc, inv):
     _stock(inv, inv.pens, 50)
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 40)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 40)])
     lists = _lists(alloc)
     assert lists.buy == [] and lists.not_picked == [
         ShoppingRow("Blue Pen", 40, ("TST27-ALPHA-SUP-1",))]
@@ -116,7 +116,7 @@ def test_unscanned_line_with_stock_is_not_picked_yet(alloc, inv):
 
 def test_short_stock_buys_only_the_gap(alloc, inv):
     _stock(inv, inv.pens, 3)
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 10)])
     lists = _lists(alloc)
     assert [(r.what, r.quantity) for r in lists.buy] == [("Blue Pen", 7)]
     assert [(r.what, r.quantity) for r in lists.not_picked] == [("Blue Pen", 3)]
@@ -124,8 +124,8 @@ def test_short_stock_buys_only_the_gap(alloc, inv):
 
 def test_picked_quantity_is_not_available_again(alloc, inv):
     _stock(inv, inv.pens, 10)
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)], counted=4)
-    _started(alloc, inv, alloc.beta, "C-0051", [(inv.pens, 5)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 10)], counted=4)
+    _started(alloc, inv, alloc.beta, "C01K", [(inv.pens, 5)])
     lists = _lists(alloc)
     assert [(r.what, r.quantity) for r in lists.buy] == [("Blue Pen", 5)]
     assert [(r.what, r.quantity) for r in lists.not_picked] == [("Blue Pen", 6)]
@@ -134,16 +134,16 @@ def test_picked_quantity_is_not_available_again(alloc, inv):
 def test_printer_line_without_reservation_needs_one(alloc, inv):
     room = make_room("Room 301", "R301", dept=alloc.alpha, event=alloc.event)
     techops_line(alloc, alloc.alpha, line_status="APPROVED", status="SUBMITTED", space=room)
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 4)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 4)])
     lists = _lists(alloc)
     assert lists.needs_reservation == [ShoppingRow("Printer", 1, ("TST27-ALPHA-SUP-1",))]
     assert "Printer" not in [r.what for r in lists.buy + lists.not_picked]
 
 
 def test_reserved_unpicked_asset_is_not_picked_yet(alloc, inv):
-    order, _ = _started(alloc, inv, alloc.alpha, "C-0050", [(alloc.tv, 3)])
+    order, _ = _started(alloc, inv, alloc.alpha, "C01J", [(alloc.tv, 3)])
     line = order.lines[0]
-    make_allocation(make_asset(alloc.tv, "U-00001"), line)
+    make_allocation(make_asset(alloc.tv, "A001"), line)
     make_allocation(add_unit(alloc.tv, None, PICKER, [], name="Spare TV"), line)
     lists = _lists(alloc)
     assert lists.not_picked == [ShoppingRow("Test TV", 1, ("TST27-ALPHA-SUP-1",))]
@@ -154,20 +154,20 @@ def test_reserved_unpicked_asset_is_not_picked_yet(alloc, inv):
 
 def test_approximate_stock_marks_the_row(alloc, inv):
     _stock(inv, inv.pens, 3, approximate=True)
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 10)])
     lists = _lists(alloc)
     assert lists.buy[0].approximate and lists.not_picked[0].approximate
 
 
 def test_page_puts_shopping_above_no_barcode(client, alloc, inv):
     _stock(inv, inv.pens, 3, approximate=True)
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 10)])
     db.session.commit()
     login(client, "test:operator")
     page = client.get(PAGE).get_data(as_text=True)
     order = [page.index(h) for h in ("<h2>Orders</h2>", "<h2>Shopping list</h2>",
                                      "<h2>Pool check</h2>",
-                                     '<h2 id="no-barcode">Items with no barcode</h2>',
+                                     '<h2 id="no-barcode">Items with no Q label</h2>',
                                      "<h2>Printers with no order to ride on</h2>")]
     assert order == sorted(order)
     for text in ("Buy", "Started orders need more than the warehouse holds.", "about 7",
@@ -209,9 +209,9 @@ def test_missing_printer_tells_a_supply_admin_who_to_ask(client, alloc, inv, she
 ITEM_LABELS = "/inv/picking/item-labels"
 
 
-def _stamps(inv, barcode=None):
+def _stamps(inv, label_code=None):
     stamps = SupplyItem(category_id=inv.category.id, item_name="Stamp", unit="each",
-                        barcode=barcode)
+                        label_code=label_code)
     db.session.add(stamps)
     db.session.flush()
     return stamps
@@ -223,7 +223,7 @@ def _item_jobs():
 
 def test_bulk_print_numbers_and_queues_every_item(client, alloc, inv):
     route_printer(INV_JOB_ITEM)
-    stamps = _stamps(inv, barcode="I-0005")
+    stamps = _stamps(inv, label_code="Q005")
     supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
     db.session.commit()
     login(client, "test:invadmin")
@@ -232,23 +232,24 @@ def test_bulk_print_numbers_and_queues_every_item(client, alloc, inv):
     response = client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 2,
                                               "page_token": "abc123"})
     assert response.headers["Location"].endswith("#no-barcode")
-    assert db.session.get(SupplyItem, inv.pens.id).barcode == "I-0001"
-    assert _item_jobs() == [("I-0001", "QUEUED"), ("I-0005", "QUEUED")]
+    code = db.session.get(SupplyItem, inv.pens.id).label_code
+    assert code[0] == "Q" and len(code) == 4
+    assert sorted(_item_jobs()) == sorted([(code, "QUEUED"), ("Q005", "QUEUED")])
     page = client.get(response.headers["Location"]).get_data(as_text=True)
     assert "2 item labels queued. Each item leaves this list once its label prints." in page
 
 
 def test_bulk_print_skips_items_already_queued(client, alloc, inv):
     printer = route_printer(INV_JOB_ITEM)
-    stamps = _stamps(inv, barcode="I-0005")
-    inv.pens.barcode = "I-0006"
+    stamps = _stamps(inv, label_code="Q005")
+    inv.pens.label_code = "Q006"
     supply_order(alloc, alloc.alpha, [(inv.pens, 4), (stamps, 2)])
-    db.session.add(InvPrintJob(printer_id=printer.id, job_type=INV_JOB_ITEM, code="I-0005",
+    db.session.add(InvPrintJob(printer_id=printer.id, job_type=INV_JOB_ITEM, code="Q005",
                                fields={}, status="CLAIMED", source="SCAN"))
     db.session.commit()
     login(client, "test:invadmin")
     client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 2, "page_token": "t1"})
-    assert _item_jobs() == [("I-0005", "CLAIMED"), ("I-0006", "QUEUED")]
+    assert _item_jobs() == [("Q005", "CLAIMED"), ("Q006", "QUEUED")]
 
 
 def test_bulk_print_refuses_a_changed_count(client, alloc, inv):
@@ -259,7 +260,7 @@ def test_bulk_print_refuses_a_changed_count(client, alloc, inv):
     response = client.post(ITEM_LABELS, data={"event": alloc.event.id, "expected": 3,
                                               "page_token": "t1"}, follow_redirects=True)
     assert CHANGED in response.get_data(as_text=True)
-    assert db.session.get(SupplyItem, inv.pens.id).barcode is None and _item_jobs() == []
+    assert db.session.get(SupplyItem, inv.pens.id).label_code is None and _item_jobs() == []
 
 
 def test_bulk_print_needs_an_inventory_admin(client, alloc, inv):
@@ -282,7 +283,7 @@ def test_page_loads_with_printers_riding_on_a_main_order(client, alloc, inv):
 
 
 def test_wide_tables_turn_into_cards_on_a_phone(client, alloc, inv):
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 10)])
     db.session.commit()
     login(client, "test:operator")
     page = client.get(PAGE).get_data(as_text=True)
@@ -292,7 +293,7 @@ def test_wide_tables_turn_into_cards_on_a_phone(client, alloc, inv):
 
 
 def test_picking_pages_move_the_flash_to_the_anchor(client, alloc, inv):
-    _started(alloc, inv, alloc.alpha, "C-0050", [(inv.pens, 10)])
+    _started(alloc, inv, alloc.alpha, "C01J", [(inv.pens, 10)])
     db.session.commit()
     login(client, "test:operator")
     assert 'class="page-content" data-flash-at-anchor' in client.get(PAGE).get_data(as_text=True)

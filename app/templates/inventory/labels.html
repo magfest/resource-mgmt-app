@@ -7,6 +7,7 @@
   Reprint replaces a faded label with the same number.
   To print a label for an existing location or container, use Reprint. Use removable stock for
   rental and smooth assets, and permanent stock for containers; removable stock does not hold on recycled cardboard.
+  Asset, container and place labels need 4 x 2 stock.
 </div>
 {% set new_form %}{% if is_inv_admin %}
 <form method="post" action="{{ url_for('inventory.new_labels') }}" class="card mb-16">
@@ -15,9 +16,12 @@
   <div class="row">
     <label>Label for
       <select name="prefix">
-        <option value="C">C- location or container</option>
-        <option value="U">U- asset</option>
-        <option value="I">I- item</option>
+        <option value="C">C: container (tote, bin, pallet)</option>
+        <option value="P">P: place (warehouse location)</option>
+        <option value="A">A: owned asset</option>
+        <option value="Q">Q: counted item</option>
+        <option value="R">R: rental (not in use yet)</option>
+        <option value="E">E: expendable (not in use yet)</option>
       </select>
     </label>
     <label>How many <input type="number" name="count" min="1" max="{{ max_batch }}" value="10" style="width: 90px;"></label>
@@ -25,7 +29,7 @@
       <option value="300">GX430t (300 dpi)</option><option value="203">GX420 (203 dpi)</option>
     </select></label>
     <label>Stock <select name="size" class="size-select">
-      <option value="4x2">4 x 2 in</option><option value="2x3">2 x 3 in</option>
+      <option value="4x2">4 x 2 in</option><option value="2x1">2 x 1 in (items and new labels)</option>
     </select></label>
   </div>
   <button type="submit" class="btn btn-primary">Reserve and show</button>
@@ -41,7 +45,7 @@
     <option value="300">GX430t (300 dpi)</option><option value="203">GX420 (203 dpi)</option>
   </select></label>
   <label>Stock <select name="size" class="size-select">
-    <option value="4x2">4 x 2 in</option><option value="2x3">2 x 3 in</option>
+    <option value="4x2">4 x 2 in</option><option value="2x1">2 x 1 in (items and new labels)</option>
   </select></label>
   <button type="submit" class="btn btn-primary">Show labels</button>
 </form>

@@ -23,13 +23,13 @@ T0 = datetime(2026, 11, 1, 12, 0)
 @pytest.fixture
 def unit(inv):
     unit = add_unit(inv.laptop, None, Actor(user_id="test:invadmin"),
-                    [("FESTOPS_LABEL", "U-0001")])
+                    [("FESTOPS_LABEL", "A001")])
     db.session.commit()
     return unit
 
 
 def test_history_merges_sources_newest_first(inv, unit):
-    pallet = make_container(inv, "C-9001", name="Pallet 9")
+    pallet = make_container(inv, "C8S9", name="Pallet 9")
     actor = Actor(user_id="test:invadmin")
     move_unit(unit, pallet, actor)
     flag = raise_flag(actor, "UNIT", "DAMAGED", unit=unit)
@@ -71,7 +71,7 @@ def test_shift_actor_reads_as_scanner(inv, unit):
     shift = InvShift(device_id=device.id, person_name="Invented Person")
     db.session.add(shift)
     db.session.flush()
-    pallet = make_container(inv, "C-9002", name="Pallet 2")
+    pallet = make_container(inv, "C8SA", name="Pallet 2")
     move_unit(unit, pallet, Actor(shift_id=shift.id, device_id=device.id))
     db.session.commit()
     moved = [line for line in unit_history(unit) if line.text.startswith("moved")]
@@ -110,7 +110,7 @@ def _allocation_events(unit, alloc, count):
 
 
 def test_allocation_changes_show_in_history(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     allocate([unit], supply_line(alloc, alloc.alpha, 1, notes="one 4K").id, "test:invadmin")
     move(unit, supply_line(alloc, alloc.beta, 1, notes="any").id, "test:invadmin")
     release(unit, "test:invadmin")
@@ -127,9 +127,9 @@ def test_allocation_changes_show_in_history(alloc):
 
 def test_history_query_count_is_fixed(inv, alloc):
     actor = Actor(user_id="test:invadmin")
-    small = add_unit(inv.laptop, None, actor, [("FESTOPS_LABEL", "U-0002")])
-    big = add_unit(inv.laptop, None, actor, [("FESTOPS_LABEL", "U-0003")])
-    containers = [make_container(inv, f"C-91{i:02d}", name=f"Place {i}") for i in range(20)]
+    small = add_unit(inv.laptop, None, actor, [("FESTOPS_LABEL", "A002")])
+    big = add_unit(inv.laptop, None, actor, [("FESTOPS_LABEL", "A003")])
+    containers = [make_container(inv, f"C3{i:02d}", name=f"Place {i}") for i in range(20)]
     for container in containers[:2]:
         move_unit(small, container, actor)
     for container in containers:

@@ -16,7 +16,7 @@ from app.inventory.allocation import allocation_sentence, current_allocation
 from app.inventory.checks import checked_serial, unit_code, unit_phrase
 from app.inventory.codes import normalize_code, normalize_identifier, normalize_mac
 from app.inventory.ledger import (
-    INV_CONDITIONS, NUMBER_KINDS, InventoryError, add_identifier, replace_number,
+    ASSET_NUMBER_KINDS, INV_CONDITIONS, InventoryError, add_identifier, replace_number,
     retire_identifier, set_condition,
 )
 from app.inventory.csv_export import csv_response
@@ -385,8 +385,9 @@ def unit_add_identifier(unit_id: int):
     def add():
         if kind not in KIND_WORDS:
             raise InventoryError("Pick what kind of number this is.")
-        if kind in NUMBER_KINDS:
-            # An owned asset keeps one number, so a new asset tag or label retires the old one.
+        if kind in ASSET_NUMBER_KINDS:
+            # A new tag retires the old tag, and a new A label the old A code; neither
+            # touches the other.
             replace_number(unit, kind, value, admin_actor())
         elif kind == INV_IDENT_SERIAL:
             add_identifier(unit, kind, checked_serial(unit, value))
@@ -474,7 +475,7 @@ def unit_add_note(unit_id: int):
 @inventory_bp.post("/admin/units/<int:unit_id>/give-number")
 @require_inventory_admin
 def unit_give_number(unit_id: int):
-    """Add a new U- label to a unit with no number, then queue its label."""
+    """Give a unit with no A code a new one, then queue its label."""
     unit = _unit_or_404(unit_id)
     added = []
 

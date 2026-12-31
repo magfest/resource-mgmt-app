@@ -53,6 +53,7 @@
   <li><a href="{{ url_for('inventory.printers') }}">Printers</a></li>
   {% endif %}
   <li><a href="{{ url_for('inventory.labels') }}">Labels</a></li>
+  <li><a href="{{ url_for('inventory.relabel') }}">Relabel old labels</a></li>
   {% if is_inv_admin %}
   <li><a href="{{ url_for('inventory.operators') }}">Operators</a></li>
   <li><a href="{{ url_for('inventory.legacy_import_page') }}">Import old tech lists</a></li>

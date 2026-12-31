@@ -17,9 +17,9 @@ ACTOR = Actor(user_id="test:invadmin")
 
 @pytest.fixture
 def tree_parts(inv):
-    warehouse = make_container(inv, "C-9001", "LOCATION", name="Warehouse")
-    pallet = make_container(inv, "C-9012", "PALLET", parent=warehouse, name="Pallet 3")
-    tote = make_container(inv, "C-9040", "BIN", parent=pallet, name="Tote 2")
+    warehouse = make_container(inv, "C8S9", "LOCATION", name="Warehouse")
+    pallet = make_container(inv, "C8SM", "PALLET", parent=warehouse, name="Pallet 3")
+    tote = make_container(inv, "C8TG", "BIN", parent=pallet, name="Tote 2")
     return warehouse, pallet, tote
 
 
@@ -115,8 +115,8 @@ def test_counts_include_subtree_supplies(inv, tree_parts):
 
 
 def test_cycle_renders_each_container_once(inv):
-    a = make_container(inv, "C-9101")
-    b = make_container(inv, "C-9102", parent=a)
+    a = make_container(inv, "C8WD")
+    b = make_container(inv, "C8WE", parent=a)
     a.parent_id = b.id
     db.session.commit()
     tree = build_where()
@@ -183,13 +183,13 @@ def test_query_count_is_fixed(inv):
         ("os", "OS", "CHOICE", ["Windows", "Mac"]), ("ram", "Memory", "NUMBER", "GB")])
     inv.laptop.gear_kind_id = kind.id
     db.session.commit()
-    top = make_container(inv, "C-9201", "LOCATION", name="Hall")
-    sub = make_container(inv, "C-9202", parent=top)
+    top = make_container(inv, "C8ZH", "LOCATION", name="Hall")
+    sub = make_container(inv, "C8ZJ", parent=top)
     _fill(_unit(inv, sub, name="Alpha"), kind)
     _unit(inv, top, name="Beta")
     small = _measure()
     for i in range(10):
-        c = make_container(inv, f"C-93{i:02d}", parent=sub)
+        c = make_container(inv, f"C4{i:02d}", parent=sub)
         _fill(_unit(inv, c, name=f"Gamma {i}"), kind)
         _unit(inv, sub, name=f"Delta {i}")
     db.session.add(InvStock(item_id=inv.pens.id, container_id=sub.id, quantity=3))

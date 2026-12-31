@@ -123,7 +123,7 @@ def picking_item_labels():
         for row in rows:
             give_item_number(row.item, get_user_ctx())
             waiting = db.session.query(InvPrintJob.id).filter(
-                InvPrintJob.job_type == INV_JOB_ITEM, InvPrintJob.code == row.item.barcode,
+                InvPrintJob.job_type == INV_JOB_ITEM, InvPrintJob.code == row.item.label_code,
                 InvPrintJob.status.in_((INV_JOB_QUEUED, INV_JOB_CLAIMED))).first()
             if waiting is None:
                 print_item(row.item, actor, client_request_id=f"{token}-{row.item.id}")

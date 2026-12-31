@@ -12,7 +12,7 @@ from app.routes.inventory.helpers import note_types_for
 @pytest.fixture
 def unit(inv):
     unit = add_unit(inv.laptop, None, Actor(user_id="test:invadmin"),
-                    [("FESTOPS_LABEL", "U-0001")])
+                    [("FESTOPS_LABEL", "A001")])
     db.session.commit()
     return unit
 

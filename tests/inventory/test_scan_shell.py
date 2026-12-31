@@ -14,12 +14,12 @@ from app.inventory.ledger import (
 from app.inventory.notes import add_note
 from app.inventory.receipts import run_once
 from app.inventory.resolver import resolve
-from app.inventory.labels import allocate
+from app.inventory.labels import mint
 from app.inventory.shifts import start_shift
 from app.models import (
     EventCycle, InvCheck, InvContainer, InvFlag, InvPrepStatus, InvScanRequest,
 )
-from tests.inventory.helpers import enrolled_client, login, make_container
+from tests.inventory.helpers import enrolled_client, login, make_container, print_codes
 
 ACTOR = Actor(user_id="test:invadmin")
 
@@ -35,7 +35,7 @@ def test_retry_writes_once(client, inv):
     enrolled_client(client)
     from app.models import InvDevice
     start_shift(InvDevice.query.one(), "test:operator")
-    body = {"client_request_id": "r-1", "label_code": allocate("C", 1)[0],
+    body = {"client_request_id": "r-1", "label_code": mint("C", 1)[0],
             "kind_id": inv.kinds["BIN"].id}
     db.session.commit()
     first = client.post("/inv/scan/api/container", json=body).get_json()
@@ -45,8 +45,8 @@ def test_retry_writes_once(client, inv):
 
 
 def test_container_is_created_under_the_home_container(client, inv):
-    home = make_container(inv, "C-0001", kind="LOCATION")
-    code = allocate("C", 2)[1]
+    home = make_container(inv, "C001", kind="LOCATION")
+    code = mint("C", 2)[1]
     device = enrolled_client(client, station_code="COUNT")
     device.home_container_id = home.id
     start_shift(device, "test:operator")
@@ -59,7 +59,7 @@ def test_container_is_created_under_the_home_container(client, inv):
 
 def test_a_write_without_a_name_is_refused_and_not_stored(client, inv):
     enrolled_client(client, station_code="COUNT")
-    code = allocate("C", 1)[0]
+    code = mint("C", 1)[0]
     db.session.commit()
     r = client.post("/inv/scan/api/container", json={
         "client_request_id": "r-3", "label_code": code, "kind_id": inv.kinds["BIN"].id}).get_json()
@@ -73,7 +73,7 @@ def test_a_label_never_issued_is_refused(client, inv):
     start_shift(InvDevice.query.one(), "test:operator")
     db.session.commit()
     r = client.post("/inv/scan/api/container", json={
-        "client_request_id": "r-4", "label_code": "C-0099",
+        "client_request_id": "r-4", "label_code": "C033",
         "kind_id": inv.kinds["BIN"].id}).get_json()
     assert r["ok"] is False
     assert InvContainer.query.count() == 0
@@ -130,7 +130,7 @@ def test_a_non_string_label_code_is_a_normal_refusal(client, inv):
     enrolled_client(client, station_code="COUNT")
     start_shift(InvDevice.query.one(), "test:operator")
     db.session.commit()
-    for bad in (123, ["C-0001"], {"a": 1}):
+    for bad in (123, ["C001"], {"a": 1}):
         r = client.post("/inv/scan/api/container", json={
             "client_request_id": "bad-" + str(type(bad).__name__), "label_code": bad,
             "kind_id": inv.kinds["BIN"].id})
@@ -160,7 +160,7 @@ def test_the_container_route_is_csrf_exempt_with_csrf_on(app, client, inv):
     enrolled_client(client, station_code="COUNT")
     from app.models import InvDevice
     start_shift(InvDevice.query.one(), "test:operator")
-    code = allocate("C", 1)[0]
+    code = mint("C", 1)[0]
     db.session.commit()
     app.config["WTF_CSRF_ENABLED"] = True
     try:
@@ -196,7 +196,7 @@ def test_resolve_never_names_a_wrong_station(client, inv):
 
 def test_resolve_reports_unknown_and_unused_codes(client, inv):
     enrolled_client(client)
-    code = allocate("C", 1)[0]
+    code = mint("C", 1)[0]
     db.session.commit()
     unknown = client.post("/inv/scan/api/resolve", json={"code": "zzz"}).get_json()
     unused = client.post("/inv/scan/api/resolve", json={"code": code}).get_json()
@@ -225,11 +225,11 @@ def test_resolve_lists_items_that_share_a_barcode(client, inv):
 
 
 def test_an_inactive_container_still_resolves_and_the_card_says_so(client, inv):
-    box = make_container(inv, "C-0001", kind="BIN")
+    box = make_container(inv, "C001", kind="BIN")
     box.is_active = False
     enrolled_client(client)
     db.session.commit()
-    r = client.post("/inv/scan/api/resolve", json={"code": "C-0001"}).get_json()
+    r = client.post("/inv/scan/api/resolve", json={"code": "C001"}).get_json()
     assert r["kind"] == "CONTAINER" and "Inactive" in r["card"]["lines"]
 
 
@@ -244,13 +244,13 @@ def test_an_inactive_item_card_says_so(client, inv):
 
 def test_lookup_card_shows_path_condition_prep_and_history(app, inv):
     event = _event()
-    outer = make_container(inv, "C-0001", kind="LOCATION")
-    inner = make_container(inv, "C-0002", kind="BIN", parent=outer)
+    outer = make_container(inv, "C001", kind="LOCATION")
+    inner = make_container(inv, "C002", kind="BIN", parent=outer)
     unit = add_unit(inv.laptop, inner, ACTOR, [("SERIAL", "S1")])
     db.session.commit()
     card = card_for(resolve("S1"), event)
-    assert card["path"].endswith("C-0002 (Bin)")
-    assert "C-0001" in card["path"]
+    assert card["path"].endswith("C002 (Bin)")
+    assert "C001" in card["path"]
     assert "In service" in card["lines"] and "Not checked" in card["lines"]
     assert card["history"] and "Added Laptop" in card["history"][0]["text"]
     db.session.add(InvPrepStatus(unit_id=unit.id, event_cycle_id=event.id, status="CHECKED"))
@@ -280,8 +280,8 @@ def test_a_voided_prep_row_reads_as_not_checked(app, inv):
 
 
 def test_history_keeps_only_the_last_ten_movements(app, inv):
-    outer = make_container(inv, "C-0001", kind="LOCATION")
-    other = make_container(inv, "C-0002", kind="LOCATION")
+    outer = make_container(inv, "C001", kind="LOCATION")
+    other = make_container(inv, "C002", kind="LOCATION")
     unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "S1")])
     from app.inventory.ledger import move_unit
     for _ in range(6):
@@ -293,14 +293,15 @@ def test_history_keeps_only_the_last_ten_movements(app, inv):
 
 def test_a_container_card_lists_its_contents_and_history(app, inv):
     kind = inv.kinds["BIN"]
-    box = create_container("C-0001", kind, ACTOR)
-    create_container("C-0002", kind, ACTOR, parent=box)
+    print_codes("C001", "C002")
+    box = create_container("C001", kind, ACTOR)
+    create_container("C002", kind, ACTOR, parent=box)
     add_unit(inv.laptop, box, ACTOR, [("SERIAL", "S1")])
     db.session.commit()
-    card = card_for(resolve("C-0001"), None)
-    assert card["tag"] == "C-0001"
+    card = card_for(resolve("C001"), None)
+    assert card["tag"] == "C001"
     assert "Holds 1 container and 1 asset" in card["lines"]
-    assert "Created C-0001" in card["history"][0]["text"]
+    assert "Created C001" in card["history"][0]["text"]
 
 
 def test_default_event_is_the_default_cycle_only(app, inv):
@@ -469,6 +470,31 @@ const deferred = () => { let res; const p = new Promise(r => { res = r; }); retu
 """
 
 
+LABEL_CODE_SCRIPT = r"""
+const assert = require('assert');
+const {labelCode} = require(process.env.SCAN_JS);
+const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const cases = [['c7k2', 'C7K2'], ['C-7K2', 'C7K2'], [' C 7K2 ', 'C7K2'], ['CO1J', 'C01J'],
+  ['CI1L', 'C111'], ['C7K', null], ['C7K22', null], ['CU12', null], ['FEST00001', null],
+  ['', null], [null, null]];
+cases.forEach(([raw, want]) => assert.strictEqual(labelCode(raw, A, 4), want, String(raw)));
+console.log('label ok');
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_label_code_rule_matches_the_server_under_node(tmp_path):
+    """Runs scan.js labelCode under node on the cases test_label_codes.py gives labels.shape()."""
+    script = tmp_path / "label_check.js"
+    script.write_text(LABEL_CODE_SCRIPT)
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "app", "static",
+                        "inventory", "scan.js")
+    result = subprocess.run(["node", str(script)], capture_output=True, text=True,
+                            env={**os.environ, "SCAN_JS": os.path.abspath(path)})
+    assert result.returncode == 0, result.stderr
+    assert "label ok" in result.stdout
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_pure_scan_logic_under_node(tmp_path):
     """Runs the pure capture and repeat logic under node; it does not drive a browser."""
@@ -578,9 +604,9 @@ assert.deepStrictEqual(flagLookup({ok: true, kind: 'UNIT', code: 'TECH412',
   card: {title: 'Laptop', tag: 'TECH412'}}), {subject: {code: 'TECH412', label: 'Laptop TECH412'}});
 assert.strictEqual(flagLookup({ok: true, kind: 'UNKNOWN', code: 'X'}), null);
 
-let flagged = null, printed = null, opts = null, answer = null;
+let flagged = null, printed = null, opts = null, answer = null, message = null;
 const buttons = [];
-const S = {esc: s => String(s), showMessage() {}, showPanel() {}, feedback() {},
+const S = {esc: s => String(s), showMessage: t => { message = t; }, showPanel() {}, feedback() {},
   choose() {}, messages: {}, setFlagSubject: s => { flagged = s; },
   start: o => { opts = o; }, read: () => Promise.resolve(answer)};
 const L = {reset() {}, newTag() {}, show: t => { printed = t; }};
@@ -605,6 +631,10 @@ vm.runInNewContext(fs.readFileSync(process.env.LOOKUP_JS, 'utf8'),
   assert.strictEqual(flagged.code, 'TECH412');
   buttons[buttons.length - 1].handlers.click();
   assert.strictEqual(printed.unitId, null);
+  answer = {ok: true, kind: 'CONTAINER', code: 'C01J', note: 'Old label: replace it with C01J.',
+    card: {title: 'Bin', tag: 'C01J', lines: [], history: []}};
+  await opts.onScan('C-0042');
+  assert.strictEqual(message, 'Old label: replace it with C01J.', 'an old label shows its note');
   console.log('lookup ok');
 })().catch(e => { console.error(e); process.exit(1); });
 """
@@ -639,7 +669,7 @@ def test_unit_device_opens_the_unit_station(client, inv):
     from app.inventory.devices import create_enroll_code
     from app.models import InvDevice
     _event()
-    home = make_container(inv, "C-HOME", kind="LOCATION", name="Warehouse")
+    home = make_container(inv, "CH0M", kind="LOCATION", name="Warehouse")
     raw = create_enroll_code("Unit 1", "test:invadmin", station_code="UNIT", home_container=home)
     db.session.commit()
     with client.session_transaction() as sess:
@@ -657,7 +687,7 @@ def test_unit_station_page_stops_when_the_device_has_no_home(client, inv):
     from app.models import InvDevice
     from app.inventory.devices import create_enroll_code
     _event()
-    home = make_container(inv, "C-HOME", kind="LOCATION", name="Warehouse")
+    home = make_container(inv, "CH0M", kind="LOCATION", name="Warehouse")
     raw = create_enroll_code("Unit 2", "test:invadmin", station_code="UNIT", home_container=home)
     db.session.commit()
     with client.session_transaction() as sess:

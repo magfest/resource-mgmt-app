@@ -52,15 +52,15 @@ def test_a_rejected_line_shows_only_while_something_is_allocated(alloc):
     line = supply_line(alloc, alloc.alpha, 2, line_status="REJECTED")
     sel = find_selection("item", alloc.tv.id, alloc.event.id)
     assert demand_lines(alloc.event.id, sel) == []
-    make_allocation(make_asset(alloc.tv, "U-0001"), line)
+    make_allocation(make_asset(alloc.tv, "A001"), line)
     assert demand_lines(alloc.event.id, sel)[0].warnings == ["Line changed: rejected"]
 
 
 def test_draft_and_archived_lines_with_allocations_warn(alloc):
     draft = supply_line(alloc, alloc.alpha, 2, status="DRAFT")
     archived = supply_line(alloc, alloc.beta, 2)
-    make_allocation(make_asset(alloc.tv, "U-0001"), draft)
-    make_allocation(make_asset(alloc.tv, "U-0002"), archived)
+    make_allocation(make_asset(alloc.tv, "A001"), draft)
+    make_allocation(make_asset(alloc.tv, "A002"), archived)
     db.session.get(WorkItem, archived.work_item_id).is_archived = True
     db.session.flush()
     rows = demand_lines(alloc.event.id, find_selection("item", alloc.tv.id, alloc.event.id))
@@ -71,7 +71,7 @@ def test_draft_and_archived_lines_with_allocations_warn(alloc):
 
 def test_an_archived_portfolio_archives_its_lines(alloc):
     line = supply_line(alloc, alloc.alpha, 2)
-    make_allocation(make_asset(alloc.tv, "U-0001"), line)
+    make_allocation(make_asset(alloc.tv, "A001"), line)
     item = db.session.get(WorkItem, line.work_item_id)
     db.session.get(WorkPortfolio, item.portfolio_id).is_archived = True
     db.session.flush()
@@ -80,7 +80,7 @@ def test_an_archived_portfolio_archives_its_lines(alloc):
 
 def test_a_cut_line_warns_and_keeps_its_allocations(alloc):
     line = supply_line(alloc, alloc.alpha, 4, approved=2)
-    for label in ("U-0001", "U-0002", "U-0003"):
+    for label in ("A001", "A002", "A003"):
         make_allocation(make_asset(alloc.tv, label), line)
     line.supply_detail.quantity_requested = 2
     db.session.commit()
@@ -93,8 +93,8 @@ def test_over_approved_warns_only_when_an_approval_exists(alloc):
     approved = supply_line(alloc, alloc.alpha, 4, approved=2)
     unreviewed = supply_line(alloc, alloc.beta, 4)
     for i in range(1, 4):
-        make_allocation(make_asset(alloc.tv, f"U-000{i}"), approved)
-        make_allocation(make_asset(alloc.tv, f"U-001{i}"), unreviewed)
+        make_allocation(make_asset(alloc.tv, f"A{i:03d}"), approved)
+        make_allocation(make_asset(alloc.tv, f"A1{i:02d}"), unreviewed)
     rows = demand_lines(alloc.event.id, find_selection("item", alloc.tv.id, alloc.event.id))
     assert [(r.department_name, r.approved, r.warnings, r.left) for r in rows] == [
         ("Alpha Team", 2, ["Over the approved 2"], 1),
@@ -103,7 +103,7 @@ def test_over_approved_warns_only_when_an_approval_exists(alloc):
 
 def test_a_deleted_line_shows_as_removed_and_still_counts(alloc):
     line = techops_line(alloc, alloc.alpha)
-    make_allocation(make_asset(alloc.printer, "U-0001"), line, words="front desk")
+    make_allocation(make_asset(alloc.printer, "A001"), line, words="front desk")
     db.session.commit()
     db.session.delete(line)
     db.session.commit()
@@ -117,7 +117,7 @@ def test_a_deleted_line_shows_as_removed_and_still_counts(alloc):
 def test_full_lines_sort_last(alloc):
     alpha = supply_line(alloc, alloc.alpha, 1)
     supply_line(alloc, alloc.beta, 2)
-    make_allocation(make_asset(alloc.tv, "U-0001"), alpha)
+    make_allocation(make_asset(alloc.tv, "A001"), alpha)
     rows = demand_lines(alloc.event.id, find_selection("item", alloc.tv.id, alloc.event.id))
     assert [(r.department_name, r.is_full) for r in rows] == [
         ("Beta Team", False), ("Alpha Team", True)]
@@ -125,11 +125,11 @@ def test_full_lines_sort_last(alloc):
 
 def test_free_counts_in_service_unallocated_assets_of_any_event(alloc):
     elsewhere = supply_line(alloc, alloc.alpha, 1, event=alloc.other_event)
-    make_allocation(make_asset(alloc.tv, "U-0001"), elsewhere)
-    make_asset(alloc.tv, "U-0002", condition="REPAIR")
-    rented = make_asset(alloc.tv, "U-0003")
+    make_allocation(make_asset(alloc.tv, "A001"), elsewhere)
+    make_asset(alloc.tv, "A002", condition="REPAIR")
+    rented = make_asset(alloc.tv, "A003")
     rented.ownership = "RENTED"
-    make_asset(alloc.tv, "U-0004")
+    make_asset(alloc.tv, "A004")
     db.session.flush()
     sel = find_selection("item", alloc.tv.id, alloc.event.id)
     assert shortfall(sel, demand_lines(alloc.event.id, sel)).free == 2
@@ -137,14 +137,14 @@ def test_free_counts_in_service_unallocated_assets_of_any_event(alloc):
 
 def test_assets_list_in_service_or_allocated(alloc):
     elsewhere = supply_line(alloc, alloc.alpha, 1, event=alloc.other_event)
-    held = make_asset(alloc.tv, "U-0003", condition="REPAIR")
+    held = make_asset(alloc.tv, "A003", condition="REPAIR")
     make_allocation(held, elsewhere)
-    make_asset(alloc.tv, "U-0002", condition="LOST")
-    make_asset(alloc.tv, "U-0001")
+    make_asset(alloc.tv, "A002", condition="LOST")
+    make_asset(alloc.tv, "A001")
     sel = find_selection("item", alloc.tv.id, alloc.event.id)
     assert [u.identifiers[0].value for u in selection_assets(sel, False)] == [
-        "U-0001", "U-0003"]
-    assert [u.identifiers[0].value for u in selection_assets(sel, True)] == ["U-0001"]
+        "A001", "A003"]
+    assert [u.identifiers[0].value for u in selection_assets(sel, True)] == ["A001"]
 
 
 def test_events_list_and_default(alloc):
@@ -175,11 +175,11 @@ def test_line_label_joins_department_and_words(alloc):
 
 
 def test_asset_warning(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     assert asset_warning(unit) is None
-    for condition, text in [("REPAIR", "U-0001 is in repair"), ("LOST", "U-0001 is lost"),
-                            ("RETIRED", "U-0001 is retired"),
-                            ("FOUND", "U-0001 is found but not checked")]:
+    for condition, text in [("REPAIR", "A001 is in repair"), ("LOST", "A001 is lost"),
+                            ("RETIRED", "A001 is retired"),
+                            ("FOUND", "A001 is found but not checked")]:
         unit.condition = condition
         assert asset_warning(unit) == text
 
@@ -232,7 +232,7 @@ def test_demand_lines_carry_full_notes(alloc):
 
 def test_a_removed_row_notes_are_its_saved_words(alloc):
     line = techops_line(alloc, alloc.alpha)
-    make_allocation(make_asset(alloc.printer, "U-0001"), line, words="front desk")
+    make_allocation(make_asset(alloc.printer, "A001"), line, words="front desk")
     db.session.commit()
     db.session.delete(line)
     db.session.commit()

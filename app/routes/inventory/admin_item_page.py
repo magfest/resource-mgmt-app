@@ -15,7 +15,6 @@ from app.inventory.item_rights import item_rights
 from app.inventory.ledger import InventoryError
 from app.inventory.picking import no_barcode_items, pick_overview
 from app.inventory.printing import fields_for_item, label_spec, local_stamp, printer_for
-from app.inventory.zpl import can_print_code
 from app.inventory.stock_report import supplies_on_hand
 from app.inventory.unit_fields import active_fields, display_value
 from app.models import (
@@ -289,7 +288,7 @@ def _save_stock_fields(item, back, needs_asset_tag=None, pack_size_raw=None):
     barcode = normalize_code(request.form.get("barcode")) or None
     pack_size, error = (_parse_pack_size(pack_size_raw) if pack_size_raw is not None
                         else (item.pack_size, None))
-    # Print label can assign a barcode while this form sits open; a stale form would erase it.
+    # Another admin can save a barcode while this form sits open; a stale form would erase it.
     if ("barcode_was" in request.form
             and (normalize_code(request.form.get("barcode_was")) or None) != item.barcode):
         error = "This item's barcode changed since this page loaded. Reload and try again."
@@ -336,29 +335,25 @@ def save_item_on_hand(item_id: int):
 @inventory_bp.post("/admin/items/<int:item_id>/label")
 @require_inventory_operator
 def print_item_label(item_id: int):
-    """Show a count-only item's label, giving it the next I- number when it has no barcode.
+    """Show a count-only item's Q label, giving the item a Q code when it has none.
 
     Opened from the Picking page (`picking` holds the event id), it also links the next
-    item on that page's no-barcode list.
+    item on that page's no-Q-label list.
     """
     item = db.session.get(SupplyItem, item_id)
     if item is None or item.is_serialized:
         abort(404)
     event_id = request.form.get("picking", type=int)
     item_url = url_for("inventory.item_page", item_id=item.id, tab="on_hand", picking=event_id)
-    if not item.barcode:
+    if not item.label_code:
         if not is_inventory_admin(get_user_ctx()):
-            flash("Only an inventory admin can give an item a barcode.", "error")
+            flash("Only an inventory admin can give an item a Q code.", "error")
             return redirect(item_url)
         give_item_number(item, get_user_ctx())
         db.session.commit()
-    elif not can_print_code(item.barcode):
-        flash("This item's barcode is too long or holds characters a barcode cannot print.",
-              "error")
-        return redirect(item_url)
     next_url, next_label = _next_from_picking(item, event_id)
-    return _batch_page([label_spec(item.barcode, fields_for_item(item), None)], 300,
-                       sheets=False, back_url=item_url, next_url=next_url,
+    return _batch_page([label_spec(INV_JOB_ITEM, item.label_code, fields_for_item(item))], 300,
+                       back_url=item_url, next_url=next_url,
                        next_label=next_label, printer_name=_item_printer_name())
 
 

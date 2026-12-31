@@ -1,61 +1,60 @@
-"""ZPL for FestOps labels on 4 in x 2 in or 2 in x 3 in stock, or four to a 4 in x 6 in sheet.
+"""ZPL for FestOps labels on 4 in x 2 in or 2 in x 1 in stock, and for sign-in cards.
 
-Every label reads 2 in tall; the stock sets its reading width. A 4x2 label is 4 in
-across the printhead and prints upright. A 2x3 label is 2 in across and 3 in long;
-rotation R turns it to read 3 in wide, so its top sits at the highest X. Layout is in
-inches, converted to dots per printer: GX430t is 300 dpi, the GX420 series 203 dpi.
-A 4x6 sheet is spare shipping stock; it repeats the 2x3 label in a 2 by 2 grid,
-each copy placed with ^LH, and the volunteer cuts it into four.
+Inventory labels print upright: text on the left, a QR code on the right with its
+code in large type under it. The QR is a ^GFA bitmap from app.inventory.qr_zpl.
+Sign-in cards keep a Code 128 barcode and print on 4x2 stock or older 2x3 rolls,
+where rotation R turns the card to read 3 in wide. GX430t is 300 dpi, GX420 203.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from datetime import date
+
+from app.inventory.qr_zpl import module_dots, qr_graphic
 
 SUPPORTED_DPI = (203, 300)
 # Sizes are (across the printhead, along the feed), as a printer record stores them.
 LABEL_SIZE = (2.0, 3.0)
 WIDE_SIZE = (4.0, 2.0)
+SMALL_SIZE = (2.0, 1.0)
 SHEET_SIZE = (4.0, 6.0)
-SUPPORTED_SIZES = {LABEL_SIZE, WIDE_SIZE, SHEET_SIZE}
-# A sheet would print four copies of one sign-in credential.
+# Sizes a new printer may have. 2x3 rolls still print sign-in cards on a printer
+# that already has them; the 4x6 sheet holds pick labels only.
+SUPPORTED_SIZES = {WIDE_SIZE, SMALL_SIZE, SHEET_SIZE}
+INVENTORY_SIZES = {WIDE_SIZE, SMALL_SIZE}
 CARD_SIZES = {LABEL_SIZE, WIDE_SIZE}
 
-# Narrow bar width in dots, about 0.01 in at each resolution.
+KIND_ASSET = "asset"
+KIND_ITEM = "item"
+KIND_CONTAINER = "container"
+KIND_PLACE = "place"
+KIND_BLANK = "blank"
+# These carry rows or a caption that a 2x1 label has no room for.
+WIDE_ONLY_KINDS = {KIND_ASSET, KIND_CONTAINER, KIND_PLACE}
+NOT_INVENTORY_STOCK = "Inventory labels print on 4x2 or 2x1 stock."
+NEEDS_WIDE = "Asset, container and place labels print on 4x2 stock."
+
+# Narrow bar width in dots for a sign-in card's Code 128, about 0.01 in at each resolution.
 _MODULE_DOTS = {203: 2, 300: 3}
-# Code 128 in subset B takes 11 modules a character plus 35 for start, check,
-# stop and the final bar. Twenty characters at 3 dots a module is 765 dots; with
-# a 10-module quiet zone each side that fits the 840 printable dots of a 2x3
-# label at 300 dpi. At 203 dpi, 2-dot modules need 550 of 569. A 4x2 label has
-# more room and uses the same modules.
+# A card's credential is Code 128; twenty characters fit a 2x3 card at either dpi.
 MAX_CODE_LENGTH = 20
-_QUIET_MODULES = 10
-
-# Character budgets are for the 2.8 in printable length of a 2x3 label; a wider label
-# scales them by its own length. A row value past its budget prints smaller.
-ROW_FULL_CHARS = 22
-_NUMBER_FULL_CHARS = 14
-_TITLE_FULL_CHARS = 14
-_FOOTER_FULL_CHARS = 40
 _MAX_FIELD_CHARS = 64
-# Font 0 width per character over height, measured from a GX430t print of mixed-case
-# and capital text. Only the last line uses it; rows keep their older, wider budget.
-_LAST_LINE_WIDTH_RATIO = 0.5
+# Font 0 width per character over height. 0.5 was measured on a GX430t for mixed
+# text; capitals and digits run wider, so code and name fitting uses 0.6.
+_CHAR_RATIO = 0.6
 
-# Layout in inches, measured from the top of the label as it is read.
+# QR module size in inches: 16 dots at 300 dpi on 4x2 stock, 8 on 2x1.
+_WIDE_MODULE_IN = 16 / 300
+_SMALL_MODULE_IN = 8 / 300
+# A QR symbol needs 4 modules clear on every side to scan.
+_QUIET_MODULES = 4
+
+# Sign-in card layout in inches, measured from the top of the card as it is read.
 _LABEL_HEIGHT = 2.0
 _BASE_SPAN = 3.0 - 2 * 0.1
 _MARGIN = 0.1
 _BAR_H = 0.33
-_NUMBER_H = 0.2
-_TITLE_H = 0.22
-_ROW_H = 0.15
-_ROW_PITCH = 0.2
-_FOOTER_H = 0.12
-_RULE_H = 0.02
 _GAP = 0.05
-# Sign-in card bands. The name is the largest type on the card.
 _CARD_CAPTION_H = 0.15
 _CARD_NAME_H = 0.4
 _CARD_NAME_FULL_CHARS = 12
@@ -64,16 +63,14 @@ CARD_CAPTION = "FestOps inventory sign-in"
 
 @dataclass(frozen=True)
 class LabelSpec:
+    """What one inventory label shows. `kind` picks the layout."""
     code: str
-    rows: tuple[tuple[str, str], ...]
-    footer: str | None
+    kind: str = KIND_BLANK
     title: str | None = None
-    # Printed headerless after the rows and never dropped: the spec text at the
-    # left, the date right-justified. The date is never cut.
-    last_line: str | None = None
-    last_date: str | None = None
-    # An item label has no rows, so its name may wrap onto more lines at full size.
-    title_lines: int = 1
+    rows: tuple[tuple[str, str], ...] = ()
+    footer: str | None = None
+    caption: str | None = None
+    count_by: str | None = None
 
 
 def _dots(inches: float, dpi: int) -> int:
@@ -169,9 +166,18 @@ def _barcode_data(code: str) -> str:
 
 
 def can_print_code(code: str) -> bool:
-    """Return whether the barcode can encode this code exactly."""
+    """Return whether a label's QR and text can carry this code exactly."""
     try:
-        _barcode_data(code)
+        _label_data(code)
+    except ValueError:
+        return False
+    return True
+
+
+def can_print_tag(tag: str) -> bool:
+    """Return whether an asset tag prints unchanged in a label row: 20 printable ASCII characters at most."""
+    try:
+        _barcode_data(tag)
     except ValueError:
         return False
     return True
@@ -184,118 +190,193 @@ def _fitted(height: int, text: str, full_chars: int) -> int:
     return max(1, height * full_chars // len(text))
 
 
-def _fit_rows(rows, keep: int):
-    """Trim rows to `keep`. Serial and Printed stay; Model and Item go first, then Vendor tag.
+def _qr_fits(code: str) -> bool:
+    try:
+        qr_graphic(code, 1)
+    except ValueError:
+        return False
+    return True
 
-    Other rows go from the end. A scanned serial and the print date identify the unit.
-    Type is the pre-rename name of Item, kept so queued jobs drop the same row first.
-    Printed appears only on jobs stored before labels carried a spec line.
+
+def _label_data(code: str) -> str:
+    """Return the code for a label's QR, refusing one the QR or the text would change."""
+    try:
+        _barcode_data(code)
+    except ValueError:
+        raise ValueError(f"A label cannot print code {code!r}.") from None
+    if not _qr_fits(code):
+        raise ValueError(f"Label code {code!r} is too long for the label's QR code.")
+    return code
+
+
+def _fit(height: int, width: int, text: str, lines: int = 1) -> int:
+    """Return the largest font height up to `height` that keeps `text` inside `lines` lines."""
+    if not text:
+        return height
+    return max(1, min(height, int(width * lines / (len(text) * _CHAR_RATIO))))
+
+
+@dataclass(frozen=True)
+class _Upright:
+    """An inventory label as printed: `width` by `height` dots, QR block on the right."""
+    dpi: int
+    width: int
+    height: int
+    module: int
+
+    @property
+    def quiet(self) -> int:
+        return _QUIET_MODULES * self.module
+
+    @property
+    def qr_size(self) -> int:
+        return 21 * self.module
+
+    @property
+    def qr_left(self) -> int:
+        return self.width - self.quiet - self.qr_size
+
+    @property
+    def text_left(self) -> int:
+        return _dots(0.1 if self.width > 700 else 0.06, self.dpi)
+
+    @property
+    def text_width(self) -> int:
+        """Room for text: from the left margin to the QR's quiet zone."""
+        return self.qr_left - self.quiet - self.text_left
+
+    def text(self, top: int, height: int, value: str, lines: int = 1,
+             justify: str = "L", left: int | None = None, width: int | None = None) -> str:
+        left = self.text_left if left is None else left
+        width = self.text_width if width is None else width
+        value = _field(value)
+        h = _fit(height, width, value, lines)
+        return f"^FO{left},{top}^A0N,{h},{h}^FB{width},{lines},0,{justify}^FD{value}^FS"
+
+    def qr(self, code: str) -> list[str]:
+        """The QR with its code under it in the largest type that fits."""
+        graphic, size = qr_graphic(code, self.module)
+        block = size + 2 * self.quiet
+        code_top = 2 * self.quiet + size
+        room = self.height - code_top - _dots(0.03, self.dpi)
+        return [f"^FO{self.qr_left},{self.quiet}{graphic}^FS",
+                self.text(code_top, room, code, justify="C", left=self.qr_left - self.quiet,
+                          width=block)]
+
+
+def _upright(dpi: int, size: tuple[float, float]) -> _Upright:
+    inches = _WIDE_MODULE_IN if size == WIDE_SIZE else _SMALL_MODULE_IN
+    return _Upright(dpi, _dots(size[0], dpi), _dots(size[1], dpi), module_dots(dpi, inches))
+
+
+def _fit_rows(rows, keep: int):
+    """Trim rows to `keep`. Model goes first, then rows from older jobs, then any but Serial.
+
+    Item, Type and Details come from jobs queued before the current asset layout.
     """
     rows = list(rows)
-    for label in ("Model", "Item", "Type", "Vendor tag"):
+    for label in ("Model", "Item", "Type", "Details", "Vendor tag"):
         if len(rows) <= keep:
-            break
-        for row in rows:
-            if row[0] == label:
-                rows.remove(row)
-                break
-    index = len(rows) - 1
-    while len(rows) > keep and index >= 0:
-        if rows[index][0] in ("Serial", "Printed"):
-            index -= 1
-        else:
-            del rows[index]
-            index -= 1
-    return rows
+            return rows
+        rows = [row for row in rows if row[0] != label]
+    kept = [row for row in rows if row[0] == "Serial"]
+    others = [row for row in rows if row[0] != "Serial"][:max(0, keep - len(kept))]
+    return [row for row in rows if row in kept or row in others][:keep]
 
 
-def _fit_last_line(text: str, room: int, height: int, floor: int) -> tuple[str, int]:
-    """Shrink text from `height` to fit `room` dots; below `floor`, cut it instead."""
-    fitted = int(room / (len(text) * _LAST_LINE_WIDTH_RATIO)) if text else height
-    if fitted >= floor:
-        return text, min(height, fitted)
-    return text[:int(room / (floor * _LAST_LINE_WIDTH_RATIO))], floor
+def _asset_fields(spec: LabelSpec, lay: _Upright) -> list[str]:
+    """Layout A: the name, then the asset tag, serial and model, then the footer."""
+    dpi = lay.dpi
+    fields = []
+    top = _dots(0.1, dpi)
+    if spec.title:
+        fields.append(lay.text(top, _dots(0.3, dpi), spec.title))
+    row_h, pitch = _dots(0.18, dpi), _dots(0.27, dpi)
+    row_top = _dots(0.5, dpi)
+    footer_h = _dots(0.13, dpi)
+    footer_top = lay.height - _dots(0.1, dpi) - footer_h
+    fits = max(0, (footer_top - _dots(0.05, dpi) - row_top - row_h) // pitch + 1)
+    for index, (label, value) in enumerate(_fit_rows(spec.rows, fits)):
+        top = row_top + index * pitch
+        label, value = _field(label), _field(value)
+        label_w = int(len(label) * _CHAR_RATIO * row_h * 0.8) + _dots(0.08, dpi)
+        fields.append(lay.text(top, int(row_h * 0.8), label, width=label_w))
+        fields.append(lay.text(top, row_h, value, justify="R",
+                               left=lay.text_left + label_w, width=lay.text_width - label_w))
+    if spec.footer:
+        fields.append(lay.text(footer_top, footer_h, spec.footer))
+    return fields
 
 
-def render_label(spec: LabelSpec, dpi: int, width_in: float = 2.0,
-                 height_in: float = 3.0) -> str:
-    layout = _layout(dpi, width_in, height_in, SUPPORTED_SIZES)
+def _item_fields(spec: LabelSpec, lay: _Upright) -> list[str]:
+    """The name in up to 3 lines on 4x2 or 2 on 2x1, then COUNT BY and the unit."""
+    dpi = lay.dpi
+    wide = lay.width > 700
+    lines = 3 if wide else 2
+    line_h = _dots(0.28 if wide else 0.16, dpi)
+    top = _dots(0.1 if wide else 0.08, dpi)
+    fields = []
+    if spec.title:
+        fields.append(lay.text(top, line_h, spec.title, lines=lines))
+    if spec.count_by:
+        count_top = top + lines * line_h + _dots(0.1 if wide else 0.06, dpi)
+        fields.append(lay.text(count_top, _dots(0.22 if wide else 0.14, dpi),
+                               f"COUNT BY: {spec.count_by}"))
+    return fields
+
+
+def _container_fields(spec: LabelSpec, lay: _Upright) -> list[str]:
+    """The kind as a caption (TOTE, BIN), then the name in up to 2 lines."""
+    dpi = lay.dpi
+    fields = []
+    if spec.caption:
+        fields.append(lay.text(_dots(0.15, dpi), _dots(0.4, dpi), spec.caption.upper()))
+    if spec.title:
+        fields.append(lay.text(_dots(0.7, dpi), _dots(0.3, dpi), spec.title, lines=2))
+    return fields
+
+
+def _place_fields(spec: LabelSpec, lay: _Upright) -> list[str]:
+    if not spec.title:
+        return []
+    return [lay.text(_dots(0.15, lay.dpi), _dots(0.4, lay.dpi), spec.title, lines=3)]
+
+
+def _blank_fields(spec: LabelSpec, lay: _Upright) -> list[str]:
+    """An unbound label names what its prefix is for, such as Containers."""
+    if not spec.title:
+        return []
+    wide = lay.width > 700
+    return [lay.text(_dots(0.15 if wide else 0.08, lay.dpi),
+                     _dots(0.35 if wide else 0.2, lay.dpi), spec.title)]
+
+
+_KIND_FIELDS = {KIND_ASSET: _asset_fields, KIND_ITEM: _item_fields,
+                KIND_CONTAINER: _container_fields, KIND_PLACE: _place_fields,
+                KIND_BLANK: _blank_fields}
+
+
+def render_label(spec: LabelSpec, dpi: int, width_in: float = 4.0,
+                 height_in: float = 2.0) -> str:
+    """Render one inventory label for a printer's stock.
+
+    Raises:
+        ValueError: The dpi, the stock or the code cannot print this label.
+    """
+    if dpi not in SUPPORTED_DPI:
+        raise ValueError(f"Unsupported dpi {dpi}; expected one of {SUPPORTED_DPI}")
     size = (float(width_in), float(height_in))
-    fields = _label_fields(spec, layout)
-    lines = ["^XA", "^CI28", f"^PW{_dots(size[0], dpi)}", f"^LL{_dots(size[1], dpi)}"]
-    if size == SHEET_SIZE:
-        across, along = _dots(LABEL_SIZE[0], dpi), _dots(LABEL_SIZE[1], dpi)
-        homes = [(0, 0), (across, 0), (0, along), (across, along)]
-    else:
-        homes = [(0, 0)]
-    for x, y in homes:
-        lines.append(f"^LH{x},{y}")
-        lines.extend(fields)
+    if size not in INVENTORY_SIZES:
+        raise ValueError(NOT_INVENTORY_STOCK)
+    if size == SMALL_SIZE and spec.kind in WIDE_ONLY_KINDS:
+        raise ValueError(NEEDS_WIDE)
+    code = _label_data(spec.code)
+    lay = _upright(dpi, size)
+    lines = ["^XA", "^CI28", f"^PW{lay.width}", f"^LL{lay.height}", "^LH0,0"]
+    lines.extend(_KIND_FIELDS[spec.kind](spec, lay))
+    lines.extend(lay.qr(code))
     lines.append("^XZ")
     return "\n".join(lines)
-
-
-def _label_fields(spec: LabelSpec, layout: _Layout) -> list[str]:
-    """Return the field commands for one label, relative to its label home."""
-    dpi = layout.dpi
-    code = _barcode_data(spec.code)
-    span = layout.span
-    lines = [layout.barcode(code)]
-
-    number_top = _MARGIN + _BAR_H + _GAP
-    number = _field(code)
-    number_h = _fitted(_dots(_NUMBER_H, dpi), number, layout.full(_NUMBER_FULL_CHARS))
-    lines.append(layout.text(number_top, _NUMBER_H, number_h, number))
-
-    row_h = _dots(_ROW_H, dpi)
-    row_top = number_top + _NUMBER_H + _GAP
-    if spec.title:
-        title = _field(spec.title)
-        count = max(1, spec.title_lines)
-        band = _TITLE_H * count
-        title_h = _fitted(_dots(_TITLE_H, dpi), title,
-                          layout.full(_TITLE_FULL_CHARS) * count)
-        lines.append(layout.text(row_top, band, title_h, title, lines=count))
-        row_top += band + _GAP
-
-    # A row must end above the footer rule, or above the bottom margin with no
-    # footer. Only a titled label is trimmed; an untitled one keeps its output.
-    rows = spec.rows
-    if spec.title:
-        limit = _LABEL_HEIGHT - _MARGIN
-        if spec.footer:
-            limit -= _FOOTER_H + _GAP + _RULE_H + _GAP
-        fits = int((limit - row_top - _ROW_H) / _ROW_PITCH + 1e-9) + 1
-        if spec.last_line or spec.last_date:
-            fits -= 1
-        rows = _fit_rows(rows, max(0, fits))
-    for index, (label, value) in enumerate(rows):
-        top = row_top + index * _ROW_PITCH
-        value = _field(value)
-        value_h = _fitted(row_h, value, layout.full(ROW_FULL_CHARS))
-        lines.append(f"{layout.at(top, _ROW_H)}^A0{layout.rot},{row_h},{row_h}"
-                     f"^FD{_field(label)}^FS")
-        lines.append(layout.text(top, _ROW_H, value_h, value, justify="R"))
-    if spec.last_line or spec.last_date:
-        top = row_top + len(rows) * _ROW_PITCH
-        room = span
-        if spec.last_date:
-            date = _field(spec.last_date)
-            lines.append(layout.text(top, _ROW_H, row_h, date, justify="R"))
-            room -= math.ceil(len(date) * _LAST_LINE_WIDTH_RATIO * row_h) + _dots(_GAP, dpi)
-        if spec.last_line:
-            text, text_h = _fit_last_line(_field(spec.last_line), room, row_h,
-                                          _dots(_FOOTER_H, dpi))
-            lines.append(layout.text(top, _ROW_H, text_h, text, justify="L", width=room))
-
-    if spec.footer:
-        footer_top = _LABEL_HEIGHT - _MARGIN - _FOOTER_H
-        rule_top = footer_top - _GAP - _RULE_H
-        footer = _field(spec.footer)
-        footer_h = _fitted(_dots(_FOOTER_H, dpi), footer, layout.full(_FOOTER_FULL_CHARS))
-        lines.append(f"{layout.at(rule_top, _RULE_H)}{layout.rule(_dots(_RULE_H, dpi))}^FS")
-        lines.append(layout.text(footer_top, _FOOTER_H, footer_h, footer))
-    return lines
 
 
 def render_card(name: str, code: str, printed: date, dpi: int, width_in: float = 2.0,
@@ -326,6 +407,6 @@ def render_card(name: str, code: str, printed: date, dpi: int, width_in: float =
     return "\n".join(lines)
 
 
-def render_batch(specs: list[LabelSpec], dpi: int, width_in: float = 2.0,
-                 height_in: float = 3.0) -> str:
+def render_batch(specs: list[LabelSpec], dpi: int, width_in: float = 4.0,
+                 height_in: float = 2.0) -> str:
     return "\n".join(render_label(spec, dpi, width_in, height_in) for spec in specs)

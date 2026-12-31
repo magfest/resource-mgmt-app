@@ -17,7 +17,6 @@
     // destination was deactivated, and the page must drop the dead code or every scan fails.
     destinationAgain: "Scan where it's going again."
   };
-  var CONTAINER_CODE = /^\s*C-?\d+\s*$/i;
 
   // Runs steps one at a time in call order, so a tap during a scan waits for it.
   function createGate() {
@@ -299,9 +298,15 @@
       });
   }
 
+  // A C or P label; the page carries the server's shape rule and the active letters.
+  function isContainerCode(code) {
+    var c = S.labelCode(code, cfg.labelAlphabet, Number(cfg.labelLength));
+    return c !== null && (cfg.containerPrefixes || '').indexOf(c.charAt(0)) !== -1;
+  }
+
   // A barcode names an item to move; a container label has no meaning at this step.
   function scanItem(code) {
-    if (CONTAINER_CODE.test(code)) { fail(MESSAGES.tapItem); return Promise.resolve({ok: false}); }
+    if (isContainerCode(code)) { fail(MESSAGES.tapItem); return Promise.resolve({ok: false}); }
     return S.read(cfg.findUrl, {code: code}).then(function (answer) {
       if (answer.need_name || answer.fatal) { return {ok: false}; }
       if (!answer.ok) { fail(answer.message); return {ok: false}; }

@@ -15,6 +15,7 @@ from app.inventory.allocation import allocate_picked, current_allocation, line_l
 from app.inventory.cards import default_event
 from app.inventory.checks import unit_code, unit_phrase
 from app.inventory.codes import normalize_code
+from app.inventory import labels
 from app.inventory.demand import asset_warning
 from app.inventory.last_check import latest_check_rows
 from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
@@ -38,7 +39,7 @@ SCAN_ORDER_OR_TOTE = "Scan an order or tote first."
 SCAN_ASSET_TAG = "Scan the asset tag."
 LEADS_RESERVE = "Ask a lead to reserve these first."
 UNKNOWN_SCAN = "Not an order, tote, item or asset tag."
-MAKER_BARCODE = "That's the maker's barcode. Scan the I- label."
+MAKER_BARCODE = "That's the maker's barcode. Scan the Q label."
 TWO_ITEMS = "Two items share that barcode. Ask a Supply admin."
 TOTE_RACE = "Someone added that tote just now. Scan it again."
 # Counts over 5 open the pad empty, so the picker types what they counted; small counts keep
@@ -128,9 +129,12 @@ def _not_on() -> InventoryError:
 
 
 def _looks_like_upc(code: str | None) -> bool:
-    """True for a bare UPC, EAN or GTIN: 8, 12, 13 or 14 digits."""
+    """True for a bare UPC, EAN or GTIN, with or without its check digit: 7, 8 or 11 to 14 digits.
+
+    A CT60 drops the check digit, so a UPC-A arrives as 11 digits and an EAN-8 as 7.
+    """
     code = (code or "").strip()
-    return code.isdigit() and len(code) in (8, 12, 13, 14)
+    return code.isdigit() and len(code) in (7, 8, 11, 12, 13, 14)
 
 
 def _still_open(pick: InvPick) -> bool:
@@ -426,18 +430,34 @@ def _scan(code: str | None, pick_code: str | None, tote_code: str | None,
         return _opened(opened, pick_code, tote_code)
     pick = _find_pick(pick_code)
     resolution = resolve(code)
+    answer = _resolved(resolution, code, pick, tote_code, actor)
+    note = labels.relabel_note(resolution)
+    if note:
+        answer["message"] = f"{answer['message']} {note}"
+    return answer
+
+
+def _resolved(resolution, code: str | None, pick: InvPick | None, tote_code: str | None,
+              actor: Actor) -> dict:
     if resolution.kind == KIND_CONTAINER:
         return _tote_scan(resolution.container, pick, actor)
     if resolution.kind == KIND_UNIT:
         return _unit_scan(resolution.unit, pick, tote_code, actor)
     if resolution.kind == KIND_ITEM:
-        return _item_scan(resolution.item, pick, tote_code)
+        item = resolution.item
+        # The resolver reaches an item by its Q code or by its maker barcode; only the
+        # Q label is picked, so a box's barcode never stands in for a counted line.
+        if not item.is_serialized and resolution.code != item.label_code:
+            raise InventoryError(MAKER_BARCODE)
+        return _item_scan(item, pick, tote_code)
     if resolution.kind == KIND_AMBIGUOUS:
         if all(isinstance(c, InvUnit) for c in resolution.candidates):
             raise InventoryError(TWO_ASSETS)
         raise InventoryError(TWO_ITEMS)
     if resolution.kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)
+    if resolution.refusal:
+        raise InventoryError(resolution.refusal)
     if _looks_like_upc(code):
         raise InventoryError(MAKER_BARCODE)
     raise InventoryError(UNKNOWN_SCAN)

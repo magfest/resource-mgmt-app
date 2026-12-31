@@ -20,7 +20,7 @@ from app.inventory.codes import normalize_code
 from app.inventory.describe import unit_tag
 from app.inventory.last_check import latest_check_rows
 from app.inventory.ledger import (
-    NUMBER_KINDS, Actor, InventoryError, move_unit, set_condition,
+    ASSET_NUMBER_KINDS, Actor, InventoryError, move_unit, set_condition,
 )
 from app.inventory.printing import local_stamp, unit_number
 from app.inventory.receive import MAX_SERIAL, container_for_code
@@ -221,7 +221,7 @@ def _units_with_serial(normalized: str, exclude: InvUnit | None = None) -> list[
 
 def _is_a_number(normalized: str) -> bool:
     return (db.session.query(InvUnitIdentifier.id)
-            .filter(InvUnitIdentifier.kind.in_(NUMBER_KINDS),
+            .filter(InvUnitIdentifier.kind.in_(ASSET_NUMBER_KINDS),
                     InvUnitIdentifier.normalized_value == normalized,
                     InvUnitIdentifier.retired_at.is_(None)).first() is not None)
 
@@ -233,7 +233,7 @@ def _require_serial_shape(raw: str, normalized: str) -> None:
     """
     if is_card_code(normalized):
         raise InventoryError(SIGN_IN_CARD)
-    if labels.parse(normalized) is not None or _is_a_number(normalized):
+    if labels.is_label(normalized) or _is_a_number(normalized):
         raise InventoryError(f"{raw} is an asset number, not a serial number. Scan the SERIAL.")
     if resolve(raw).kind == KIND_ITEM:
         raise InventoryError("That is the item barcode. Scan the serial number (S/N).")

@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app import db
 from app.inventory.checks import finish_check, open_check_for, put_away, unit_code
-from app.inventory.labels import PREFIX_UNIT, allocate
+from app.inventory.labels import PREFIX_ASSET, issue
 from app.inventory.ledger import (
     NUMBER_KINDS, Actor, InventoryError, add_identifier, move_unit, savepoint,
 )
@@ -24,21 +24,20 @@ from app.models import (
     InvCheck, InvContainer, InvGearKind, InvUnit, InvUnitIdentifier, InvUnitValue, SupplyItem,
 )
 from app.models.constants import (
-    INV_CHECK_FAILED, INV_CHECK_PASSED, INV_CONDITION_RETIRED, INV_IDENT_FESTOPS_LABEL,
+    INV_CHECK_FAILED, INV_CHECK_PASSED, INV_CODE_ENTITY_UNIT, INV_CONDITION_RETIRED,
+    INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG,
     INV_JOB_FAILED, INV_OWNERSHIP_OWNED,
 )
 
 NOT_THE_LAST = "Scan the asset again, then where it's going."
 RETIRED_NOT_PLACED = "A retired asset is not placed."
-TAG_REQUIRED = "Put an asset tag on it and scan the tag."
 
 
 def digit_candidates(digits: str, limit: int = 10) -> list[InvUnit]:
-    """Live, unnumbered units whose name ends in the typed number.
+    """Live units with no A code whose name ends in the typed number.
 
     Matches the last digit run of the name as an integer, so "3" finds TV-X-003
-    and not TV-X-013. A unit holding any number, a U- label included, is found
-    by scanning that label instead.
+    and not TV-X-013. A unit with an A code is found by scanning that label.
     """
     digits = (digits or "").strip()
     if not digits.isascii() or not digits.isdigit():
@@ -71,32 +70,45 @@ def digit_candidates(digits: str, limit: int = 10) -> list[InvUnit]:
 
 
 def number_refusal(unit: InvUnit) -> str | None:
-    """Why this unit cannot get a new U- number, or None when it can."""
+    """Why this unit cannot get a new A code, or None when it can.
+
+    A MAGFest tag does not count: the A code sits beside it.
+    """
     if unit.condition == INV_CONDITION_RETIRED:
         return "A retired asset cannot be given a number."
     if unit.ownership != INV_OWNERSHIP_OWNED:
-        return "A rented asset cannot be given a U- number."
+        return "A rented asset gets no number yet."
     # Queried, not read from unit.identifiers, which may be loaded and stale.
     if (db.session.query(InvUnitIdentifier.id)
             .filter(InvUnitIdentifier.unit_id == unit.id,
                     InvUnitIdentifier.kind.in_(NUMBER_KINDS),
                     InvUnitIdentifier.retired_at.is_(None)).first()):
         return "This asset already has a number."
-    # A U- number stands in for a tag, so a type that needs a tag never gets one.
-    if unit.item.needs_asset_tag:
-        return TAG_REQUIRED
     return None
 
 
+def tag_required(unit: InvUnit) -> bool:
+    """True when the unit's type needs a MAGFest tag and the unit holds none."""
+    if not unit.item.needs_asset_tag:
+        return False
+    return (db.session.query(InvUnitIdentifier.id)
+            .filter(InvUnitIdentifier.unit_id == unit.id,
+                    InvUnitIdentifier.kind == INV_IDENT_MAGFEST_TAG,
+                    InvUnitIdentifier.retired_at.is_(None)).first()) is None
+
+
 def give_unit_number(unit: InvUnit) -> str:
-    """Add a new U- label to a unit with no number and return its code."""
+    """Issue a new A code for a unit with none, store it as its number, and return it.
+
+    A second click reaches add_identifier or the registry's one-ACTIVE-row index and
+    is refused there; replace_number would swap the number instead.
+    """
     refusal = number_refusal(unit)
     if refusal:
         raise InventoryError(refusal)
-    code = allocate(PREFIX_UNIT, 1)[0]
-    # allocate holds the sequence lock, so a second click reaches add_identifier after
-    # the first commits and is refused there; replace_number would swap the number.
-    add_identifier(unit, INV_IDENT_FESTOPS_LABEL, code)
+    with savepoint():
+        code = issue(PREFIX_ASSET, INV_CODE_ENTITY_UNIT, unit.id)
+        add_identifier(unit, INV_IDENT_FESTOPS_LABEL, code)
     return code
 
 
@@ -177,4 +189,4 @@ def unit_card(unit: InvUnit) -> dict:
     code = unit_code(unit)
     return {"unit_id": unit.id, "name": unit.name or code, "type": unit.item.item_name,
             "spec": spec_line(unit), "code": code,
-            "asset_tag_required": bool(unit.item.needs_asset_tag)}
+            "asset_tag_required": tag_required(unit)}

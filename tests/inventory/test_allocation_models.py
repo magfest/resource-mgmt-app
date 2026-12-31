@@ -9,7 +9,7 @@ from tests.inventory.helpers import make_allocation, make_asset, supply_line, te
 
 
 def test_one_asset_cannot_hold_two_allocations(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     make_allocation(unit, supply_line(alloc, alloc.alpha, 2))
     db.session.commit()
     with pytest.raises(IntegrityError):
@@ -19,7 +19,7 @@ def test_one_asset_cannot_hold_two_allocations(alloc):
 
 def test_deleting_a_line_keeps_its_allocation(alloc):
     line = techops_line(alloc, alloc.alpha)
-    row = make_allocation(make_asset(alloc.printer, "U-0002"), line, words="front desk")
+    row = make_allocation(make_asset(alloc.printer, "A002"), line, words="front desk")
     db.session.commit()
     db.session.delete(line)
     db.session.commit()

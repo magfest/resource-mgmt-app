@@ -11,7 +11,7 @@ def test_admin_adds_a_kind_with_a_derived_code(client, inv):
 
 
 def test_a_kind_in_use_can_be_deactivated_and_still_lists(client, inv):
-    make_container(inv, "C-0001")
+    make_container(inv, "C001")
     pallet = inv.kinds["PALLET"]
     login(client, "test:invadmin")
     client.post(f"/inv/admin/kinds/{pallet.id}", data={
@@ -76,3 +76,24 @@ def test_a_kind_created_with_fixed_spot_saves_it(client, inv):
     login(client, "test:invadmin")
     client.post("/inv/admin/kinds", data={"name": "Cage Bay", "is_fixed": "1"})
     assert InvContainerKind.query.filter_by(code="CAGE_BAY").one().is_fixed is True
+
+
+def test_is_fixed_flip_refused_while_kind_in_use(client, inv):
+    make_container(inv, "C001", kind="BIN")
+    make_container(inv, "C002", kind="BIN")
+    bin_ = inv.kinds["BIN"]
+    login(client, "test:invadmin")
+    response = client.post(f"/inv/admin/kinds/{bin_.id}", data={
+        "name": "Bin", "sort_order": "60", "is_active": "1", "is_fixed": "1"},
+        follow_redirects=True)
+    assert "2 containers use this kind. Move them to another kind first." in \
+        response.get_data(as_text=True)
+    assert db.session.get(InvContainerKind, bin_.id).is_fixed is False
+
+
+def test_is_fixed_flips_on_an_unused_kind(client, inv):
+    bin_ = inv.kinds["BIN"]
+    login(client, "test:invadmin")
+    client.post(f"/inv/admin/kinds/{bin_.id}", data={
+        "name": "Bin", "sort_order": "60", "is_active": "1", "is_fixed": "1"})
+    assert db.session.get(InvContainerKind, bin_.id).is_fixed is True

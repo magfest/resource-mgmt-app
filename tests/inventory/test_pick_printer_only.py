@@ -52,15 +52,15 @@ def test_printer_only_code_opens_the_pick(alloc, inv, sheet_route):
 
 def test_printers_stay_on_a_started_printer_only_pick(alloc, inv, sheet_route):
     line = _printer(alloc, alloc.alpha)
-    make_allocation(make_asset(alloc.printer, "U-00001"), line)
+    make_allocation(make_asset(alloc.printer, "A001"), line)
     print_printer_only(alloc.event, alloc.alpha, PICKER, "printers-1")
-    make_container(inv, "C-0050", kind="BIN")
+    make_container(inv, "C01J", kind="BIN")
     pick_scan("TST27-ALPHA-PRINTERS", None, None, PICKER)
-    pick_scan("C-0050", "TST27-ALPHA-PRINTERS", None, PICKER)
+    pick_scan("C01J", "TST27-ALPHA-PRINTERS", None, PICKER)
     main = supply_order(alloc, alloc.alpha, [(inv.pens, 4)])
     assert [ln.words for ln in order_lines(main, None)] == ["Blue Pen"]
     assert _listed(alloc) == [("ALPHA", 1)]
-    answer = pick_scan("U-00001", "TST27-ALPHA-PRINTERS", "C-0050", PICKER)
+    answer = pick_scan("A001", "TST27-ALPHA-PRINTERS", "C01J", PICKER)
     assert answer["order"]["lines"][0]["picked"] == 1
 
 
@@ -120,8 +120,8 @@ def test_department_with_draft_order_is_listed(alloc, inv):
 def test_started_printer_pick_stays_listed(alloc, inv, sheet_route):
     _printer(alloc, alloc.alpha)
     print_printer_only(alloc.event, alloc.alpha, PICKER, "printers-1")
-    make_container(inv, "C-0050", kind="BIN")
+    make_container(inv, "C01J", kind="BIN")
     pick_scan("TST27-ALPHA-PRINTERS", None, None, PICKER)
-    pick_scan("C-0050", "TST27-ALPHA-PRINTERS", None, PICKER)
+    pick_scan("C01J", "TST27-ALPHA-PRINTERS", None, PICKER)
     supply_order(alloc, alloc.alpha, [(inv.pens, 4)], status="SUBMITTED")
     assert _listed(alloc) == [("ALPHA", 1)]

@@ -97,7 +97,7 @@ def _item_card(item: SupplyItem) -> dict:
                  .order_by(InvStock.quantity.desc(), InvStock.id).limit(STOCK_LIMIT).all())
         lines += [f"{s.container.label_code}: {'about ' if s.is_approximate else ''}{s.quantity}"
                   for s in stock]
-    return {"title": item.item_name, "tag": item.barcode or "", "path": "",
+    return {"title": item.item_name, "tag": item.label_code or item.barcode or "", "path": "",
             "lines": lines,
             "history": _history(InvMovement.item_id == item.id, InvMovement.unit_id.is_(None),
                                 InvMovement.subject_container_id.is_(None))}

@@ -23,7 +23,7 @@ def _actions(unit):
 
 def test_allocate_writes_rows_and_events(alloc):
     line = supply_line(alloc, alloc.alpha, 4, notes="one 4K")
-    units = [make_asset(alloc.tv, f"U-000{i}") for i in (1, 2)]
+    units = [make_asset(alloc.tv, f"A{i:03d}") for i in (1, 2)]
     allocate(units, line.id, "test:techopsadmin")
     rows = db.session.query(InvAllocation).order_by(InvAllocation.unit_id).all()
     assert [(r.work_line_id, r.line_label, r.event_cycle_id) for r in rows] == \
@@ -34,13 +34,13 @@ def test_allocate_writes_rows_and_events(alloc):
 
 def test_allocate_returns_the_line_with_the_new_rows(alloc):
     line = supply_line(alloc, alloc.alpha, 4, notes="one 4K")
-    result = allocate([make_asset(alloc.tv, "U-0001")], line.id, "test:invadmin")
+    result = allocate([make_asset(alloc.tv, "A001")], line.id, "test:invadmin")
     assert (result.work_line_id, result.allocated, result.left) == (line.id, 1, 3)
 
 
 def test_over_approved_is_allowed_up_to_requested(alloc):
     line = supply_line(alloc, alloc.alpha, 3, approved=1)
-    units = [make_asset(alloc.tv, f"U-000{i}") for i in (1, 2, 3)]
+    units = [make_asset(alloc.tv, f"A{i:03d}") for i in (1, 2, 3)]
     result = allocate(units, line.id, "test:invadmin")
     assert result.allocated == 3
     assert result.warnings == ["Over the approved 1"]
@@ -48,15 +48,15 @@ def test_over_approved_is_allowed_up_to_requested(alloc):
 
 def test_a_full_line_refuses_the_next_asset(alloc):
     line = supply_line(alloc, alloc.alpha, 1, notes="one 4K")
-    allocate([make_asset(alloc.tv, "U-0001")], line.id, "test:invadmin")
+    allocate([make_asset(alloc.tv, "A001")], line.id, "test:invadmin")
     with pytest.raises(InventoryError, match=re.escape(
             "Alpha Team · one 4K has 0 left, and you picked 1.")):
-        allocate([make_asset(alloc.tv, "U-0002")], line.id, "test:invadmin")
+        allocate([make_asset(alloc.tv, "A002")], line.id, "test:invadmin")
 
 
 def test_a_batch_past_requested_writes_nothing(alloc):
     line = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
-    units = [make_asset(alloc.tv, f"U-000{i}") for i in (1, 2, 3)]
+    units = [make_asset(alloc.tv, f"A{i:03d}") for i in (1, 2, 3)]
     with pytest.raises(InventoryError, match=re.escape(
             "Alpha Team · one 4K has 2 left, and you picked 3.")):
         allocate(units, line.id, "test:invadmin")
@@ -66,8 +66,8 @@ def test_a_batch_past_requested_writes_nothing(alloc):
 
 def test_a_batch_with_one_bad_asset_writes_nothing(alloc):
     line = supply_line(alloc, alloc.alpha, 3)
-    units = [make_asset(alloc.tv, "U-0001"), make_asset(alloc.tv, "U-0002", condition="LOST")]
-    with pytest.raises(InventoryError, match="U-0002 is lost, so it cannot be allocated."):
+    units = [make_asset(alloc.tv, "A001"), make_asset(alloc.tv, "A002", condition="LOST")]
+    with pytest.raises(InventoryError, match="A002 is lost, so it cannot be allocated."):
         allocate(units, line.id, "test:invadmin")
     assert db.session.query(InvAllocation).count() == 0
     assert db.session.query(InvAllocationEvent).count() == 0
@@ -75,39 +75,39 @@ def test_a_batch_with_one_bad_asset_writes_nothing(alloc):
 
 def test_the_same_asset_ticked_twice_counts_once(alloc):
     line = supply_line(alloc, alloc.alpha, 1)
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     assert allocate([unit, unit], line.id, "test:invadmin").allocated == 1
 
 
 def test_a_cut_line_takes_no_more(alloc):
     line = supply_line(alloc, alloc.alpha, 3, notes="one 4K")
-    allocate([make_asset(alloc.tv, f"U-000{i}") for i in (1, 2, 3)], line.id, "test:invadmin")
+    allocate([make_asset(alloc.tv, f"A{i:03d}") for i in (1, 2, 3)], line.id, "test:invadmin")
     line.supply_detail.quantity_requested = 2
     db.session.commit()
     with pytest.raises(InventoryError, match=re.escape(
             "Alpha Team · one 4K has 0 left, and you picked 1.")):
-        allocate([make_asset(alloc.tv, "U-0004")], line.id, "test:invadmin")
+        allocate([make_asset(alloc.tv, "A004")], line.id, "test:invadmin")
     assert db.session.query(InvAllocation).count() == 3
 
 
 def _in_repair(alloc):
-    return [make_asset(alloc.tv, "U-0001", condition="REPAIR")], \
+    return [make_asset(alloc.tv, "A001", condition="REPAIR")], \
         supply_line(alloc, alloc.alpha, 2).id
 
 
 def _found(alloc):
-    return [make_asset(alloc.tv, "U-0001", condition="FOUND")], \
+    return [make_asset(alloc.tv, "A001", condition="FOUND")], \
         supply_line(alloc, alloc.alpha, 2).id
 
 
 def _already_allocated(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     allocate([unit], supply_line(alloc, alloc.alpha, 2, notes="one 4K").id, "test:invadmin")
     return [unit], supply_line(alloc, alloc.beta, 2).id
 
 
 def _already_allocated_to_a_deleted_line(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     line = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
     allocate([unit], line.id, "test:invadmin")
     db.session.commit()
@@ -117,38 +117,38 @@ def _already_allocated_to_a_deleted_line(alloc):
 
 
 def _wrong_line(alloc):
-    return [make_asset(alloc.printer, "U-0001")], supply_line(alloc, alloc.alpha, 2).id
+    return [make_asset(alloc.printer, "A001")], supply_line(alloc, alloc.alpha, 2).id
 
 
 def _switch_off(alloc):
     alloc.tv.needs_pre_allocation = False
-    return [make_asset(alloc.tv, "U-0001")], supply_line(alloc, alloc.alpha, 2).id
+    return [make_asset(alloc.tv, "A001")], supply_line(alloc, alloc.alpha, 2).id
 
 
 def _untracked(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     alloc.tv.is_serialized = False
     return [unit], supply_line(alloc, alloc.alpha, 2).id
 
 
 def _draft(alloc):
-    return [make_asset(alloc.tv, "U-0001")], \
+    return [make_asset(alloc.tv, "A001")], \
         supply_line(alloc, alloc.alpha, 2, status="DRAFT").id
 
 
 def _rejected(alloc):
-    return [make_asset(alloc.tv, "U-0001")], \
+    return [make_asset(alloc.tv, "A001")], \
         supply_line(alloc, alloc.alpha, 2, line_status="REJECTED").id
 
 
 def _archived(alloc):
     line = supply_line(alloc, alloc.alpha, 2)
     db.session.get(WorkItem, line.work_item_id).is_archived = True
-    return [make_asset(alloc.tv, "U-0001")], line.id
+    return [make_asset(alloc.tv, "A001")], line.id
 
 
 def _deleted(alloc):
-    return [make_asset(alloc.tv, "U-0001")], 999_999
+    return [make_asset(alloc.tv, "A001")], 999_999
 
 
 def _nothing_ticked(alloc):
@@ -159,12 +159,12 @@ NOT_OPEN = "That line is not open for allocation. Reload the page."
 
 
 @pytest.mark.parametrize("build, message", [
-    (_in_repair, "U-0001 is in repair, so it cannot be allocated."),
-    (_found, "U-0001 is found but not checked, so it cannot be allocated."),
-    (_already_allocated, "U-0001 is already allocated to Alpha Team · one 4K."),
+    (_in_repair, "A001 is in repair, so it cannot be allocated."),
+    (_found, "A001 is found but not checked, so it cannot be allocated."),
+    (_already_allocated, "A001 is already allocated to Alpha Team · one 4K."),
     (_already_allocated_to_a_deleted_line,
-     "U-0001 is already allocated to Alpha Team · one 4K."),
-    (_wrong_line, "U-0001 does not fill that line."),
+     "A001 is already allocated to Alpha Team · one 4K."),
+    (_wrong_line, "A001 does not fill that line."),
     (_switch_off, "Test TV is not set up for pre-allocation."),
     (_untracked, "Test TV is not set up for pre-allocation."),
     (_draft, NOT_OPEN),
@@ -183,7 +183,7 @@ def test_refusals(alloc, build, message):
 
 
 def test_a_rented_asset_can_be_allocated(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     unit.ownership = INV_OWNERSHIP_RENTED
     allocate([unit], supply_line(alloc, alloc.alpha, 1).id, "test:invadmin")
     assert current_allocation(unit.id) is not None
@@ -191,13 +191,13 @@ def test_a_rented_asset_can_be_allocated(alloc):
 
 def test_a_techops_line_takes_an_item_that_fills_its_service(alloc):
     line = techops_line(alloc, alloc.alpha)
-    unit = make_asset(alloc.printer, "U-0001")
+    unit = make_asset(alloc.printer, "A001")
     allocate([unit], line.id, "test:invadmin")
     assert current_allocation(unit.id).line_label == "Printer"
 
 
 def test_a_raced_insert_is_refused_not_raised(alloc, monkeypatch):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     make_allocation(unit, supply_line(alloc, alloc.beta, 1))
     monkeypatch.setattr(allocation, "current_allocation", lambda unit_id: None)
     with pytest.raises(InventoryError, match="Someone allocated one of those assets just now."):
@@ -214,8 +214,8 @@ def test_the_line_lock_is_no_key_update_on_postgres(app):
 
 def test_the_cap_reads_the_line_fresh_under_the_lock(alloc):
     line = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
-    allocate([make_asset(alloc.tv, "U-0001")], line.id, "test:invadmin")
-    second = make_asset(alloc.tv, "U-0002")
+    allocate([make_asset(alloc.tv, "A001")], line.id, "test:invadmin")
+    second = make_asset(alloc.tv, "A002")
     # Held, as a route that read the line would; the session keeps only weak references.
     detail = line.supply_detail
     assert detail.quantity_requested == 2
@@ -228,7 +228,7 @@ def test_the_cap_reads_the_line_fresh_under_the_lock(alloc):
 
 
 def test_move_changes_the_line_and_appends_a_move_event(alloc):
-    unit = make_asset(alloc.printer, "U-0001")
+    unit = make_asset(alloc.printer, "A001")
     allocate([unit], supply_line(alloc, alloc.alpha, 1, item=alloc.printer).id, "test:invadmin")
     target = techops_line(alloc, alloc.beta, location="Main stage")
     result = move(unit, target.id, "test:techopsadmin")
@@ -244,19 +244,19 @@ def test_move_changes_the_line_and_appends_a_move_event(alloc):
 
 
 def test_move_refusals(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     line = supply_line(alloc, alloc.alpha, 2)
-    with pytest.raises(InventoryError, match="U-0001 is not allocated."):
+    with pytest.raises(InventoryError, match="A001 is not allocated."):
         move(unit, line.id, "test:invadmin")
     allocate([unit], line.id, "test:invadmin")
-    with pytest.raises(InventoryError, match="U-0001 is already on that line."):
+    with pytest.raises(InventoryError, match="A001 is already on that line."):
         move(unit, line.id, "test:invadmin")
-    with pytest.raises(InventoryError, match="U-0001 does not fill that line."):
+    with pytest.raises(InventoryError, match="A001 does not fill that line."):
         move(unit, techops_line(alloc, alloc.beta).id, "test:invadmin")
     with pytest.raises(InventoryError, match=re.escape(NOT_OPEN)):
         move(unit, supply_line(alloc, alloc.beta, 2, status="DRAFT").id, "test:invadmin")
     full = supply_line(alloc, alloc.beta, 1, notes="spare")
-    allocate([make_asset(alloc.tv, "U-0002")], full.id, "test:invadmin")
+    allocate([make_asset(alloc.tv, "A002")], full.id, "test:invadmin")
     with pytest.raises(InventoryError, match=re.escape(
             "Beta Team · spare has 0 left, and you picked 1.")):
         move(unit, full.id, "test:invadmin")
@@ -265,16 +265,16 @@ def test_move_refusals(alloc):
 
 
 def test_an_asset_in_repair_keeps_its_allocation_but_cannot_move(alloc):
-    unit = make_asset(alloc.tv, "U-0003")
+    unit = make_asset(alloc.tv, "A003")
     allocate([unit], supply_line(alloc, alloc.alpha, 2).id, "test:invadmin")
     set_condition(unit, "REPAIR")
-    with pytest.raises(InventoryError, match="U-0003 is in repair, so it cannot be allocated."):
+    with pytest.raises(InventoryError, match="A003 is in repair, so it cannot be allocated."):
         move(unit, supply_line(alloc, alloc.beta, 2).id, "test:invadmin")
     assert current_allocation(unit.id) is not None
 
 
 def test_move_off_a_deleted_line(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     line = supply_line(alloc, alloc.alpha, 2)
     allocate([unit], line.id, "test:invadmin")
     db.session.commit()
@@ -287,7 +287,7 @@ def test_move_off_a_deleted_line(alloc):
 
 
 def test_release_deletes_the_row_and_keeps_the_history(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     line = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
     allocate([unit], line.id, "test:invadmin")
     released = release(unit, "test:invadmin")
@@ -296,13 +296,13 @@ def test_release_deletes_the_row_and_keeps_the_history(alloc):
     assert _actions(unit) == ["ALLOCATE", "RELEASE"]
     event = db.session.query(InvAllocationEvent).filter_by(action="RELEASE").one()
     assert (event.work_line_id, event.line_label) == (line.id, "one 4K")
-    with pytest.raises(InventoryError, match="U-0001 is not allocated."):
+    with pytest.raises(InventoryError, match="A001 is not allocated."):
         release(unit, "test:invadmin")
     assert _actions(unit) == ["ALLOCATE", "RELEASE"]
 
 
 def test_release_after_the_line_is_deleted_uses_the_snapshot(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     line = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
     allocate([unit], line.id, "test:invadmin")
     db.session.commit()
@@ -315,7 +315,7 @@ def test_release_after_the_line_is_deleted_uses_the_snapshot(alloc):
 
 
 def test_a_dangling_line_id_falls_back_to_the_snapshot(alloc):
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     line = supply_line(alloc, alloc.alpha, 2, notes="one 4K")
     row = make_allocation(unit, line, words="snapshot words")
     db.session.commit()

@@ -18,11 +18,11 @@ from app.inventory.printing import (
 )
 from app.inventory.resolver import KIND_CONTAINER, resolve
 from app.inventory.sign_in import SIGN_IN_CARD, is_card_code
-from app.inventory.zpl import can_print_code
+from app.inventory.zpl import can_print_tag
 from app.models import InvContainer, InvMovement, InvPrintJob, InvUnit, InvUnitIdentifier
 from app.models.constants import (
     INV_ACTION_ADD, INV_CONDITION_RETIRED, INV_JOB_CLAIMED, INV_JOB_FAILED,
-    INV_JOB_SENT, INV_IDENT_FESTOPS_LABEL,
+    INV_JOB_SENT, INV_IDENT_FESTOPS_LABEL, INV_CODE_ENTITY_UNIT,
     INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_JOB_OWNED_UNIT,
     INV_JOB_QUEUED, INV_JOB_SOURCE_SCAN, INV_OWNERSHIP_OWNED,
 )
@@ -30,7 +30,7 @@ from app.models.constants import (
 # zpl._field cuts text at 64 characters, and a label must never print a cut serial.
 MAX_SERIAL = 64
 LABEL_SHAPED = "That is a label. Scan the asset tag, or tap Skip."
-NOT_PRINTABLE = "This asset tag cannot be printed as a barcode."
+NOT_PRINTABLE = "This asset tag is too long or has characters a label cannot print."
 SAME_CODE = "That is the same number as the asset tag. Scan the SERIAL."
 NOTHING_TO_UNDO = "Only the last asset this scanner received can be undone."
 LABEL_CANCELLED = "Label cancelled."
@@ -130,9 +130,9 @@ def check_tag(tag: str) -> None:
     """
     if is_card_code(tag):
         raise InventoryError(SIGN_IN_CARD)
-    if labels.parse(tag) is not None:
+    if labels.is_label(tag):
         raise InventoryError(LABEL_SHAPED)
-    if not can_print_code(tag):
+    if not can_print_tag(tag):
         raise InventoryError(NOT_PRINTABLE)
     held = _active_holder(INV_IDENT_MAGFEST_TAG, normalize_code(tag))
     if held is not None:
@@ -146,8 +146,8 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
                  client_request_id=None, queue_label: bool = True) -> dict:
     """Create an owned unit from a tag and a serial, either of which may be missing.
 
-    With no tag the unit gets a generated U- number. The label is queued in the same
-    transaction. The caller rolls back on a refusal.
+    Every unit gets a new A code as its number; a scanned tag sits beside it. The
+    label is queued in the same transaction. The caller rolls back on a refusal.
 
     Args:
         queue_label: False skips the label and the print route check. The Check
@@ -178,11 +178,12 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
         held = _active_holder(INV_IDENT_SERIAL, normalize_code(serial), item)
         if held is not None:
             raise AlreadyReceived(held)
-    identifiers = []
+    # Minted before the unit exists: add_unit refuses a unit with no identifier and
+    # no name, so the code goes in with the others and is bound once the unit has an id.
+    new_code = labels.mint(labels.PREFIX_ASSET, 1)[0]
+    identifiers = [(INV_IDENT_FESTOPS_LABEL, new_code)]
     if tag:
         identifiers.append((INV_IDENT_MAGFEST_TAG, tag))
-    else:
-        identifiers.append((INV_IDENT_FESTOPS_LABEL, labels.allocate(labels.PREFIX_UNIT, 1)[0]))
     if serial:
         identifiers.append((INV_IDENT_SERIAL, serial))
     try:
@@ -195,6 +196,7 @@ def receive_unit(item, actor: Actor, tag=None, serial=None, container=None,
         if held:
             raise AlreadyReceived(held) from None
         raise
+    labels.bind(new_code, INV_CODE_ENTITY_UNIT, unit.id)
     if not queue_label:
         return {"code": unit_number(unit), "unit_id": unit.id}
     return label_answer(unit, label_job(unit, actor, client_request_id))

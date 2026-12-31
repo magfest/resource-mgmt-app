@@ -32,13 +32,13 @@ def make_room(name, code, dept=None, event=None, venue=None):
 
 def test_rows_carry_assets_short_and_warnings(alloc):
     line = supply_line(alloc, alloc.alpha, 4, approved=3, notes="one 4K")
-    unit = make_asset(alloc.tv, "U-0001", name="Lobby TV")
+    unit = make_asset(alloc.tv, "A001", name="Lobby TV")
     allocate([unit], line.id, "test:invadmin")
     set_condition(unit, "REPAIR")
     row = deployment_rows(alloc.event.id)[0]
     assert (row.department, row.what, row.words, row.requested, row.approved,
             row.allocated, row.short) == ("Alpha Team", "Test TV", "one 4K", "4", "3", 1, 2)
-    assert row.assets == ["U-0001 Lobby TV"] and row.warnings == ["U-0001 is in repair"]
+    assert row.assets == ["A001 Lobby TV"] and row.warnings == ["A001 is in repair"]
 
 
 def test_open_lines_with_nothing_allocated_are_listed(alloc):
@@ -74,23 +74,23 @@ def test_grouping_by_room_puts_no_room_last(alloc):
 
 def test_removed_rows_are_not_repeated_across_selections(alloc):
     line = techops_line(alloc, alloc.alpha)
-    unit = make_asset(alloc.printer, "U-0001")
+    unit = make_asset(alloc.printer, "A001")
     make_allocation(unit, line)
     db.session.delete(line)
     db.session.commit()
     rows = deployment_rows(alloc.event.id)
-    assert [r.assets for r in rows] == [["U-0001"]]
+    assert [r.assets for r in rows] == [["A001"]]
 
 
 def test_a_removed_printer_row_groups_under_its_service(alloc):
     supply_line(alloc, alloc.alpha, 1, item=alloc.printer)
     line = techops_line(alloc, alloc.alpha)
-    make_allocation(make_asset(alloc.printer, "U-0001"), line)
+    make_allocation(make_asset(alloc.printer, "A001"), line)
     db.session.delete(line)
     db.session.commit()
     for group in ("what", "department"):
         groups = dict(group_rows(deployment_rows(alloc.event.id), group))
-        removed = [r for rows in groups.values() for r in rows if r.assets == ["U-0001"]]
+        removed = [r for rows in groups.values() for r in rows if r.assets == ["A001"]]
         assert [r.what for r in removed] == ["TechOps: Printer"]
 
 

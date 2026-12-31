@@ -118,6 +118,7 @@
       // A unit found by name carries unit_id, since its typed text resolves no code.
       showCard(answer.card, {code: answer.code, unitId: answer.unit_id == null ? null : answer.unit_id,
                              item: answer.kind === 'ITEM'});
+      if (answer.note) { S.showMessage(answer.note, 'info'); }
     }
   }
 

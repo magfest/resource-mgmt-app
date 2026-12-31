@@ -116,8 +116,8 @@
 <p class="muted">No open order has an item taken at pickup.</p>
 {% endif %}
 
-<h2 id="no-barcode">Items with no barcode</h2>
-<p class="muted">Counted items are picked by barcode. Each one needs its label printed before picking.</p>
+<h2 id="no-barcode">Items with no Q label</h2>
+<p class="muted">Counted items are picked by their Q label. Each one needs its label printed first.</p>
 {% if no_barcode %}
 {% if is_inv_admin and event %}
 <form method="post" action="{{ url_for('inventory.picking_item_labels') }}" class="mb-16">
@@ -137,7 +137,7 @@
   </tbody>
 </table>
 {% else %}
-<p class="muted">Every counted item on an open order has a barcode.</p>
+<p class="muted">Every counted item on an open order has its Q label.</p>
 {% endif %}
 
 <h2>Printers with no order to ride on</h2>

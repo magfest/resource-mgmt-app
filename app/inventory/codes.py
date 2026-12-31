@@ -48,6 +48,28 @@ def normalize_mac(raw: str | None) -> str | None:
     return digits if _MAC_PATTERN.fullmatch(digits) else None
 
 
+def _check_digit(body: str) -> str:
+    """Return the GS1 check digit for the digits of an EAN, UPC or GTIN before it."""
+    total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(body)))
+    return str((10 - total % 10) % 10)
+
+
+def barcode_forms(code: str) -> list[str]:
+    """Return a maker barcode as scanned, then with its check digit added or dropped.
+
+    The CT60 sends EAN-13, UPC-A and EAN-8 without the last digit, the check digit;
+    laptop scanners and printed numbers keep it. Measured on a CT60, December 2026.
+    A lookup tries the forms in order, so an exact match always wins.
+    """
+    forms = [code]
+    if code.isdigit():
+        if len(code) in (7, 11, 12, 13):
+            forms.append(code + _check_digit(code))
+        if len(code) in (8, 12, 13, 14) and _check_digit(code[:-1]) == code[-1]:
+            forms.append(code[:-1])
+    return forms
+
+
 def normalize_identifier(kind: str, raw: str) -> str:
     """Return the matching form of an identifier of the given kind.
 

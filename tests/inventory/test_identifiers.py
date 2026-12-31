@@ -4,7 +4,7 @@ from datetime import timedelta
 import pytest
 
 from app import db
-from app.inventory.codes import normalize_identifier, normalize_mac
+from app.inventory.codes import barcode_forms, normalize_identifier, normalize_mac
 from app.inventory.describe import describe_movement, unit_tag
 from app.inventory.ledger import (
     Actor, InventoryError, add_identifier, add_unit, replace_number,
@@ -14,7 +14,7 @@ from app.inventory import ledger
 from app.inventory.resolver import KIND_UNIT, KIND_UNKNOWN, resolve
 from app.models import InvMovement, InvUnit
 from app.models.constants import INV_OWNERSHIP_RENTED
-from tests.inventory.helpers import make_container
+from tests.inventory.helpers import make_container, print_codes
 
 ACTOR = Actor(user_id="test:invadmin")
 
@@ -40,7 +40,7 @@ def test_normalize_identifier_speaks_to_the_operator():
 
 
 def test_unit_from_a_tag_alone_and_tag_reuse_refused(inv):
-    bin_ = make_container(inv, "C-0001", kind="BIN")
+    bin_ = make_container(inv, "C001", kind="BIN")
     unit = add_unit(inv.laptop, bin_, ACTOR, [("MAGFEST_TAG", "tech00001")])
     assert unit_tag(unit) == "TECH00001"
     with pytest.raises(InventoryError, match="already on another asset"):
@@ -50,7 +50,7 @@ def test_unit_from_a_tag_alone_and_tag_reuse_refused(inv):
 
 
 def test_a_blank_tag_surfaces_as_an_inventory_error(inv):
-    bin_ = make_container(inv, "C-0001", kind="BIN")
+    bin_ = make_container(inv, "C001", kind="BIN")
     with pytest.raises(InventoryError, match="blank"):
         add_unit(inv.laptop, bin_, ACTOR, [("MAGFEST_TAG", "   ")])
 
@@ -68,13 +68,13 @@ def test_counted_item_is_still_refused(inv):
         add_unit(inv.pens, None, ACTOR, [("SERIAL", "sn-1")])
 
 
-def test_unit_tag_prefers_tag_then_label_then_serial(inv):
-    unit = add_unit(inv.laptop, None, ACTOR, [
-        ("SERIAL", "sn-1"), ("FESTOPS_LABEL", "U-00001")])
-    assert unit_tag(unit) == "U-00001"
-    unit.ownership = INV_OWNERSHIP_RENTED
+def test_unit_tag_prefers_label_then_tag_then_serial(inv):
+    unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "sn-1")])
+    assert unit_tag(unit) == "sn-1"
     add_identifier(unit, "MAGFEST_TAG", "net7")
     assert unit_tag(unit) == "NET7"
+    add_identifier(unit, "FESTOPS_LABEL", "A001")
+    assert unit_tag(unit) == "A001"
     for identifier in list(unit.identifiers):
         retire_identifier(identifier)
     assert unit_tag(unit) is None
@@ -192,34 +192,92 @@ def _active(unit):
                   if i.retired_at is None)
 
 
-def test_an_owned_unit_never_has_both_a_tag_and_a_label(inv):
-    labelled = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "U-00001")])
-    with pytest.raises(InventoryError, match="already has a number"):
-        add_identifier(labelled, "MAGFEST_TAG", "FEST00001")
+def test_tag_and_a_number_live_side_by_side(inv):
+    unit = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "A001")])
+    add_identifier(unit, "MAGFEST_TAG", "FEST00001")
+    assert _active(unit) == [("FESTOPS_LABEL", "A001"), ("MAGFEST_TAG", "FEST00001")]
+    assert resolve("FEST00001").unit == unit and resolve("A001").unit == unit
     tagged = add_unit(inv.laptop, None, ACTOR, [("MAGFEST_TAG", "FEST00002")])
-    with pytest.raises(InventoryError) as raised:
-        add_identifier(tagged, "FESTOPS_LABEL", "U-00002")
-    assert str(raised.value) == NUMBER_REFUSAL
-    assert _active(labelled) == [("FESTOPS_LABEL", "U-00001")]
+    add_identifier(tagged, "FESTOPS_LABEL", "A002")
+    assert _active(tagged) == [("FESTOPS_LABEL", "A002"), ("MAGFEST_TAG", "FEST00002")]
 
 
-def test_add_unit_refuses_to_start_with_both_numbers(inv):
-    with pytest.raises(InventoryError, match="already has a number"):
-        add_unit(inv.laptop, None, ACTOR, [
-            ("FESTOPS_LABEL", "U-00003"), ("MAGFEST_TAG", "FEST00003")])
-    db.session.rollback()
-    assert InvUnit.query.count() == 0
-
-
-def test_replacing_a_u_label_with_a_tag_retires_the_old_number(inv):
+def test_add_unit_may_start_with_both_numbers(inv):
     unit = add_unit(inv.laptop, None, ACTOR, [
-        ("FESTOPS_LABEL", "U-00001"), ("SERIAL", "sn-1")])
+        ("FESTOPS_LABEL", "A003"), ("MAGFEST_TAG", "FEST00003")])
+    assert _active(unit) == [("FESTOPS_LABEL", "A003"), ("MAGFEST_TAG", "FEST00003")]
+
+
+def test_an_owned_unit_keeps_one_a_number(inv):
+    unit = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "A001")])
+    with pytest.raises(InventoryError) as raised:
+        add_identifier(unit, "FESTOPS_LABEL", "A002")
+    assert str(raised.value) == NUMBER_REFUSAL
+
+
+def test_replacing_a_tag_keeps_the_a_number(inv):
+    unit = add_unit(inv.laptop, None, ACTOR, [
+        ("FESTOPS_LABEL", "A001"), ("MAGFEST_TAG", "FEST00009"), ("SERIAL", "sn-1")])
     number = replace_number(unit, "MAGFEST_TAG", "fest00001", ACTOR)
     assert number.kind == "MAGFEST_TAG" and number.retired_at is None
-    assert _active(unit) == [("MAGFEST_TAG", "FEST00001"), ("SERIAL", "SN-1")]
-    assert resolve("U-00001").kind == KIND_UNKNOWN
-    found = resolve("FEST00001")
-    assert found.kind == KIND_UNIT and found.unit.id == unit.id
+    assert _active(unit) == [("FESTOPS_LABEL", "A001"), ("MAGFEST_TAG", "FEST00001"),
+                             ("SERIAL", "SN-1")]
+    assert resolve("A001").unit.id == unit.id
+    assert resolve("FEST00009").kind == KIND_UNKNOWN
+
+
+def test_replacing_the_a_number_binds_the_printed_code_and_retires_the_old(inv):
+    from app.inventory.labels import lookup
+    from app.inventory.unit_station import give_unit_number
+    unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "sn-1")])
+    old = give_unit_number(unit)
+    print_codes("A7K2")
+    replace_number(unit, "FESTOPS_LABEL", "a-7k2", ACTOR)
+    assert _active(unit) == [("FESTOPS_LABEL", "A7K2"), ("SERIAL", "SN-1")]
+    assert lookup(old).status == "RETIRED"
+    new = lookup("A7K2")
+    assert (new.status, new.entity_type, new.entity_id) == ("ACTIVE", "UNIT", unit.id)
+
+
+@pytest.mark.parametrize("value", ["A7K2", "U-00099", "FEST00001"])
+def test_replacing_the_a_number_needs_a_printed_a_label(inv, value):
+    unit = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "A001")])
+    with pytest.raises(InventoryError):
+        replace_number(unit, "FESTOPS_LABEL", value, ACTOR)
+    assert _active(unit) == [("FESTOPS_LABEL", "A001")]
+
+
+def test_retiring_an_asset_retires_its_registry_code(inv):
+    from app.inventory.labels import lookup
+    from app.inventory.unit_station import give_unit_number
+    unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "sn-1")])
+    code = give_unit_number(unit)
+    set_condition(unit, "RETIRED")
+    assert lookup(code).status == "RETIRED"
+
+
+def test_un_retiring_by_hand_leaves_the_a_number_retired(inv):
+    from app.inventory.labels import lookup
+    from app.inventory.unit_station import give_unit_number
+    unit = add_unit(inv.laptop, None, ACTOR, [("MAGFEST_TAG", "net4"), ("SERIAL", "sn-4")])
+    code = give_unit_number(unit)
+    set_condition(unit, "RETIRED")
+    set_condition(unit, "IN_SERVICE")
+    assert _active(unit) == [("MAGFEST_TAG", "NET4"), ("SERIAL", "SN-4")]
+    assert lookup(code).status == "RETIRED"
+
+
+def test_unretire_refuses_a_code_bound_to_another_entity(inv):
+    from app.inventory import labels
+    from app.inventory.unit_station import give_unit_number
+    first = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "sn-1")])
+    second = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "sn-2")])
+    code = give_unit_number(first)
+    set_condition(first, "RETIRED")
+    with pytest.raises(InventoryError, match="cannot be given back"):
+        labels.unretire(code, "UNIT", second.id)
+    labels.unretire(code, "UNIT", first.id)
+    assert labels.lookup(code).status == "ACTIVE"
 
 
 def test_replacing_a_number_with_itself_changes_nothing(inv):
@@ -231,10 +289,10 @@ def test_replacing_a_number_with_itself_changes_nothing(inv):
 
 def test_a_number_held_elsewhere_is_refused_and_the_unit_keeps_its_own(inv):
     add_unit(inv.laptop, None, ACTOR, [("MAGFEST_TAG", "FEST00001")])
-    unit = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "U-00002")])
+    unit = add_unit(inv.laptop, None, ACTOR, [("MAGFEST_TAG", "FEST00002")])
     with pytest.raises(InventoryError, match="FEST00001 is already on another asset"):
         replace_number(unit, "MAGFEST_TAG", "FEST00001", ACTOR)
-    assert _active(unit) == [("FESTOPS_LABEL", "U-00002")]
+    assert _active(unit) == [("MAGFEST_TAG", "FEST00002")]
 
 
 def test_replace_number_refuses_a_kind_that_is_not_a_number(inv):
@@ -262,8 +320,20 @@ def test_retire_received_unit_retires_every_identifier_and_stops_resolving(inv):
     assert resolve("sn-1").kind == KIND_UNKNOWN
 
 
-def test_an_owned_unit_cannot_take_a_second_number_of_the_same_kind(inv):
-    unit = add_unit(inv.laptop, None, Actor(user_id="test:invadmin"), [("MAGFEST_TAG", "FEST00001")])
-    with pytest.raises(InventoryError, match="already has a number"):
-        add_identifier(unit, "MAGFEST_TAG", "FEST00002")
 
+
+
+def test_barcode_forms_add_or_drop_the_check_digit():
+    # A CT60 sends EAN and UPC codes without their last digit, the check digit.
+    assert barcode_forms("03600029145") == ["03600029145", "036000291452"]
+    assert barcode_forms("036000291452") == ["036000291452", "0360002914522", "03600029145"]
+    assert barcode_forms("400638133393") == ["400638133393", "4006381333931"]
+    assert barcode_forms("9638507") == ["9638507", "96385074"]
+    assert barcode_forms("4006381333931") == ["4006381333931", "40063813339314", "400638133393"]
+
+
+def test_barcode_forms_leave_other_text_alone():
+    assert barcode_forms("PEN-12") == ["PEN-12"]
+    assert barcode_forms("123456") == ["123456"]
+    # 12345670 ends in a valid EAN-8 check digit; 12345671 does not, so nothing is dropped.
+    assert barcode_forms("12345671") == ["12345671"]

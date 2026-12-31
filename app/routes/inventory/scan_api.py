@@ -12,7 +12,6 @@ from app import csrf, db
 from app.inventory import labels
 from app.inventory.cards import candidate_card, card_for, default_event
 from app.inventory.checks import NO_EVENT, active_check_items, unit_code
-from app.inventory.codes import normalize_code
 from app.inventory.flags import FLAG_WORDS, find_subject, hold_flag, raise_flag, send_held_flag
 from app.inventory.counts import (
     SERIALIZED_REFUSAL, CountLineIn, browse_categories, browse_items, count_payload,
@@ -21,6 +20,7 @@ from app.inventory.counts import (
 from app.inventory.tree import display_name
 from app.inventory.undo import undo_last
 from app.inventory.ledger import Actor, InventoryError, create_container
+from app.inventory.moves import NOT_A_CONTAINER_LABEL, kinds_for_label
 from app.inventory.names import find_by_name
 from app.inventory.receive import (
     check_tag, container_for_code, receive_unit, reprint_unit, retired_tag_refusal,
@@ -35,7 +35,7 @@ from app.inventory.resolver import (
     KIND_AMBIGUOUS, KIND_CARD, KIND_CONTAINER, KIND_ITEM, KIND_UNIT, KIND_UNKNOWN,
     KIND_UNUSED, Resolution, resolve,
 )
-from app.inventory.zpl import can_print_code
+from app.inventory.zpl import can_print_tag
 from app.inventory.people import shift_person
 from app.inventory.shifts import current_shift, end_shift, lock_device, start_shift, touch
 from app.inventory.sign_in import (
@@ -217,8 +217,8 @@ def _json_body() -> dict:
 
 def _can_create_tag(code: str) -> bool:
     """Only a printable code that is not a label or a sign-in card can become an asset tag."""
-    return (bool(code) and labels.parse(code) is None and not is_card_code(code)
-            and can_print_code(code))
+    return (bool(code) and not labels.is_label(code) and not is_card_code(code)
+            and can_print_tag(code))
 
 
 def _refuse_a_retired_tag(code: str) -> None:
@@ -250,6 +250,8 @@ def scan_resolve():
     raw = _json_body().get("code")
     raw = raw if isinstance(raw, str) else None
     coded = resolve(raw)
+    if coded.refusal:
+        raise InventoryError(coded.refusal)
     resolution = _with_names(raw, coded)
     by_name = resolution is not coded
     event = default_event()
@@ -259,6 +261,9 @@ def scan_resolve():
         out["card"] = card_for(resolution, event)
         if by_name:
             out["unit_id"] = resolution.unit.id
+        note = labels.relabel_note(resolution)
+        if note:
+            out["note"] = note
     elif resolution.kind == KIND_AMBIGUOUS:
         shown = resolution.candidates[:MAX_CANDIDATES]
         out["candidates"] = [{"card": candidate_card(c, event),
@@ -275,19 +280,17 @@ def scan_resolve():
 @inventory_bp.post("/scan/api/container")
 @api
 def scan_container_create():
-    """Create a container from an issued, unused C- label under the device's home container."""
+    """Create a container from an issued, unused C or P label under the device's home container."""
     data = _json_body()
 
     def create() -> dict:
         actor = scan_actor()
         raw_code = data.get("label_code")
         if not isinstance(raw_code, str):
-            raise InventoryError("Scan a C- label for a container.")
-        code = normalize_code(raw_code)
-        parsed = labels.parse(code)
-        if parsed is None or parsed[0] != labels.PREFIX_CONTAINER:
-            raise InventoryError("Scan a C- label for a container.")
-        code = labels.format_code(*parsed)
+            raise InventoryError(NOT_A_CONTAINER_LABEL)
+        code = labels.label_code(raw_code)
+        if code is None or code[0] not in labels.CONTAINER_PREFIXES:
+            raise InventoryError(NOT_A_CONTAINER_LABEL)
         if resolve(code).kind != KIND_UNUSED:
             raise InventoryError(f"{code} is not an unused container label.")
         kind_id = data.get("kind_id")
@@ -426,6 +429,8 @@ def _label_target(data: dict) -> Resolution:
     if kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)
     if kind == KIND_UNKNOWN:
+        if resolution.refusal:
+            raise InventoryError(resolution.refusal)
         _refuse_a_retired_tag(resolution.code)
         if not _can_create_tag(resolution.code):
             raise InventoryError(NO_MATCH)
@@ -451,7 +456,7 @@ def scan_label_options():
                        inactive=not container.is_active,
                        has_history=last_job_for(container=container) is not None)
     item = resolution.item
-    return jsonify(ok=True, kind=KIND_ITEM, code=item.barcode or resolution.code,
+    return jsonify(ok=True, kind=KIND_ITEM, code=item.label_code or resolution.code,
                    title=item.item_name, inactive=not item.is_active)
 
 
@@ -527,7 +532,7 @@ def scan_count_keepalive():
 @inventory_bp.post("/scan/api/count/start")
 @api
 def scan_count_start():
-    """Open a count on a scanned container, or offer to create one for an unused C- label.
+    """Open a count on a scanned container, or offer to create one for an unused C or P label.
 
     The answer never carries expected quantities for a blind count.
     """
@@ -537,26 +542,26 @@ def scan_count_start():
     def start() -> dict:
         actor = scan_actor()
         resolution = resolve(_optional_text(data, "container_code"))
-        if resolution.kind == KIND_UNUSED and resolution.prefix == labels.PREFIX_CONTAINER:
+        if resolution.kind == KIND_UNUSED and resolution.prefix in labels.CONTAINER_PREFIXES:
             principal = g.scan_principal
             home = principal.device.home_container if principal.is_device else None
-            kinds = (db.session.query(InvContainerKind).filter_by(is_active=True)
-                     .order_by(InvContainerKind.sort_order, InvContainerKind.id).all())
+            kinds = kinds_for_label(resolution.code)
             return {"unused": True, "code": resolution.code,
                     "home": display_name(home) if home else None,
                     "kinds": [{"id": k.id, "name": k.name} for k in kinds]}
         if resolution.kind == KIND_UNUSED:
             raise InventoryError(NOTHING_ATTACHED)
         if resolution.kind == KIND_UNKNOWN:
-            raise InventoryError(UNKNOWN_CODE)
+            raise InventoryError(resolution.refusal or UNKNOWN_CODE)
         if resolution.kind != KIND_CONTAINER:
             raise InventoryError(START_A_COUNT)
         container = resolution.container
         if not container.is_active:
             raise InventoryError(f"{container.label_code} is inactive.")
         count = start_count(container, actor)
+        note = labels.relabel_note(resolution)
         return {**count_payload(count), "code": container.label_code,
-                "name": container.name or container.kind.name}
+                "name": container.name or container.kind.name, **({"note": note} if note else {})}
 
     return jsonify(run_once(data.get("client_request_id"), start))
 
@@ -578,12 +583,12 @@ def _countable_items(data: dict, container_refusal: str, asset_refusal: str) -> 
     resolution = resolve(_optional_text(data, "code"))
     kind = resolution.kind
     if kind in (KIND_CONTAINER, KIND_UNUSED) and \
-            (resolution.prefix in (None, labels.PREFIX_CONTAINER)):
+            (resolution.prefix is None or resolution.prefix in labels.CONTAINER_PREFIXES):
         raise InventoryError(container_refusal)
     if kind == KIND_UNUSED:
         raise InventoryError(NOTHING_ATTACHED)
     if kind == KIND_UNKNOWN:
-        raise InventoryError(UNKNOWN_CODE)
+        raise InventoryError(resolution.refusal or UNKNOWN_CODE)
     if kind == KIND_CARD:
         raise InventoryError(SIGN_IN_CARD)
     if kind == KIND_UNIT:

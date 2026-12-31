@@ -11,19 +11,23 @@ import secrets
 from flask import flash, redirect, request, url_for
 
 from app import db
-from app.inventory.codes import normalize_code
-from app.inventory.labels import MAX_BATCH, PREFIX_CONTAINER, PREFIX_ITEM, PREFIX_UNIT, allocate, parse, was_issued
+from app.inventory.codes import barcode_forms, normalize_code
+from app.inventory.labels import (
+    CONTAINER_PREFIXES, MAX_BATCH, PREFIX_ASSET, PREFIX_CONTAINER, PREFIX_EXPENDABLE,
+    PREFIX_ITEM, PREFIX_PLACE, PREFIX_RENTAL, PREFIXES, label_code, lookup, mint,
+)
 from app.inventory.printing import (
-    fields_for_container, fields_for_item, fields_for_unit, is_sheet, label_spec, local_today,
-    request_label, sheet_printers, unit_number,
+    fields_for_container, fields_for_item, fields_for_unit, label_spec, local_today,
+    request_label, unit_number,
 )
 from app.inventory.zpl import (
-    LABEL_SIZE, SUPPORTED_DPI, WIDE_SIZE, LabelSpec, can_print_code, render_batch,
+    SMALL_SIZE, SUPPORTED_DPI, WIDE_ONLY_KINDS, WIDE_SIZE, LabelSpec, can_print_code,
+    render_batch,
 )
-from app.models import InvContainer, InvPrinter, InvUnitIdentifier, SupplyItem
+from app.models import InvContainer, InvLabelPrefix, InvUnitIdentifier, SupplyItem
 from app.inventory.ledger import InventoryError
 from app.models.constants import (
-    INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG, INV_JOB_CONTAINER, INV_JOB_ITEM,
+    INV_CODE_UNASSIGNED, INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG, INV_JOB_CONTAINER, INV_JOB_ITEM,
     INV_JOB_OWNED_UNIT, INV_JOB_RENTED_UNIT, INV_JOB_SOURCE_BATCH, INV_OWNERSHIP_RENTED,
 )
 
@@ -49,9 +53,9 @@ def _dpi() -> int:
     return dpi if dpi in SUPPORTED_DPI else 300
 
 
-# Roll stock the .zpl download can be laid out for, keyed by form value. 4x2 is the
-# stock FestOps buys; 2x3 rolls left over still print. Sheets go through the queue.
-DOWNLOAD_SIZES = {"4x2": WIDE_SIZE, "2x3": LABEL_SIZE}
+# Roll stock the .zpl download can be laid out for, keyed by form value. 2x1 holds
+# item and blank labels only.
+DOWNLOAD_SIZES = {"4x2": WIDE_SIZE, "2x1": SMALL_SIZE}
 
 
 def _size() -> str:
@@ -65,60 +69,71 @@ class _Found:
     code: str
     job_type: str
     fields: dict
-    printed: bool = False
     unit: object = None
     container: object = None
 
     def spec(self) -> LabelSpec:
-        return label_spec(self.code, self.fields, local_today() if self.printed else None)
+        return label_spec(self.job_type, self.code, self.fields)
 
 
-def _find(code: str) -> _Found | None:
+def find_label(code: str) -> _Found | None:
     """Return the label for an existing code, or None when nothing holds it."""
-    parsed = parse(code)
-    if parsed is not None and parsed[0] == PREFIX_CONTAINER:
-        c = db.session.query(InvContainer).filter_by(label_code=code).first()
-        return _Found(code, INV_JOB_CONTAINER, fields_for_container(c), container=c) if c else None
-    if parsed is not None and parsed[0] == PREFIX_ITEM:
-        item = db.session.query(SupplyItem).filter_by(barcode=code).first()
-        return _Found(code, INV_JOB_ITEM, fields_for_item(item)) if item else None
+    labelled = label_code(code)
+    if labelled is not None and labelled[0] in CONTAINER_PREFIXES:
+        c = db.session.query(InvContainer).filter_by(label_code=labelled).first()
+        return _Found(labelled, INV_JOB_CONTAINER, fields_for_container(c), container=c) if c else None
+    if labelled is not None and labelled[0] == PREFIX_ITEM:
+        item = db.session.query(SupplyItem).filter_by(label_code=labelled).first()
+        return _Found(labelled, INV_JOB_ITEM, fields_for_item(item)) if item else None
+    code = labelled or code
     ident = db.session.query(InvUnitIdentifier).filter(
         InvUnitIdentifier.kind.in_((INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG)),
         InvUnitIdentifier.normalized_value == code,
         InvUnitIdentifier.retired_at.is_(None)).first()
     if ident is None:
-        # A manufacturer UPC on a count-only item has no I- prefix.
-        item = db.session.query(SupplyItem).filter_by(barcode=code).first()
-        return _Found(code, INV_JOB_ITEM, fields_for_item(item)) if item else None
-    if ident:
-        unit = ident.unit
-        job_type = (INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED
-                    else INV_JOB_OWNED_UNIT)
-        return _Found(unit_number(unit) or code, job_type, fields_for_unit(unit),
-                      printed=True, unit=unit)
-    return None
+        # A maker barcode finds its item; the label printed is the item's Q code.
+        item = None
+        for form in barcode_forms(code):
+            item = db.session.query(SupplyItem).filter_by(barcode=form).first()
+            if item is not None:
+                break
+        if item is None or not item.label_code:
+            return None
+        return _Found(item.label_code, INV_JOB_ITEM, fields_for_item(item))
+    unit = ident.unit
+    job_type = (INV_JOB_RENTED_UNIT if unit.ownership == INV_OWNERSHIP_RENTED
+                else INV_JOB_OWNED_UNIT)
+    return _Found(unit_number(unit) or code, job_type, fields_for_unit(unit), unit=unit)
 
 
-_BLANK = {"rows": [], "footer": None}
-_JOB_TYPE_BY_PREFIX = {PREFIX_UNIT: INV_JOB_OWNED_UNIT, PREFIX_CONTAINER: INV_JOB_CONTAINER,
-                       PREFIX_ITEM: INV_JOB_ITEM}
+def blank_fields(prefix: str) -> dict:
+    """Return a code's fields before any record holds it: its prefix name, such as Containers."""
+    return {"blank": db.session.get(InvLabelPrefix, prefix).name}
+
+# Unbound codes print on the stock their route already feeds; no route of their own.
+_JOB_TYPE_BY_PREFIX = {PREFIX_CONTAINER: INV_JOB_CONTAINER, PREFIX_PLACE: INV_JOB_CONTAINER,
+                       PREFIX_ITEM: INV_JOB_ITEM, PREFIX_ASSET: INV_JOB_OWNED_UNIT,
+                       PREFIX_EXPENDABLE: INV_JOB_OWNED_UNIT, PREFIX_RENTAL: INV_JOB_RENTED_UNIT}
 
 
 def _find_or_reserved(code: str) -> _Found | None:
-    """Like _find, but a reserved code with no record yet gets a blank label."""
-    found = _find(code)
-    if found is not None or not was_issued(code):
+    """Like find_label, but a printed code with no record yet gets a blank label."""
+    found = find_label(code)
+    if found is not None:
         return found
-    return _Found(code, _JOB_TYPE_BY_PREFIX[parse(code)[0]], dict(_BLANK))
+    row = lookup(label_code(code))
+    if row is None or row.status != INV_CODE_UNASSIGNED:
+        return None
+    return _Found(row.code, _JOB_TYPE_BY_PREFIX[row.prefix], blank_fields(row.prefix))
 
 
 def _spec_for(code: str) -> LabelSpec | None:
-    found = _find(code)
+    found = find_label(code)
     return found.spec() if found else None
 
 
 def _sort_codes(raw: str, find) -> tuple[list[_Found], list[str], list[str], list[str]]:
-    """Sort typed codes into labels, codes with no record, codes no barcode can hold, and overflow.
+    """Sort typed codes into labels, codes with no record, codes no QR code can hold, and overflow.
 
     Labels past MAX_BATCH are returned as overflow codes, not dropped.
 
@@ -140,22 +155,26 @@ def _sort_codes(raw: str, find) -> tuple[list[_Found], list[str], list[str], lis
 
 
 def _specs_from_codes(raw: str):
-    found, unknown, unprintable, overflow = _sort_codes(raw, _find)
+    found, unknown, unprintable, overflow = _sort_codes(raw, find_label)
     return [f.spec() for f in found], unknown, unprintable, overflow
 
 
-def _batch_page(specs, dpi, unknown=(), unprintable=(), overflow=(), sheets: bool = True,
+def _batch_page(specs, dpi, unknown=(), unprintable=(), overflow=(),
                 back_url: str | None = None, next_url: str | None = None,
                 next_label: str = "Next item", printer_name: str | None = None):
-    """Render the batch screen. `printer_name` names the routed printer on the queue button."""
+    """Render the batch screen. `printer_name` names the routed printer on the queue button.
+
+    On 2x1 stock, labels that need 4x2 are listed apart and left out of the batch.
+    """
     size = _size()
+    stock = DOWNLOAD_SIZES[size]
+    wide_only = [s.code for s in specs if stock == SMALL_SIZE and s.kind in WIDE_ONLY_KINDS]
+    specs = [s for s in specs if s.code not in wide_only]
     return render_inventory_page("inventory/label_batch.html", specs=specs, dpi=dpi,
-                                 size=size, zpl=render_batch(specs, dpi, *DOWNLOAD_SIZES[size]),
-                                 unknown=unknown,
-                                 unprintable=unprintable, overflow=overflow,
+                                 size=size, zpl=render_batch(specs, dpi, *stock),
+                                 unknown=unknown, unprintable=unprintable, overflow=overflow,
+                                 wide_only=wide_only,
                                  max_batch=MAX_BATCH, send_token=secrets.token_hex(8),
-                                 sheets=([(p, secrets.token_hex(8)) for p in sheet_printers()]
-                                         if sheets else []),
                                  back_url=back_url, next_url=next_url, next_label=next_label,
                                  printer_name=printer_name)
 
@@ -172,12 +191,19 @@ def labels():
 def new_labels():
     prefix = request.form.get("prefix")
     count = request.form.get("count", type=int) or 0
-    if prefix not in (PREFIX_CONTAINER, PREFIX_UNIT, PREFIX_ITEM) or not 1 <= count <= MAX_BATCH:
+    if prefix not in PREFIXES or not 1 <= count <= MAX_BATCH:
         flash(f"Choose what the label is for and 1 to {MAX_BATCH} labels.", "error")
         return redirect(url_for("inventory.labels"))
-    codes = allocate(prefix, count)
+    try:
+        codes = mint(prefix, count)
+    except InventoryError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+        return redirect(url_for("inventory.labels"))
     db.session.commit()
-    return _batch_page([LabelSpec(c, (), None) for c in codes], _dpi())
+    fields = blank_fields(prefix)
+    return _batch_page([label_spec(_JOB_TYPE_BY_PREFIX[prefix], c, fields) for c in codes],
+                       _dpi())
 
 
 @inventory_bp.post("/admin/labels/reprint")
@@ -187,20 +213,29 @@ def reprint_labels():
     return _batch_page(specs, _dpi(), unknown, unprintable, overflow)
 
 
+def send_labels(found: list[_Found]) -> None:
+    """Queue one job per label as one batch. A repeated send_token returns the first send's jobs.
+
+    Raises:
+        InventoryError: A job type has no route; nothing is queued once the caller rolls back.
+    """
+    token = _send_token()
+    batch_id = secrets.token_hex(8)
+    actor = admin_actor()
+    for n, hit in enumerate(found):
+        request_label(hit.job_type, hit.code, hit.fields, actor, INV_JOB_SOURCE_BATCH,
+                      printed_date=local_today() if hit.unit else None,
+                      unit=hit.unit, container=hit.container, batch_id=batch_id,
+                      client_request_id=f"{token}-{n}")
+
+
 @inventory_bp.post("/admin/labels/queue")
 @require_inventory_operator
 def queue_labels():
     """Queue one print job per code. A missing route queues nothing.
 
-    A repeated send_token returns the jobs of the first send. A posted printer_id
-    must name an active 4x6 printer, which then takes every job in place of the routes.
+    A repeated send_token returns the jobs of the first send.
     """
-    sheet = None
-    if request.form.get("printer_id"):
-        sheet = db.session.get(InvPrinter, request.form.get("printer_id", type=int) or 0)
-        if sheet is None or not sheet.is_active or not is_sheet(sheet):
-            flash("Choose an active 4 x 6 printer.", "error")
-            return redirect(url_for("inventory.print_queue"))
     found, unknown, unprintable, overflow = _sort_codes(request.form.get("codes"),
                                                         _find_or_reserved)
 
@@ -209,7 +244,7 @@ def queue_labels():
             flash(f"Not queued, these numbers were never issued or no record holds them: "
                   f"{', '.join(unknown)}", "warning")
         if unprintable:
-            flash(f"Not queued, a barcode cannot hold these numbers: {', '.join(unprintable)}",
+            flash(f"Not queued, a QR code cannot hold these numbers: {', '.join(unprintable)}",
                   "warning")
         if overflow:
             flash(f"Not queued, over the limit of {MAX_BATCH}: {', '.join(overflow)}", "warning")
@@ -218,15 +253,8 @@ def queue_labels():
         flash_skipped()
         flash("Nothing to queue.", "error")
         return redirect(url_for("inventory.print_queue"))
-    token = _send_token()
-    batch_id = secrets.token_hex(8)
-    actor = admin_actor()
     try:
-        for n, hit in enumerate(found):
-            request_label(hit.job_type, hit.code, hit.fields, actor, INV_JOB_SOURCE_BATCH,
-                          printed_date=local_today() if hit.unit else None,
-                          unit=hit.unit, container=hit.container, batch_id=batch_id,
-                          client_request_id=f"{token}-{n}", printer=sheet)
+        send_labels(found)
     except InventoryError as exc:
         db.session.rollback()
         flash(str(exc), "error")

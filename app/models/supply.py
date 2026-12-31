@@ -81,12 +81,14 @@ class SupplyItem(db.Model):
     # Supply catalog.
     is_serialized = db.Column(db.Boolean, nullable=False, default=False)
     is_orderable = db.Column(db.Boolean, nullable=False, default=True)
-    # A manufacturer UPC or a FestOps I- label code, stored normalized.
+    # A manufacturer barcode, stored normalized.
     barcode = db.Column(db.String(64), nullable=True, index=True)
+    # The item's Q label code; scans beside the maker barcode.
+    label_code = db.Column(db.String(16), nullable=True, unique=True)
     # Base units per pack, such as 12 for a box of Sharpies. NULL means the
     # model is never counted in packs.
     pack_size = db.Column(db.Integer, nullable=True)
-    # The Unit station asks for an asset tag instead of offering a U- number.
+    # The Unit station requires an asset tag; otherwise an asset may carry only its A code.
     needs_asset_tag = db.Column(db.Boolean, nullable=False, default=False,
                                 server_default=db.false())
     # Unused since the Unit station replaced the per-model check stations.

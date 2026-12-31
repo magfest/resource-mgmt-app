@@ -100,7 +100,7 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   take: [], category: 'Cleaning'}, {words: 'Blue Pen', needed: 40, picked: 15, kind: 'COUNTED',
   take: [], category: 'Paper'}, {words: 'Whiteboard', needed: 1, picked: 0, kind: 'AT_PICKUP',
   take: [], category: 'Paper'}, {words: 'Printer · Room 301', needed: 1, picked: 0,
-  kind: 'ASSET', take: ['U-00412'], techops: true, category: null}]};
+  kind: 'ASSET', take: ['A0CW'], techops: true, category: null}]};
 
 (async () => {
   await tick();
@@ -126,7 +126,7 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   const shown = texts(panel);
   assert.ok(shown.indexOf('From TechOps request') === shown.indexOf('Printer · Room 301') - 3,
     'the heading sits just above the printer row');
-  assert.ok(shown.includes('take U-00412'));
+  assert.ok(shown.includes('take A0CW'));
   const heads = all(panel, []).filter((x) => x.className === 'cnt-section').map((x) => x._text);
   assert.deepEqual(heads, ['Cleaning', 'Paper', 'From TechOps request'],
     'each category heading draws once, before its lines');
@@ -134,23 +134,23 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
     && shown.indexOf('Mop') < shown.indexOf('Paper')
     && shown.indexOf('Paper') < shown.indexOf('Blue Pen'));
 
-  p = onScan('C-0050');
+  p = onScan('C01J');
   await tick();
   assert.deepEqual(writes[1].body,
-    {code: 'C-0050', pick_code: 'TST27-ALPHA-SUP-1', tote_code: null});
-  writes[1].resolve({ok: true, message: 'added', order: ORDER, tote: 'C-0050', added: true});
+    {code: 'C01J', pick_code: 'TST27-ALPHA-SUP-1', tote_code: null});
+  writes[1].resolve({ok: true, message: 'added', order: ORDER, tote: 'C01J', added: true});
   assert.deepEqual(await p, {ok: true});
   assert.deepEqual(all(panel, []).find((x) => x.className === 'cnt-head').children.map((x) => x._text),
-    ['Scan a tote, item or tag.', 'Alpha Team', 'TST27-ALPHA-SUP-1', 'Destination Loc: C-0050']);
+    ['Scan a tote, item or tag.', 'Alpha Team', 'TST27-ALPHA-SUP-1', 'Destination Loc: C01J']);
   assert.ok(!texts(panel).includes('Scan a tote.'));
 
   p = onScan('PEN-123');
   await tick();
-  writes[2].resolve({ok: true, message: 'How many?', order: ORDER, tote: 'C-0050',
+  writes[2].resolve({ok: true, message: 'How many?', order: ORDER, tote: 'C01J',
     prompt: {work_line_id: 7, item: 'Blue Pen', needed: 40, picked: 15, remaining: 25}});
   assert.deepEqual(await p, {ok: false});
   assert.equal(padOpts.start, null, 'a count over 5 opens empty');
-  assert.deepEqual(padOpts.lines, ['Blue Pen', 'Still needed: 25', 'Destination Loc: C-0050']);
+  assert.deepEqual(padOpts.lines, ['Blue Pen', 'Still needed: 25', 'Destination Loc: C01J']);
   const before = writes.length;
   assert.deepEqual(await onScan('PEN-999'), {ok: false});
   assert.equal(writes.length, before, 'a scan while the pad is open posts nothing');
@@ -163,9 +163,9 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   padCb({quantity: 25, entered: 25, packs: false, about: false});
   await tick();
   assert.equal(writes[3].path, '/count');
-  assert.deepEqual(writes[3].body, {pick_code: 'TST27-ALPHA-SUP-1', tote_code: 'C-0050',
+  assert.deepEqual(writes[3].body, {pick_code: 'TST27-ALPHA-SUP-1', tote_code: 'C01J',
     work_line_id: 7, quantity: 25});
-  writes[3].resolve({ok: true, message: '25 in', order: ORDER, tote: 'C-0050',
+  writes[3].resolve({ok: true, message: '25 in', order: ORDER, tote: 'C01J',
     undo_name: '25 Blue Pen'});
   await tick();
   assert.equal(undos.length, 1);
@@ -181,7 +181,7 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   assert.ok(texts(panel).includes(ASK) && find(panel, 'Finish anyway'));
   assert.ok(!texts(panel).includes('Wipes'), 'the question replaces the order');
   find(panel, 'Keep picking').handlers.click();
-  assert.ok(texts(panel).includes('Wipes') && texts(panel).includes('Destination Loc: C-0050'),
+  assert.ok(texts(panel).includes('Wipes') && texts(panel).includes('Destination Loc: C01J'),
     'Keep picking redraws the order with its tote');
   assert.equal(writes.length, 5, 'Keep picking posts nothing');
 
@@ -203,11 +203,11 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   assert.ok(done.indexOf('Short:') > done.indexOf('Scan the next order label or a tote.'));
   assert.ok(done.includes('Item 1: 1 short') && done.includes('Item 10: 10 short'));
   assert.ok(!done.includes('Item 11: 11 short') && done.includes('and 2 more'));
-  p = onScan('C-0051');
+  p = onScan('C01K');
   await tick();
-  assert.deepEqual(writes[7].body, {code: 'C-0051', pick_code: null, tote_code: null});
-  writes[7].resolve({ok: true, message: 'Order open. Destination Loc: C-0051.', order: ORDER,
-    tote: 'C-0051'});
+  assert.deepEqual(writes[7].body, {code: 'C01K', pick_code: null, tote_code: null});
+  writes[7].resolve({ok: true, message: 'Order open. Destination Loc: C01K.', order: ORDER,
+    tote: 'C01K'});
   await p;
   find(panel, 'Finish picking').handlers.click();
   await tick();
@@ -244,15 +244,15 @@ const ORDER = {public_id: 'TST27-ALPHA-SUP-1', department: 'Alpha Team', pickup:
   await tick();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].path, '/resume');
-  writes[0].resolve({ok: true, order: ORDER, tote: 'C-0050',
-    message: 'Back on TST27-ALPHA-SUP-1. Destination Loc: C-0050.'});
+  writes[0].resolve({ok: true, order: ORDER, tote: 'C01J',
+    message: 'Back on TST27-ALPHA-SUP-1. Destination Loc: C01J.'});
   await tick();
-  assert.ok(texts(panel).includes('Destination Loc: C-0050') && texts(panel).includes('Blue Pen'));
-  assert.equal(lastMsg, 'Back on TST27-ALPHA-SUP-1. Destination Loc: C-0050.');
+  assert.ok(texts(panel).includes('Destination Loc: C01J') && texts(panel).includes('Blue Pen'));
+  assert.equal(lastMsg, 'Back on TST27-ALPHA-SUP-1. Destination Loc: C01J.');
   const p = onScan('PEN-123');
   await tick();
   assert.deepEqual(writes[1].body,
-    {code: 'PEN-123', pick_code: 'TST27-ALPHA-SUP-1', tote_code: 'C-0050'});
+    {code: 'PEN-123', pick_code: 'TST27-ALPHA-SUP-1', tote_code: 'C01J'});
   console.log('resume ok');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -276,13 +276,13 @@ const pick = require(process.env.PICK_JS);
 assert.equal(pick.lineCount({kind: 'PLACEHOLDER', picked: 0, needed: 2}), 'nothing to pick');
 assert.equal(pick.lineCount({kind: 'AT_PICKUP', picked: 0, needed: 2}), 'at pickup');
 assert.equal(pick.lineCount({kind: 'COUNTED', picked: 3, needed: 5}), '3 / 5');
-assert.equal(pick.takeText({take: ['U-00412'], untagged: 0}), 'take U-00412');
+assert.equal(pick.takeText({take: ['A0CW'], untagged: 0}), 'take A0CW');
 assert.equal(pick.takeText({take: [], untagged: 1}), '1 untagged asset: tag it first');
-assert.equal(pick.takeText({take: ['U-1'], untagged: 2}),
-  'take U-1 \u00b7 2 untagged assets: tag them first');
+assert.equal(pick.takeText({take: ['A001'], untagged: 2}),
+  'take A001 \u00b7 2 untagged assets: tag them first');
 assert.equal(pick.takeText({take: [], untagged: 0}), '');
-assert.deepEqual(pick.padLines({item: 'Gloves', needed: 246, picked: 150, remaining: 96}, 'C-0050'),
-  ['Gloves', 'Still needed: 96', 'Destination Loc: C-0050']);
+assert.deepEqual(pick.padLines({item: 'Gloves', needed: 246, picked: 150, remaining: 96}, 'C01J'),
+  ['Gloves', 'Still needed: 96', 'Destination Loc: C01J']);
 assert.equal(pick.overText(36), 'Only 36 more needed. Take the extras out.');
 console.log('pure ok');
 """
@@ -304,9 +304,9 @@ def test_resume_keeps_the_sign_in_notice(tmp_path):
     """A flag notice shown at start-up stays when the resumed order's message arrives."""
     path = tmp_path / "pick_resume_notice.js"
     tail = RESUME_TAIL.replace(
-        "assert.equal(lastMsg, 'Back on TST27-ALPHA-SUP-1. Destination Loc: C-0050.');",
+        "assert.equal(lastMsg, 'Back on TST27-ALPHA-SUP-1. Destination Loc: C01J.');",
         "assert.equal(lastMsg, 'Your flag from before sign-in was sent. "
-        "Back on TST27-ALPHA-SUP-1. Destination Loc: C-0050.');")
+        "Back on TST27-ALPHA-SUP-1. Destination Loc: C01J.');")
     assert tail != RESUME_TAIL
     path.write_text("globalThis.NOTICE = 'Your flag from before sign-in was sent.';\n"
                     + FLOW.split("const ORDER")[0] + tail)

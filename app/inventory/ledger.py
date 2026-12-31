@@ -20,19 +20,26 @@ from app.inventory.codes import (
 from app.inventory.audit import ACTION_CONDITION, audit_who, record_unit_change
 from app.inventory.tree import would_cycle
 from app.models import (
-    InvContainer, InvContainerKind, InvMovement, InvStock, InvUnit,
+    InvContainer, InvContainerKind, InvLabelAlias, InvMovement, InvStock, InvUnit,
     InvUnitIdentifier, SupplyItem,
 )
 from app.models.constants import (
     INV_ACTION_ADD, INV_ACTION_ADJUST, INV_ACTION_DISCARD, INV_ACTION_MOVE,
     INV_CONDITION_FOUND, INV_CONDITION_IN_SERVICE,
     INV_CONDITION_LOST, INV_CONDITION_REPAIR, INV_CONDITION_RETIRED,
+    INV_ALIAS_LABEL, INV_CODE_ACTIVE, INV_CODE_ENTITY_CONTAINER, INV_CODE_ENTITY_UNIT,
     INV_DISCARD_REASONS, INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG,
     INV_IDENT_UNIQUE_KINDS, INV_IDENT_VENDOR_TAG, INV_OWNERSHIP_OWNED,
 )
 
-# The kinds that serve as a unit's number and its barcode.
-NUMBER_KINDS = (INV_IDENT_MAGFEST_TAG, INV_IDENT_FESTOPS_LABEL)
+# An owned asset's number is its A code, stored as a FESTOPS_LABEL identifier.
+# A MAGFest tag sits beside it as a second number; neither replaces the other.
+NUMBER_KINDS = (INV_IDENT_FESTOPS_LABEL,)
+# Every kind a person may scan as an asset's number; a serial must never equal one.
+ASSET_NUMBER_KINDS = (INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG)
+
+C_FOR_A_PLACE = "A C label is for a container that moves. Use a P label for a place."
+P_FOR_A_MOVER = "A P label is for a place. Use a C label for a container that moves."
 
 # Marks the ADJUST written when a move takes more than the app thinks is there.
 SHORT_MOVE_NOTE = "short move"
@@ -275,9 +282,9 @@ def _active_numbers(unit: InvUnit, kinds=NUMBER_KINDS) -> list[InvUnitIdentifier
 
 
 def add_identifier(unit: InvUnit, kind: str, value: str) -> InvUnitIdentifier:
-    """Attach an identifier. An owned unit keeps one number, a tag or a label.
+    """Attach an identifier. An owned unit keeps one A code; a tag may sit beside it.
 
-    Rented units are exempt: they carry an R- label and may also hold a tag.
+    Rented units are exempt from the one-code rule.
     """
     # Every write of an identifier passes here; a card value stored on a unit
     # would make the resolver and the sign-in screen disagree about a scan.
@@ -312,20 +319,51 @@ def add_identifier(unit: InvUnit, kind: str, value: str) -> InvUnitIdentifier:
     return identifier
 
 
+def _registry_row(identifier: InvUnitIdentifier):
+    """The registry row behind an A code identifier, or None for any other identifier."""
+    from app.inventory import labels  # labels imports this module
+    if identifier.kind != INV_IDENT_FESTOPS_LABEL:
+        return None
+    row = labels.lookup(identifier.normalized_value)
+    # Codes recorded before the registry, and test fixtures, have no row.
+    if row is None or row.entity_type != INV_CODE_ENTITY_UNIT \
+            or row.entity_id != identifier.unit_id:
+        return None
+    return row
+
+
 def retire_identifier(identifier: InvUnitIdentifier) -> None:
-    """Free an identifier's code for reuse. The row stays as history."""
+    """Free an identifier's code for reuse; an A code is also retired in the registry.
+
+    The row stays as history.
+    """
+    from app.inventory import labels
     if identifier.retired_at is None:
         identifier.retired_at = datetime.utcnow()
+        row = _registry_row(identifier)
+        if row is not None:
+            labels.retire(row.code)
         db.session.flush()
 
 
+def restore_identifier(identifier: InvUnitIdentifier) -> None:
+    """Put back an identifier an undone retirement took, its registry code included."""
+    from app.inventory import labels
+    identifier.retired_at = None
+    row = _registry_row(identifier)
+    if row is not None:
+        labels.unretire(row.code, INV_CODE_ENTITY_UNIT, identifier.unit_id)
+
+
 def replace_number(unit: InvUnit, kind: str, value: str, actor: Actor) -> InvUnitIdentifier:
-    """Give a unit a new number and retire the old one.
+    """Give a unit a new number of `kind` and retire its old one of that kind.
 
     Replacing a number with itself returns the existing row. A code held by
-    another active unit is refused before anything is retired.
+    another active unit is refused before anything is retired. A new A code
+    must be a printed label that no asset holds yet; it is bound to this unit.
     """
-    if kind not in NUMBER_KINDS:
+    from app.inventory import labels
+    if kind not in ASSET_NUMBER_KINDS:
         raise InventoryError(f"{kind} is not an asset number.")
     # Refused before any retirement; on SQLite the savepoint below does not undo one.
     if is_card_code(value):
@@ -334,11 +372,20 @@ def replace_number(unit: InvUnit, kind: str, value: str, actor: Actor) -> InvUni
         normalized = normalize_identifier(kind, value or "")
     except ValueError as error:
         raise InventoryError(str(error)) from error
-    # An owned unit has one number of either kind; a rented unit replaces its own kind.
-    kinds = NUMBER_KINDS if unit.ownership == INV_OWNERSHIP_OWNED else (kind,)
-    current = _active_numbers(unit, kinds)
+    code = None
+    if kind == INV_IDENT_FESTOPS_LABEL:
+        code = labels.label_code(value)
+        if code is None or code[0] != labels.PREFIX_ASSET:
+            raise InventoryError(
+                "Type a printed A label, or use Give this asset an A number.")
+        normalized = code
+        # Read before any retirement; on SQLite the savepoint below does not undo one.
+        refusal = labels.bind_refusal(code)
+        if refusal:
+            raise InventoryError(refusal)
+    current = _active_numbers(unit, (kind,))
     for identifier in current:
-        if identifier.kind == kind and identifier.normalized_value == normalized:
+        if identifier.normalized_value == normalized:
             return identifier
     if normalized and _is_taken(unit, kind, normalized):
         raise _already_taken(normalized)
@@ -347,7 +394,10 @@ def replace_number(unit: InvUnit, kind: str, value: str, actor: Actor) -> InvUni
     with savepoint():
         for identifier in current:
             retire_identifier(identifier)
-        return add_identifier(unit, kind, value)
+        # After the old code retires: a unit holds one ACTIVE registry row.
+        if code is not None:
+            labels.bind(code, INV_CODE_ENTITY_UNIT, unit.id)
+        return add_identifier(unit, kind, code or value)
 
 
 def _retirement_codes(unit: InvUnit) -> list[InvUnitIdentifier]:
@@ -368,8 +418,9 @@ def _retirement_codes(unit: InvUnit) -> list[InvUnitIdentifier]:
 def set_condition(unit: InvUnit, condition: str) -> None:
     """Set a unit's lasting condition; retiring a unit retires its identifiers.
 
-    Leaving RETIRED gives back the codes the retirement took. It refuses, changing
-    nothing, when another asset has since taken one of them.
+    Leaving RETIRED gives back the codes the retirement took, except the A code:
+    a retired code stays retired, and the asset is given a new one. It refuses,
+    changing nothing, when another asset has since taken one of them.
     """
     if condition not in INV_CONDITIONS:
         raise InventoryError(f"{condition} is not a condition.")
@@ -384,7 +435,8 @@ def set_condition(unit: InvUnit, condition: str) -> None:
                 f"{holder.name} is already the name of another asset. Rename one first.")
     restored = []
     if unit.condition == INV_CONDITION_RETIRED and condition != INV_CONDITION_RETIRED:
-        restored = _retirement_codes(unit)
+        restored = [identifier for identifier in _retirement_codes(unit)
+                    if identifier.kind != INV_IDENT_FESTOPS_LABEL]
         for identifier in restored:
             unique = (identifier.kind in INV_IDENT_UNIQUE_KINDS
                       or identifier.kind == INV_IDENT_VENDOR_TAG)
@@ -477,10 +529,28 @@ def _lock_container(container: InvContainer) -> InvContainer:
             .with_for_update().populate_existing().one())
 
 
+def _letter_refusal(code: str, kind: InvContainerKind) -> str | None:
+    """Why `kind` cannot carry a label with this letter, or None when it can."""
+    from app.inventory import labels  # labels imports this module
+    if code[:1] == labels.PREFIX_CONTAINER and kind.is_fixed:
+        return C_FOR_A_PLACE
+    if code[:1] == labels.PREFIX_PLACE and not kind.is_fixed:
+        return P_FOR_A_MOVER
+    return None
+
+
 def create_container(label_code, kind: InvContainerKind, actor, parent=None,
                      name=None) -> InvContainer:
-    """Create a container. The caller has already checked the label was issued."""
+    """Create a container on a printed label and bind the label to it.
+
+    A C label goes on something that moves and a P label on a place; the kind's
+    is_fixed decides which. The registry refuses a label never printed or already used.
+    """
+    from app.inventory import labels
     code = normalize_code(label_code)
+    refusal = _letter_refusal(code, kind)
+    if refusal:
+        raise InventoryError(refusal)
     if _container_exists(code):
         raise InventoryError(f"{code} is already a container.")
     container = InvContainer(label_code=code, kind_id=kind.id,
@@ -496,9 +566,38 @@ def create_container(label_code, kind: InvContainerKind, actor, parent=None,
             db.session.flush()
     except IntegrityError as error:
         raise InventoryError(f"{code} is already a container.") from error
+    labels.bind(code, INV_CODE_ENTITY_CONTAINER, container.id)
     _movement(INV_ACTION_ADD, actor, subject_container_id=container.id,
               to_container_id=parent.id if parent else None)
     return container
+
+
+def recode_container(container: InvContainer, new_kind: InvContainerKind, actor) -> str:
+    """Move a container between a movable and a fixed kind under a new label; return the code.
+
+    The old code is retired and kept as an alias, so the relabel list shows the
+    label to replace and the old label still scans until it is replaced.
+    """
+    from app.inventory import labels
+    old = container.label_code
+    row = labels.lookup(old)
+    # Containers labelled before the registry, and test fixtures, have no row.
+    if row is not None and row.status == INV_CODE_ACTIVE \
+            and row.entity_type == INV_CODE_ENTITY_CONTAINER and row.entity_id == container.id:
+        labels.retire(old)
+    prefix = labels.PREFIX_PLACE if new_kind.is_fixed else labels.PREFIX_CONTAINER
+    new = labels.issue(prefix, INV_CODE_ENTITY_CONTAINER, container.id)
+    container.label_code = new
+    container.kind_id = new_kind.id
+    # An older label for this container now leads to the new code.
+    (db.session.query(InvLabelAlias)
+     .filter_by(entity_type=INV_CODE_ENTITY_CONTAINER, entity_id=container.id)
+     .update({InvLabelAlias.new_code: new}, synchronize_session="fetch"))
+    db.session.add(InvLabelAlias(old_code=old, old_kind=INV_ALIAS_LABEL,
+                                 entity_type=INV_CODE_ENTITY_CONTAINER,
+                                 entity_id=container.id, new_code=new))
+    db.session.flush()
+    return new
 
 
 def move_container(container, new_parent, actor) -> InvMovement:

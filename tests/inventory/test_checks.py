@@ -38,7 +38,7 @@ def tv_checklist(inv, event):
     remote = InvCheckItem(item_id=tv_item.id, position=1, prompt="Remote present?",
                           missing_means="NOTE", is_active=True)
     db.session.add_all([power, remote])
-    where = make_container(inv, "C-0001", kind="BIN")
+    where = make_container(inv, "C001", kind="BIN")
     tv = add_unit(tv_item, where, ACTOR, [("MAGFEST_TAG", "TECH00412"), ("SERIAL", "SN4471")])
     tv2 = add_unit(tv_item, where, ACTOR, [("MAGFEST_TAG", "TECH00413")])
     printer = add_unit(printer_item, where, ACTOR,
@@ -184,3 +184,16 @@ def test_a_pass_returns_a_found_asset_to_service(inv, event, tv_checklist):
     check = open_check(t.tv, "UNIT", ACTOR, event)
     finish_check(check, {t.power.id: "YES", t.remote.id: "YES"}, ACTOR)
     assert t.tv.condition == "IN_SERVICE" and check.previous_condition == "FOUND"
+
+
+def test_a_serial_equal_to_a_magfest_tag_is_still_refused(tv_checklist):
+    from app.inventory.checks import checked_serial
+    with pytest.raises(InventoryError, match="TECH00413 is an asset number, not a serial"):
+        checked_serial(tv_checklist.tv, "TECH00413")
+
+
+def test_unit_code_is_the_a_number_beside_a_tag(tv_checklist):
+    from app.inventory.unit_station import give_unit_number
+    assert unit_code(tv_checklist.tv) == "TECH00412"
+    code = give_unit_number(tv_checklist.tv)
+    assert unit_code(tv_checklist.tv) == code

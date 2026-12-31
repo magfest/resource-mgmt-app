@@ -7,9 +7,10 @@ from app.inventory.cards import default_event
 from app.inventory.checks import NO_EVENT
 from app.inventory.codes import normalize_code
 from app.inventory.devices import COOKIE_MAX_AGE, COOKIE_NAME, redeem_enroll_code
+from app.inventory import labels
 from app.inventory.ledger import InventoryError
 from app.inventory.shifts import current_shift
-from app.models import InvContainer
+from app.models import InvContainer, InvLabelPrefix
 from app.models.constants import (
     INV_STATION_COUNT, INV_STATION_LOOKUP, INV_STATION_MOVE, INV_STATION_NAMES, INV_STATION_PICK,
     INV_STATION_PRINT, INV_STATION_RECEIVE, INV_STATION_UNIT,
@@ -99,6 +100,13 @@ def scan_receive_page():
         who=who)
 
 
+def _label_rule() -> dict:
+    """The label shape and container letters a station script checks before it asks the server."""
+    active = {p.letter for p in InvLabelPrefix.query.filter_by(is_active=True)}
+    return {"label_alphabet": labels.ALPHABET, "label_length": labels.CODE_LENGTH,
+            "container_prefixes": "".join(x for x in labels.CONTAINER_PREFIXES if x in active)}
+
+
 @inventory_bp.get("/scan/count")
 @require_scanner
 def scan_count_page():
@@ -116,7 +124,7 @@ def scan_count_page():
     return render_template(
         "inventory/scan/count.html", station=INV_STATION_COUNT,
         station_name=INV_STATION_NAMES[INV_STATION_COUNT], is_device=principal.is_device,
-        who=who)
+        who=who, **_label_rule())
 
 
 @inventory_bp.get("/scan/move")
@@ -136,7 +144,7 @@ def scan_move_page():
     return render_template(
         "inventory/scan/move.html", station=INV_STATION_MOVE,
         station_name=INV_STATION_NAMES[INV_STATION_MOVE], is_device=principal.is_device,
-        who=who)
+        who=who, **_label_rule())
 
 
 @inventory_bp.get("/scan/pick")

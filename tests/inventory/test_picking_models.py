@@ -26,7 +26,7 @@ def _tote(pick, container):
 
 
 def test_a_tote_joins_one_pick_per_event(alloc, inv):
-    tote = make_container(inv, "C-0050", kind="BIN")
+    tote = make_container(inv, "C01J", kind="BIN")
     first = _pick(alloc, alloc.alpha, "TST27-ALPHA-SUP-1")
     second = _pick(alloc, alloc.beta, "TST27-BETA-SUP-1")
     _tote(first, tote)
@@ -35,7 +35,7 @@ def test_a_tote_joins_one_pick_per_event(alloc, inv):
 
 
 def test_the_same_tote_serves_a_later_event(alloc, inv):
-    tote = make_container(inv, "C-0050", kind="BIN")
+    tote = make_container(inv, "C01J", kind="BIN")
     _tote(_pick(alloc, alloc.alpha, "TST27-ALPHA-SUP-1"), tote)
     _tote(_pick(alloc, alloc.alpha, "TST28-ALPHA-SUP-1", event=alloc.other_event), tote)
     assert InvPickTote.query.count() == 2

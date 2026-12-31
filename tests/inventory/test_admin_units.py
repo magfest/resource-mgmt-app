@@ -16,7 +16,7 @@ ACTOR = Actor(user_id="test:invadmin")
 @pytest.fixture
 def unit(inv):
     unit = add_unit(inv.laptop, None, ACTOR, [
-        ("FESTOPS_LABEL", "U-0001"), ("SERIAL", "SN-ABC123"), ("MAC", "aa:bb:cc:dd:ee:ff")])
+        ("FESTOPS_LABEL", "A001"), ("SERIAL", "SN-ABC123"), ("MAC", "aa:bb:cc:dd:ee:ff")])
     db.session.commit()
     return unit
 
@@ -38,7 +38,7 @@ def _search(client, q):
 
 def test_search_by_tag_serial_fragment_and_mac(client, unit):
     login(client, "test:operator")
-    for q in ("U-0001", "abc12", "AA-BB-CC-DD-EE-FF", "aabbccddeeff"):
+    for q in ("A001", "abc12", "AA-BB-CC-DD-EE-FF", "aabbccddeeff"):
         page = _search(client, q)
         assert f"/inv/admin/units/{unit.id}" in page, q
         assert "Laptop" in page
@@ -63,7 +63,7 @@ def test_row_shows_open_flag_count_and_unit_page_lists_flags(client, unit):
     raise_flag(ACTOR, "COUNT", "DAMAGED", unit=unit, note="Dented")
     db.session.commit()
     login(client, "test:operator")
-    assert "1 open" in _search(client, "U-0001")
+    assert "1 open" in _search(client, "A001")
     page = client.get(f"/inv/admin/units/{unit.id}").get_data(as_text=True)
     assert "Dented" in page and "SN-ABC123" in page
 
@@ -80,7 +80,8 @@ def test_admin_corrects_serial_and_item_then_prints_new_text(client, inv, unit, 
     jobs = db.session.query(InvPrintJob).all()
     assert len(jobs) == 1
     rows = dict(map(tuple, jobs[0].fields["rows"]))
-    assert rows["Serial"] == "SN-NEW999" and rows["Item"] == "Wireless Access Point"
+    assert rows["Serial"] == "SN-NEW999"
+    assert jobs[0].fields["title"] == "Wireless Access Point"
     assert jobs[0].unit_id == unit.id
 
 
@@ -132,7 +133,7 @@ def test_label_shaped_serial_is_refused_and_saves_nothing(client, unit):
     login(client, "test:invadmin")
     before = db.session.query(InvUnitIdentifier).count()
     resp = client.post(f"/inv/admin/units/{unit.id}/identifiers",
-                       data={"kind": "SERIAL", "value": "U-0099"}, follow_redirects=True)
+                       data={"kind": "SERIAL", "value": "U-00099"}, follow_redirects=True)
     assert "not a serial" in resp.get_data(as_text=True)
     assert db.session.query(InvUnitIdentifier).count() == before
 
@@ -146,11 +147,11 @@ def _add_serial(client, unit, value):
 
 
 def test_a_serial_another_unit_holds_is_refused_naming_that_unit(client, inv, unit):
-    add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "U-0002"), ("SERIAL", "SN-OTHER")])
+    add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "A002"), ("SERIAL", "SN-OTHER")])
     db.session.commit()
     login(client, "test:invadmin")
     page = _add_serial(client, unit, "sn-other")
-    assert "sn-other belongs to U-0002. Nothing was changed." in page
+    assert "sn-other belongs to A002. Nothing was changed." in page
 
 
 def test_a_model_barcode_is_refused_as_a_serial(client, inv, unit):
@@ -184,19 +185,19 @@ def test_a_sign_in_card_is_refused_as_a_tag_and_stores_nothing(client, unit, kin
 
 def test_the_units_own_number_is_refused_as_a_serial(client, unit):
     login(client, "test:invadmin")
-    assert "U-0001 is an asset number, not a serial number. Scan the SERIAL." in _add_serial(
-        client, unit, "U-0001")
+    assert "A001 is an asset number, not a serial number. Scan the SERIAL." in _add_serial(
+        client, unit, "A001")
 
 
-def test_a_new_tag_replaces_the_units_number(client, unit):
+def test_a_new_tag_sits_beside_the_a_number(client, unit):
     login(client, "test:invadmin")
     client.post(f"/inv/admin/units/{unit.id}/identifiers",
                 data={"kind": "MAGFEST_TAG", "value": "TECH412"}, follow_redirects=True)
-    assert resolve("TECH412").kind == KIND_UNIT
-    assert resolve("U-0001").kind != KIND_UNIT
+    assert resolve("TECH412").unit.id == unit.id
+    assert resolve("A001").unit.id == unit.id
     active = {i.kind for i in db.session.query(InvUnitIdentifier)
               .filter_by(unit_id=unit.id, retired_at=None)}
-    assert active == {"MAGFEST_TAG", "SERIAL", "MAC"}
+    assert active == {"FESTOPS_LABEL", "MAGFEST_TAG", "SERIAL", "MAC"}
 
 
 def _audit(unit):
@@ -217,8 +218,8 @@ def test_each_correction_records_who_and_what_changed(client, inv, unit):
     assert [(a, who) for a, who, _ in events] == [
         ("ADD_CODE", "test:invadmin"), ("ITEM", "test:invadmin"), ("CONDITION", "test:invadmin")]
     codes = events[0][2]["codes"]
-    assert "Label U-0001" in codes["old"] and "Label U-0001" not in codes["new"]
-    assert "Asset tag TECH412" in codes["new"]
+    assert "Label A001" in codes["old"] and "Label A001" in codes["new"]
+    assert "Asset tag TECH412" in codes["new"] and "Asset tag TECH412" not in codes["old"]
     assert events[1][2] == {"item": {"old": "Laptop", "new": "Wireless Access Point"}}
     assert events[2][2] == {"condition": {"old": "IN_SERVICE", "new": "REPAIR"}}
     page = client.get(base).get_data(as_text=True)
@@ -237,7 +238,7 @@ def test_retiring_a_unit_records_the_codes_it_retired(client, unit):
 def test_refused_or_unchanged_corrections_record_nothing(client, unit, printer):
     login(client, "test:invadmin")
     base = f"/inv/admin/units/{unit.id}"
-    client.post(f"{base}/identifiers", data={"kind": "SERIAL", "value": "U-0099"})
+    client.post(f"{base}/identifiers", data={"kind": "SERIAL", "value": "U-00099"})
     client.post(f"{base}/condition", data={"condition": "IN_SERVICE"})
     client.post(f"{base}/print", data={"mode": "CURRENT_DETAILS"})
     assert _audit(unit) == []
@@ -309,7 +310,7 @@ def test_units_search_shows_name_before_number(client, unit):
     unit.name_key = "mag-tv-107"
     db.session.commit()
     login(client, "test:operator")
-    assert "MAG-TV-107" in _search(client, "U-0001")
+    assert "MAG-TV-107" in _search(client, "A001")
 
 
 def _tvs(inv):
@@ -528,7 +529,7 @@ def _numbers(unit):
         unit_id=unit.id, retired_at=None, kind="FESTOPS_LABEL")]
 
 
-GIVE = "Give this asset a U- number and print"
+GIVE = "Give this asset an A number and print"
 
 
 def test_admin_gives_an_unnumbered_unit_a_u_number_and_prints(client, bare, printer):
@@ -537,7 +538,7 @@ def test_admin_gives_an_unnumbered_unit_a_u_number_and_prints(client, bare, prin
     assert GIVE in client.get(f"{base}?tab=edit").get_data(as_text=True)
     resp = client.post(f"{base}/give-number", follow_redirects=True)
     (code,) = _numbers(bare)
-    assert code.startswith("U-")
+    assert code[0] == "A" and len(code) == 4
     assert f"{code} added and sent to the printer." in resp.get_data(as_text=True)
     (job,) = db.session.query(InvPrintJob).all()
     assert job.unit_id == bare.id and job.code == code
@@ -553,7 +554,7 @@ def test_give_number_is_refused_when_the_unit_has_one(client, unit, printer):
     assert GIVE not in client.get(f"{base}?tab=edit").get_data(as_text=True)
     resp = client.post(f"{base}/give-number", follow_redirects=True)
     assert "already has a number" in resp.get_data(as_text=True)
-    assert _numbers(unit) == ["U-0001"]
+    assert _numbers(unit) == ["A001"]
     assert db.session.query(InvPrintJob).count() == 0 and _audit(unit) == []
 
 
@@ -671,15 +672,15 @@ def test_flag_on_a_unit_with_no_number_reads_in_words(client, nameless_number):
 
 def test_second_give_number_is_refused_when_the_first_won_the_race(
         client, unit, printer, monkeypatch):
-    from app.models import InvLabelSequence
+    from app.models import InvLabelCode
     monkeypatch.setattr("app.routes.inventory.admin_units._can_give_number", lambda u: True)
     login(client, "test:invadmin")
-    before = db.session.query(InvLabelSequence.next_value).filter_by(prefix="U").scalar()
+    before = InvLabelCode.query.count()
     resp = client.post(f"/inv/admin/units/{unit.id}/give-number", follow_redirects=True)
     assert "This asset already has a number." in resp.get_data(as_text=True)
-    assert _numbers(unit) == ["U-0001"]
+    assert _numbers(unit) == ["A001"]
     assert db.session.query(InvPrintJob).count() == 0
-    assert db.session.query(InvLabelSequence.next_value).filter_by(prefix="U").scalar() == before
+    assert InvLabelCode.query.count() == before
 
 
 def _list(client, **args):
@@ -795,7 +796,7 @@ def test_units_list_cells_for_a_checked_named_unit(client, inv):
     from app.inventory.printing import local_day
     from datetime import datetime, timedelta
     _, (u,) = _week_units(inv, 1, names=["Front desk"])
-    box = make_container(inv, "C-7001", kind="BIN", name="Back shelf")
+    box = make_container(inv, "C6TS", kind="BIN", name="Back shelf")
     u.current_container_id = box.id
     db.session.commit()
     _check(u, 3)
@@ -861,14 +862,14 @@ def test_units_list_query_count_is_fixed(client, inv):
 def test_page_shows_where_and_counts(client, inv):
     from tests.inventory.helpers import make_container
     _, units = _week_units(inv, 2)
-    bin_ = make_container(inv, "C-7001", kind="BIN", name="Back shelf")
+    bin_ = make_container(inv, "C6TS", kind="BIN", name="Back shelf")
     units[0].current_container_id = bin_.id
     db.session.commit()
     _check(units[0], 2)
     login(client, "test:operator")
     page = _list(client, since=_since(10)).get_data(as_text=True)
     assert "2 assets, 1 of 2 checked since" in page and ", 0 broken" in page
-    assert "C-7001 Back shelf" in page
+    assert "C6TS Back shelf" in page
     assert ">More filters<" in page
 
 
@@ -977,7 +978,7 @@ def test_csv_does_not_query_per_unit(client, inv):
             db.session.add(kind)
             db.session.flush()
             inv.kinds[f"K{i}"] = kind
-            box = make_container(inv, f"C-72{i:02d}", kind=f"K{i}")
+            box = make_container(inv, f"C1{i:02d}", kind=f"K{i}")
             unit = add_unit(inv.laptop, box, ACTOR, [("FESTOPS_LABEL", f"QC-{i:03d}")])
             db.session.flush()
             db.session.add(InvPrepStatus(unit_id=unit.id, event_cycle_id=event.id,
@@ -1033,7 +1034,7 @@ def test_unit_page_without_a_default_event_still_says_where(client, unit):
 
 def test_unit_page_without_a_default_event_shows_the_container(client, inv):
     from tests.inventory.helpers import make_container
-    box = make_container(inv, "C-9003", name="Shelf three")
+    box = make_container(inv, "C8SB", name="Shelf three")
     u = add_unit(inv.laptop, box, ACTOR, [("FESTOPS_LABEL", "PL-003")])
     db.session.commit()
     login(client, "test:operator")
@@ -1042,7 +1043,7 @@ def test_unit_page_without_a_default_event_shows_the_container(client, inv):
 
 def test_units_csv_says_where_for_a_placed_unit_with_no_check(client, inv):
     from tests.inventory.helpers import make_container
-    box = make_container(inv, "C-9004", name="Shelf four")
+    box = make_container(inv, "C8SC", name="Shelf four")
     add_unit(inv.laptop, box, ACTOR, [("FESTOPS_LABEL", "PL-004")])
     db.session.commit()
     login(client, "test:operator")
@@ -1052,7 +1053,7 @@ def test_units_csv_says_where_for_a_placed_unit_with_no_check(client, inv):
 def test_unit_page_shows_where_for_a_placed_unit(client, inv):
     from tests.inventory.helpers import make_container
     event, _ = _week_units(inv, 0)
-    box = make_container(inv, "C-9001", name="Shelf nine")
+    box = make_container(inv, "C8S9", name="Shelf nine")
     u = add_unit(inv.laptop, box, ACTOR, [("FESTOPS_LABEL", "PL-001")])
     db.session.commit()
     _prep(event, u, "CHECKED")
@@ -1083,7 +1084,7 @@ def test_page_opens_on_about(client, unit):
 
 def test_asset_page_shows_its_allocation(client, alloc):
     from tests.inventory.helpers import make_allocation, make_asset, supply_line
-    asset = make_asset(alloc.tv, "U-0001")
+    asset = make_asset(alloc.tv, "A001")
     make_allocation(asset, supply_line(alloc, alloc.alpha, 1, notes="one 4K"))
     db.session.commit()
     login(client, "test:invadmin")
@@ -1117,7 +1118,7 @@ def test_edit_tab_for_operator_has_print_only(client, unit):
 def test_error_returns_to_edit(client, unit):
     login(client, "test:invadmin")
     resp = client.post(f"/inv/admin/units/{unit.id}/identifiers",
-                       data={"kind": "SERIAL", "value": "U-0099"})
+                       data={"kind": "SERIAL", "value": "U-00099"})
     assert resp.headers["Location"].endswith("tab=edit")
     resp = client.post(f"/inv/admin/units/{unit.id}/give-number")
     assert resp.headers["Location"].endswith("tab=edit")
@@ -1198,7 +1199,7 @@ def test_about_tab_shows_migrated_notes_with_source_words_and_no_byline(client, 
     assert "Unknown" not in page
 
 
-def _named_unit(inv, name="MAG-TV-107", number="U-7001", container=None):
+def _named_unit(inv, name="MAG-TV-107", number="A6TS", container=None):
     u = add_unit(inv.laptop, container, ACTOR, [("FESTOPS_LABEL", number)], name=name)
     db.session.commit()
     return u
@@ -1210,7 +1211,7 @@ def test_unit_page_header_has_name_pill_and_number(client, inv):
     page = _page(client, u)
     head = page[page.index("<h1"):page.index("</h1>")]
     assert "MAG-TV-107" in head and "pill-approved" in head and "In service" in head
-    assert "U-7001" not in head and "U-7001" in page[page.index("</h1>"):page.index('class="request-tab-nav"')]
+    assert "A6TS" not in head and "A6TS" in page[page.index("</h1>"):page.index('class="request-tab-nav"')]
 
 
 def _subline(page):
@@ -1317,7 +1318,7 @@ def test_unit_page_query_count_does_not_grow_with_history(client, inv):
     from tests.inventory.helpers import make_container
     event = EventCycle(code="SMF2027", name="SMF 2027", is_active=True, is_default=True)
     db.session.add(event)
-    boxes = [make_container(inv, f"C-95{i:02d}") for i in range(2)]
+    boxes = [make_container(inv, f"C2{i:02d}") for i in range(2)]
 
     def build(tag, n):
         u = add_unit(inv.laptop, boxes[0], ACTOR, [("FESTOPS_LABEL", tag)])
@@ -1333,7 +1334,7 @@ def test_unit_page_query_count_does_not_grow_with_history(client, inv):
         db.session.commit()
         return u.id
 
-    small_id, big_id = build("U-7101", 2), build("U-7102", 20)
+    small_id, big_id = build("A6XX", 2), build("A6XY", 20)
     login(client, "test:invadmin")
 
     def measured(unit_id):
@@ -1407,12 +1408,12 @@ def test_add_number_with_an_unknown_kind_says_number(client, unit):
 
 
 def test_assets_list_filters_found(client, inv, unit):
-    other = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "U-0777")])
+    other = add_unit(inv.laptop, None, ACTOR, [("FESTOPS_LABEL", "A0R9")])
     unit.condition = "FOUND"
     db.session.commit()
     login(client, "test:invadmin")
     html = client.get("/inv/admin/units?show=found").get_data(as_text=True)
-    assert "U-0001" in html and "U-0777" not in html
+    assert "A001" in html and "A0R9" not in html
     assert other.condition == "IN_SERVICE"
 
 
@@ -1424,11 +1425,11 @@ def test_assets_page_marks_the_found_button_pressed(client, inv, unit):
 
 def test_an_allocated_asset_cannot_change_item(client, alloc):
     from tests.inventory.helpers import make_allocation, make_asset, supply_line
-    unit = make_asset(alloc.tv, "U-0001")
+    unit = make_asset(alloc.tv, "A001")
     make_allocation(unit, supply_line(alloc, alloc.alpha, 1))
     db.session.commit()
     login(client, "test:invadmin")
     resp = client.post(f"/inv/admin/units/{unit.id}/item", data={"item_id": str(alloc.printer.id)})
     assert db.session.get(InvUnit, unit.id).item_id == alloc.tv.id
     page = client.get(resp.headers["Location"]).get_data(as_text=True)
-    assert "U-0001 is allocated. Release it before changing its item." in page
+    assert "A001 is allocated. Release it before changing its item." in page

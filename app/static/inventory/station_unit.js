@@ -227,7 +227,7 @@
     if (held.tagRequired) {
       box.appendChild(el('div', 'chk-step', MESSAGES.tagRequired));
     } else {
-      box.appendChild(button('Give it a U- number', 'chk-big', giveNumber));
+      box.appendChild(button('Give it an A number', 'chk-big', giveNumber));
       box.appendChild(el('div', 'chk-step', MESSAGES.orTag));
     }
     box.appendChild(button('Cancel', 'chk-small', cancelHeld));
@@ -310,7 +310,7 @@
     check = createCheck(Object.assign({}, answer, extra || {}));
     keepAlive.reset();
     phase = 'check';
-    S.showMessage('', 'info');
+    S.showMessage(answer.note || '', 'info');
     S.feedback('ok');
     render();
     refocus();
@@ -380,7 +380,8 @@
     result = null;
     S.setFlagSubject(null);
     S.feedback('ok');
-    S.showMessage((card.name || 'The asset') + ' is on ' + answer.placed + '.', 'ok');
+    S.showMessage((card.name || 'The asset') + ' is on ' + answer.placed + '.' +
+                  (answer.note ? ' ' + answer.note : ''), 'ok');
     render();
     refocus();
     return {ok: true};

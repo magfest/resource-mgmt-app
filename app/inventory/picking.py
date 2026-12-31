@@ -15,7 +15,6 @@ from sqlalchemy.orm import joinedload
 from app import db
 from app.inventory.checks import unit_code
 from app.inventory.codes import normalize_code
-from app.inventory.labels import PREFIX_ITEM
 from app.inventory.ledger import InventoryError
 from app.models import (
     Department, EventCycle, InvAllocation, InvContainer, InvPick, InvPickEntry, InvPickTote,
@@ -603,18 +602,18 @@ def pool_check(rows: list[OrderRow]) -> list[PoolRow]:
 
 @dataclass(frozen=True)
 class NoBarcodeRow:
-    """A counted item that cannot be picked yet; `numbered` means it has an I- number."""
+    """A counted item that cannot be picked yet; `numbered` means it has a Q code."""
     item: SupplyItem
     orders: tuple[str, ...]
     numbered: bool
 
 
 def no_barcode_items(rows: list[OrderRow]) -> list[NoBarcodeRow]:
-    """List counted items on open orders that have no barcode label yet, with their orders.
+    """List counted items on open orders whose Q label is not printed yet, with their orders.
 
-    Counted items are picked by barcode only, so each needs its I- label first. An I-
-    number counts as labeled only once an item label for it was sent to a printer; a
-    downloaded .zpl file leaves no record. A maker barcode is printed on the box.
+    Counted items are picked by their Q label only, so a maker barcode does not count.
+    A Q code counts as labeled once an item label for it was sent to a printer; a
+    downloaded .zpl file leaves no record.
     """
     found: dict[int, tuple[SupplyItem, list[str]]] = {}
     for row in rows:
@@ -622,22 +621,16 @@ def no_barcode_items(rows: list[OrderRow]) -> list[NoBarcodeRow]:
             # A TechOps printer line riding on the order has no Supply item.
             if line.kind != LINE_COUNTED:
                 continue
-            barcode = line.item.barcode
-            if not barcode or _is_item_number(barcode):
-                ids = found.setdefault(line.item.id, (line.item, []))[1]
-                if row.work_item.public_id not in ids:
-                    ids.append(row.work_item.public_id)
-    numbers = {item.barcode for item, _ in found.values() if item.barcode}
+            ids = found.setdefault(line.item.id, (line.item, []))[1]
+            if row.work_item.public_id not in ids:
+                ids.append(row.work_item.public_id)
+    numbers = {item.label_code for item, _ in found.values() if item.label_code}
     sent = {code for (code,) in db.session.query(InvPrintJob.code).filter(
         InvPrintJob.job_type == INV_JOB_ITEM, InvPrintJob.status == INV_JOB_SENT,
         InvPrintJob.code.in_(numbers))} if numbers else set()
-    return [NoBarcodeRow(item, tuple(ids), bool(item.barcode))
+    return [NoBarcodeRow(item, tuple(ids), bool(item.label_code))
             for item, ids in sorted(found.values(), key=lambda pair: pair[0].item_name.casefold())
-            if item.barcode not in sent]
-
-
-def _is_item_number(code: str) -> bool:
-    return code.upper().startswith(f"{PREFIX_ITEM}-")
+            if item.label_code is None or item.label_code not in sent]
 
 
 # Orders whose shortfall is known: someone has started picking them.

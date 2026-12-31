@@ -16,7 +16,7 @@
   </label>
   <label>Size
     <select name="size">
-      {% for value, label in sizes %}<option value="{{ value }}" {{ 'selected' if p and size_value((p.width_in|float, p.height_in|float)) == value }}>{{ label }}</option>{% endfor %}
+      {% for value, label in size_choices(p) %}<option value="{{ value }}" {{ 'selected' if p and size_value((p.width_in|float, p.height_in|float)) == value }}>{{ label }}</option>{% endfor %}
     </select>
   </label>
   <label>Stock <input type="text" name="stock" maxlength="64" placeholder="Permanent" value="{{ (p.stock or '') if p else '' }}"></label>

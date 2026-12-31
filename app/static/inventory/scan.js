@@ -378,6 +378,18 @@
     return null;
   }
 
+  // The server's labels.shape(): spaces and hyphens dropped, O read as 0, I and L as 1.
+  // Returns the code, or null when the value is not label-shaped.
+  function labelCode(raw, alphabet, length) {
+    var text = String(raw == null ? '' : raw).replace(/[\s-]/g, '').toUpperCase()
+      .replace(/O/g, '0').replace(/[IL]/g, '1');
+    if (!alphabet || text.length !== length) { return null; }
+    for (var i = 0; i < text.length; i++) {
+      if (alphabet.indexOf(text.charAt(i)) === -1) { return null; }
+    }
+    return text;
+  }
+
   // The route and body for an undo tap: the spec's own url and payload, else the default route.
   function undoRequest(spec, defaultUrl, id) {
     return {path: spec && spec.url ? spec.url : defaultUrl,
@@ -389,6 +401,7 @@
               createScanQueue: createScanQueue, createWriteQueue: createWriteQueue,
               createPauseWatch: createPauseWatch, interpretResponse: interpretResponse,
               isCardCode: isCardCode, switchPromptText: switchPromptText, isBurst: isBurst,
+              labelCode: labelCode,
               MESSAGES: MESSAGES, esc: esc, IDLE_MS: IDLE_MS, REPEAT_MS: REPEAT_MS};
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
   if (typeof document === 'undefined') { return; }
@@ -1083,7 +1096,7 @@
   root.InvScan = {
     start: start, write: write, read: read, feedback: feedback, showMessage: showMessage,
     showPanel: showPanel, choose: choose, numberPad: numberPad, askText: askText, esc: esc,
-    messages: MESSAGES, signIn: signIn, printerWaiting: printerWaiting, requestId: requestId, holdLeave: holdLeave, onActivity: onActivity, offerUndo: offerUndo, setFlagSubject: setFlagSubject,
+    messages: MESSAGES, labelCode: labelCode, signIn: signIn, printerWaiting: printerWaiting, requestId: requestId, holdLeave: holdLeave, onActivity: onActivity, offerUndo: offerUndo, setFlagSubject: setFlagSubject,
     currentMessage: function () { return msg.textContent; },
     // A station whose start-up writes its own message leads it with this, so the notice stays.
     startNotice: function () { return startNoticeText; }
