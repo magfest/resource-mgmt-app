@@ -14,6 +14,7 @@ from app.inventory.pick_fixes import (
     reprint_tote,
 )
 from app.inventory.ledger import InventoryError
+from app.inventory.lensrentals import summary_lines
 from app.inventory.pick_labels import (
     kickoff_count, print_kickoff_labels, print_printer_only, reprint_kickoff,
 )
@@ -72,6 +73,7 @@ def picking():
     counts = Counter(row.state for row in rows)
     return render_inventory_page(
         "inventory/picking.html", events=events, event=event, rows=rows,
+        lensrentals=summary_lines(event.id) if event else {},
         counts=[(STATE_WORDS[state], counts.get(state, 0)) for state in STATE_WORDS],
         state_words=STATE_WORDS, shopping=shopping_lists(rows),
         printer_rows=printer_only_rows(event) if event else [],
@@ -207,6 +209,8 @@ def picking_pick(pick_id: int):
     history = pick_history(pick)
     return render_inventory_page(
         "inventory/picking_pick.html", pick=pick, lines=lines, totes=totes,
+        lensrentals=summary_lines(pick.event_cycle_id, pick.department_id)
+        .get(pick.department_id, []),
         by_tote=by_tote, words={entry.id: entry_words(entry) for entry in entries},
         history=history, state=STATE_WORDS[pick_state(pick, lines)],
         names=names_for(row.performed_by_user_id for row in history),

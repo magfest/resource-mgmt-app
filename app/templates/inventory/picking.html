@@ -45,6 +45,7 @@
 {% endif %}
 {% endif %}
 
+{% macro boxes_for(department) %}{% for line in lensrentals.get(department.id, []) %}<br><span class="muted small">{{ line }}</span>{% endfor %}{% endmacro %}
 <h2>Orders</h2>
 {% if rows %}
 <table class="pick-table responsive-cards">
@@ -53,7 +54,7 @@
   {% for r in rows %}
     <tr>
       <td data-label="Order">{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.work_item.public_id }}</code></a>{% else %}<code>{{ r.work_item.public_id }}</code>{% endif %}</td>
-      <td data-label="Department">{{ r.department.name }}</td>
+      <td data-label="Department">{{ r.department.name }}{{ boxes_for(r.department) }}</td>
       <td data-label="Pickup">{{ r.pickup or 'Not set' }}</td>
       <td data-label="State">{{ state_words[r.state] }}{% if r.over_picked %}<br><strong class="pick-flag">Picked more than ordered</strong>{% endif %}</td>
       <td data-label="Short lines">{{ r.short_lines if r.state != 'NO_PICK' else '' }}</td>
@@ -148,7 +149,7 @@
   <tbody>
   {% for r in printer_rows %}
     <tr>
-      <td data-label="Department">{{ r.department.name }}</td>
+      <td data-label="Department">{{ r.department.name }}{{ boxes_for(r.department) }}</td>
       <td data-label="Code">{% if r.pick %}<a href="{{ url_for('inventory.picking_pick', pick_id=r.pick.id) }}"><code>{{ r.code }}</code></a>{% else %}<code>{{ r.code }}</code>{% endif %}</td>
       <td data-label="Printers">{{ r.printers }}</td>
       <td data-label="State">{{ state_words[r.state] }}</td>

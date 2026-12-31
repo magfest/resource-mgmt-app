@@ -336,17 +336,19 @@ def department_orders(event_id: int, department_id: int) -> list[InvLrOrder]:
             .order_by(InvLrOrder.id).all())
 
 
-def summary_lines(event_id: int) -> dict[int, list[str]]:
-    """One line per order, by department, in a single query."""
+def summary_lines(event_id: int, department_id: int | None = None) -> dict[int, list[str]]:
+    """One line per order, by department, in a single query. One department if given."""
+    query = (db.session.query(InvLrOrder.department_id, InvLrOrder.order_number,
+                              func.count(InvLrBox.received_at), func.count(InvLrBox.id))
+             .outerjoin(InvLrBox, InvLrBox.order_id == InvLrOrder.id)
+             .filter(InvLrOrder.event_cycle_id == event_id)
+             .group_by(InvLrOrder.id, InvLrOrder.department_id, InvLrOrder.order_number)
+             .order_by(InvLrOrder.id))
+    if department_id is not None:
+        query = query.filter(InvLrOrder.department_id == department_id)
     lines: dict[int, list[str]] = defaultdict(list)
-    for department_id, number, here, total in (
-            db.session.query(InvLrOrder.department_id, InvLrOrder.order_number,
-                             func.count(InvLrBox.received_at), func.count(InvLrBox.id))
-            .outerjoin(InvLrBox, InvLrBox.order_id == InvLrOrder.id)
-            .filter(InvLrOrder.event_cycle_id == event_id)
-            .group_by(InvLrOrder.id, InvLrOrder.department_id, InvLrOrder.order_number)
-            .order_by(InvLrOrder.id)):
-        lines[department_id].append(f"LensRentals {number}: {count_words(here, total)}")
+    for owner_id, number, here, total in query:
+        lines[owner_id].append(f"LensRentals {number}: {count_words(here, total)}")
     return dict(lines)
 
 

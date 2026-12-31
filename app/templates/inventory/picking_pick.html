@@ -18,6 +18,7 @@
 <p><a href="{{ url_for('inventory.picking', event=pick.event_cycle_id) }}">Picking</a></p>
 <h1><code>{{ pick.code }}</code></h1>
 <p>{{ pick.department.name }} · {{ state }}</p>
+{% for line in lensrentals %}<p class="muted">{{ line }}</p>{% endfor %}
 {% set short_lines = lines|selectattr('short')|list %}
 {% if short_lines %}
 <p class="short-head"><strong>Short</strong></p>

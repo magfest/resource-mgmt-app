@@ -16,5 +16,6 @@ from . import (  # noqa: E402,F401  (registers routes)
     admin_items, admin_kinds, admin_labels, admin_legacy_import, admin_lensrentals,
     admin_movements, admin_operators, admin_picking, admin_printers, admin_relabel, admin_rentals,
     admin_supplies, admin_units, admin_where, allocation_pages, allocation_report, my_sign_in,
-    print_station, scan_api, scan_move, scan_pages, scan_pick, scan_rental, scan_unit,
+    print_station, scan_api, scan_lensrentals, scan_move, scan_pages, scan_pick, scan_rental,
+    scan_unit,
 )

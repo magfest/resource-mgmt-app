@@ -1,5 +1,6 @@
 // Receive station: set up once, then scan each asset. An owned asset gets a label every time;
-// a rental gets one only when the person asks, or when it has no number to scan.
+// a rental gets one only when the person asks, or when it has no number to scan. A LensRentals
+// box is received by its shipping label alone; the label says which order it belongs to.
 // The scan order is chosen at setup because tags have no format; the app cannot tell a tag
 // from a serial by reading it. All text from the server or from people goes in with textContent.
 (function (root) {
@@ -9,6 +10,7 @@
   var STEPS = {BOTH: ['tag', 'serial'], TAG: ['tag'], SERIAL: ['serial']};
   var OWNED = 'OWNED';
   var RENTAL = 'RENTAL';
+  var BOXES = 'LENSRENTALS';
   var TAG_NAME = {OWNED: 'asset tag', RENTAL: 'vendor tag'};
   var MODE_TEXT = {BOTH: 'Asset tag, then serial', TAG: 'Asset tag only', SERIAL: 'Serial only'};
   var MESSAGES = {
@@ -107,7 +109,9 @@
   var done = 0;
   // The asset received last: {unit_id, code, line, scanned}. `line` is a rental line's id and
   // `scanned` the code that saved it.
+  // A LensRentals box is {box_id, code, scanned} instead.
   var last = null;
+  var shownBox = null;     // the box received last, shown until a scan fails or is undone
   var note = null;         // {code, text, waiting} outcome shown above the buttons
   var already = null;      // the answer's `already` while the Already received screen shows
   var unnumbered = false;  // the No tag or serial screen shows
@@ -135,6 +139,16 @@
   function refocus() { field.focus(); }
 
   function isRental() { return setup.source === RENTAL; }
+  function isBoxes() { return setup.source === BOXES; }
+
+  // Whose box it is comes first and largest, since that decides where it is set down.
+  function boxNodes(parent, found) {
+    parent.appendChild(el('div', 'rcv-title', found.department));
+    parent.appendChild(el('div', 'rcv-sub', 'LensRentals ' + found.order_number));
+    parent.appendChild(el('div', 'rcv-step', 'Box ' + found.box_number +
+      (found.box_number <= found.total ? ' of ' + found.total : '')));
+    parent.appendChild(el('div', 'rcv-progress', found.received + ' of ' + found.total + ' here'));
+  }
 
   function orderName(line) {
     return line.vendor + (line.reference ? ', order ' + line.reference : '');
@@ -183,24 +197,34 @@
 
   function footer() {
     var row = el('div', 'rcv-foot');
-    var rented = last ? last.line : isRental();
-    var reprint = button(rented ? 'Print label' : 'Reprint last', 'rcv-small', reprintLast);
-    var undo = button('Undo last', 'rcv-small', undoLast);
-    reprint.disabled = undo.disabled = !last;
-    row.appendChild(reprint);
+    // The box may be off the screen by now, so its Undo says which one it takes back.
+    var undo = button(last && last.box_id ? 'Undo ' + last.code : 'Undo last', 'rcv-small', undoLast);
+    undo.disabled = !last;
+    // A box keeps its shipping label, so there is nothing to print for one.
+    if (last ? !last.box_id : !isBoxes()) {
+      var rented = last ? last.line : isRental();
+      var reprint = button(rented ? 'Print label' : 'Reprint last', 'rcv-small', reprintLast);
+      reprint.disabled = !last;
+      row.appendChild(reprint);
+    }
     row.appendChild(undo);
     return row;
   }
 
   function render() {
     // Setup offers nothing to flag; only the scanning loop does.
-    S.setFlagSubject(running && last ? {unitId: last.unit_id, label: last.code} : null);
+    S.setFlagSubject(running && last && last.unit_id ? {unitId: last.unit_id, label: last.code} : null);
     if (running) { renderLoop(); } else { renderSetup(); }
   }
 
   function renderLoop() {
     panel.textContent = '';
     var box = el('div', 'rcv');
+    if (isBoxes()) {
+      renderBoxes(box);
+      panel.appendChild(box);
+      return;
+    }
     if (already) {
       box.appendChild(el('div', 'rcv-head', summary()));
       box.appendChild(progressNode());
@@ -216,6 +240,7 @@
       }));
       box.appendChild(button('Keep scanning', 'rcv-big', function () {
         already = null;
+        S.showMessage('', 'info');
         render();
         refocus();
       }));
@@ -244,7 +269,32 @@
     if (held.tag) { box.appendChild(el('div', 'rcv-held', (isRental() ? 'Vendor tag: ' : 'Asset tag: ') + held.tag + ' ✓')); }
     box.appendChild(button(loop.skipText(), 'rcv-skip', skip));
     box.appendChild(footer());
-    box.appendChild(button('Change setup', 'rcv-link', function () {
+    box.appendChild(changeSetup());
+    panel.appendChild(box);
+  }
+
+  function renderBoxes(box) {
+    if (already) {
+      box.appendChild(el('div', 'rcv-step bad', 'Already received'));
+      boxNodes(box, already);
+      box.appendChild(el('div', 'rcv-sub', 'Nothing was changed'));
+      box.appendChild(button('Keep scanning', 'rcv-big', function () {
+        already = null;
+        S.showMessage('', 'info');
+        render();
+        refocus();
+      }));
+      return;
+    }
+    box.appendChild(el('div', shownBox ? 'rcv-sub' : 'rcv-step', 'Scan the SHIPPING LABEL'));
+    if (shownBox) { boxNodes(box, shownBox); }
+    box.appendChild(noteNode());
+    box.appendChild(footer());
+    box.appendChild(changeSetup());
+  }
+
+  function changeSetup() {
+    return button('Change setup', 'rcv-link', function () {
       if (gate.busy()) {
         S.showMessage(MESSAGES.stillSaving, 'info');
         return;
@@ -253,8 +303,7 @@
       already = null;
       loop.reset();
       render();
-    }));
-    panel.appendChild(box);
+    });
   }
 
   function row(label, value, onClick, extra) {
@@ -268,14 +317,15 @@
   function renderSetup() {
     panel.textContent = '';
     var box = el('div', 'rcv');
-    box.appendChild(el('div', 'rcv-title', isRental() ? 'Receive rentals' : 'Receive owned assets'));
-    if (isRental() ? setup.line : done > 0) { box.appendChild(progressNode()); }
+    box.appendChild(el('div', 'rcv-title', isBoxes() ? 'Receive LensRentals boxes'
+      : isRental() ? 'Receive rentals' : 'Receive owned assets'));
+    if (!isBoxes() && (isRental() ? setup.line : done > 0)) { box.appendChild(progressNode()); }
     box.appendChild(noteNode());
     box.appendChild(sourceNode());
     if (isRental()) {
       box.appendChild(row('Rental', setup.line ? lineName(setup.line) : 'Choose rental', chooseLine));
       box.appendChild(locationNode());
-    } else {
+    } else if (!isBoxes()) {
       renderOwnedSetup(box);
     }
     box.appendChild(button('Start scanning', 'rcv-go', start));
@@ -286,10 +336,11 @@
   function sourceNode() {
     var wrap = el('div', 'rcv-row');
     wrap.appendChild(el('div', 'rcv-label', 'What you are receiving'));
-    [[OWNED, 'Owned'], [RENTAL, 'Rental']].forEach(function (opt) {
+    [[OWNED, 'Owned'], [RENTAL, 'Rental'], [BOXES, 'LensRentals']].forEach(function (opt) {
       var on = setup.source === opt[0];
       var b = button(opt[1], 'rcv-pick' + (on ? ' on' : ''), function () {
         setup.source = opt[0];
+        locating = false;
         S.showMessage('', 'info');
         renderSetup();
       });
@@ -360,7 +411,7 @@
   function scanMode() { return isRental() ? setup.line.scan_mode : setup.mode; }
 
   function start() {
-    if (isRental() ? !setup.line : !setup.item) {
+    if (!isBoxes() && (isRental() ? !setup.line : !setup.item)) {
       S.feedback('error');
       S.showMessage(isRental() ? MESSAGES.needRental : MESSAGES.needItem, 'error');
       return;
@@ -372,6 +423,7 @@
     unnumbered = false;
     unnumberedId = null;
     note = null;
+    shownBox = null;
     loop = createLoop(scanMode(), setup.source);
     render();
     refocus();
@@ -556,6 +608,31 @@
     });
   }
 
+  // A refused scan clears the last box, so its department is not read as the refused box's.
+  function submitBox(code) {
+    return S.write(cfg.lrReceiveUrl, {code: code}).then(function (answer) {
+      if (answer.need_name || answer.fatal) { return {ok: false}; }
+      note = null;
+      shownBox = answer.ok ? answer : null;
+      if (answer.ok) {
+        last = {box_id: answer.box_id, scanned: code,
+                code: 'box ' + answer.box_number + ', order ' + answer.order_number};
+        S.feedback('ok');
+        S.showMessage('', 'info');
+        render();
+        return {ok: true};
+      }
+      if (answer.already) {
+        showAlready(answer.already);
+        return {ok: false};
+      }
+      S.feedback('error');
+      S.showMessage(answer.message, 'error');
+      render();
+      return {ok: false};
+    });
+  }
+
   // In BOTH mode the server checks the tag before it is held, so a bad tag is refused at the
   // tag step. If the check cannot reach the server the tag is held and receive decides.
   function scanStep(code) {
@@ -585,7 +662,7 @@
       if (!running) { return setupScan(code); }
       already = null;
       unnumbered = false;
-      return scanStep(code);
+      return isBoxes() ? submitBox(code) : scanStep(code);
     });
   }
 
@@ -620,6 +697,7 @@
 
   function undoLast() {
     if (!last) { return; }
+    if (last.box_id) { undoBox(); return; }
     guarded(cfg.undoUrl, {unit_id: last.unit_id}, function (answer) {
       if (last.line) {
         // Choosing a rental again fetches a new copy of its line, so match by id.
@@ -630,6 +708,20 @@
       note = {code: null, waiting: false, text: (last.code + ' undone. ' + answer.message).trim()};
       if (last.scanned) { S.forgetScan(last.scanned); }
       last = null;
+      S.feedback('ok');
+      S.showMessage('', 'info');
+      render();
+      refocus();
+    });
+  }
+
+  function undoBox() {
+    guarded(cfg.lrUndoUrl, {box_id: last.box_id}, function (answer) {
+      note = {code: null, waiting: false, text: 'Undone: ' + last.code + '. ' + answer.department +
+              ' has ' + answer.received + ' of ' + answer.total + ' here.'};
+      S.forgetScan(last.scanned);
+      last = null;
+      shownBox = null;
       S.feedback('ok');
       S.showMessage('', 'info');
       render();
