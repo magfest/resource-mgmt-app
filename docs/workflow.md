@@ -8,9 +8,9 @@ documents link here instead of restating the rules.
 
 Stages are per work type. `WorkTypeConfig.uses_dispatch` and `has_admin_final`
 decide which phases a request passes through. Both columns default to False
-(`app/models/workflow.py:102-103`), so a new work type opts into a stage.
+(`app/models/workflow.py:108-109`), so a new work type opts into a stage.
 
-Seeded values as of August 2026 (`app/seeds/bootstrap.py:168-262`):
+Seeded values as of August 2026 (`app/seeds/bootstrap.py:170-266`):
 
 | Work type | uses_dispatch | has_admin_final | uses_board_release | Route package |
 |-----------|---------------|-----------------|--------------------|---------------|
@@ -58,27 +58,35 @@ final.
 
 ## Work item transitions
 
-Every transition below writes `work_item.status`. The only other writers are
-the dev seeding routes at `app/routes/dev.py:465` and `:522`, which are not
-reachable in production.
+New work items start as DRAFT. Every later change to `work_item.status` is
+listed below, except the dev seeding routes at `app/routes/dev.py:465` and
+`:522`, which are not reachable in production.
 
 | State | Trigger | Next state | Who can do it |
 |-------|---------|------------|---------------|
-| DRAFT | Submit on a work type with `uses_dispatch` | AWAITING_DISPATCH | Portfolio editor (`lifecycle.py:63`) |
-| DRAFT | Submit on a work type without `uses_dispatch`; reviews are created inline | SUBMITTED | Portfolio editor (`lifecycle.py:82`) |
-| AWAITING_DISPATCH | Recall to draft | DRAFT | Portfolio editor or work-type admin (`lifecycle.py:112`) |
-| AWAITING_DISPATCH | Dispatch after approval groups are assigned per line | SUBMITTED | Budget admin or super admin (`dispatch/dashboard.py:280`) |
-| SUBMITTED | Finalize on a work type with `has_admin_final` | FINALIZED | Budget admin (`admin_final/helpers.py:528`) |
-| SUBMITTED | Last approval-group review decided, `has_admin_final` false | FINALIZED | Whichever approver decides the last line (`lifecycle.py:169`) |
-| SUBMITTED | Finalize a supply order, setting approved quantities per line | FINALIZED | SUPPLY work-type admin or super admin (`work/supply/admin.py:525`) |
-| FINALIZED | Unfinalize with a written reason | SUBMITTED | Budget admin (`admin_final/helpers.py:729`) |
-| FINALIZED | A decided line is reopened, `has_admin_final` false | SUBMITTED | Whoever reopens the line (`approvals/helpers.py:738`) |
-| SUBMITTED (supplementary) | Its PRIMARY is unfinalized | PAUSED | Budget admin, as a side effect (`admin_final/helpers.py:771`) |
-| PAUSED (supplementary) | Its PRIMARY is re-finalized and the supplementary still routes | SUBMITTED | Budget admin, as a side effect (`admin_final/helpers.py:614`) |
+| DRAFT | Submit on a work type with `uses_dispatch` | AWAITING_DISPATCH | Portfolio editor (`lifecycle.py:64`) |
+| DRAFT | Submit on a work type without `uses_dispatch`; reviews are created inline | SUBMITTED | Portfolio editor (`lifecycle.py:83`) |
+| AWAITING_DISPATCH | Recall to draft | DRAFT | Portfolio editor or work-type admin (`lifecycle.py:113`) |
+| AWAITING_DISPATCH | Dispatch after approval groups are assigned per line | SUBMITTED | Budget admin or super admin (`dispatch/dashboard.py:281`) |
+| SUBMITTED | Finalize on a work type with `has_admin_final` | FINALIZED | Budget admin (`admin_final/helpers.py:538`) |
+| SUBMITTED | Last approval-group review decided, `has_admin_final` false | FINALIZED | Whichever approver decides the last line (`lifecycle.py:254`) |
+| SUBMITTED | Finalize a supply order, setting approved quantities per line | FINALIZED | SUPPLY work-type admin or super admin (`work/supply/admin.py:702`) |
+| SUBMITTED | Close a supply order, reason required | FINALIZED, displayed Closed | SUPPLY work-type admin or super admin (`work/supply/order_lifecycle.py:99`) |
+| FINALIZED | Reopen a finalized or closed supply order, reason required | SUBMITTED | SUPPLY work-type admin or super admin (`work/supply/order_lifecycle.py:231`) |
+| SUBMITTED | Pull back a TechOps request before any line is decided and before the event's TechOps deadline | DRAFT | Portfolio editor who is not a TechOps admin (`lifecycle.py:184`) |
+| SUBMITTED or FINALIZED | Send back a TechOps request, reason required | DRAFT | TECHOPS work-type admin or super admin (`lifecycle.py:184`) |
+| FINALIZED | Unfinalize with a written reason | SUBMITTED | Budget admin (`admin_final/helpers.py:773`) |
+| FINALIZED | A decided line is reopened, `has_admin_final` false | SUBMITTED | Whoever reopens the line (`approvals/helpers.py:890`) |
+| SUBMITTED (supplementary) | Its PRIMARY is unfinalized | PAUSED | Budget admin, as a side effect (`admin_final/helpers.py:815`) |
+| PAUSED (supplementary) | Its PRIMARY is re-finalized and the supplementary still routes | SUBMITTED | Budget admin, as a side effect (`admin_final/helpers.py:628`) |
+
+Pull back and send back delete the request's reviews, so resubmitting starts
+review over. `techops_return_options()` (`work/techops/send_back.py`) decides who
+may do either.
 
 Unfinalize also clears `board_released_at` and withdraws any unsent release
 email, so a re-finalize notifies the department again with the new numbers
-(`admin_final/helpers.py:732-743`).
+(`admin_final/helpers.py:777-786`).
 
 ## Statuses declared but never written
 
@@ -97,32 +105,33 @@ once did. No template posted to its response route, so those work items could
 never be checked out again, and the action was removed (`constants.py:24-28`).
 
 The item-level reads were kept on purpose, for rows stamped before that removal:
-`admin_final/helpers.py:893` and `:1014`, and `computations.py:295` and `:351`.
+`admin_final/helpers.py:937` and `:1058`, and `computations.py:302` and `:358`.
 They are compatibility handling, not dead branches. Do not delete them.
 
 ## Derived display statuses
 
-`compute_line_status_summary()` (`app/routes/work/helpers/computations.py:213-239`)
+`compute_line_status_summary()` (`app/routes/work/helpers/computations.py`)
 returns a display string that templates branch on. It is not the stored status.
 
-| Display string | Condition | Label (`formatting.py:70-88`) | Constant exists? |
+| Display string | Condition | Label (`formatting.py:71-90`) | Constant exists? |
 |----------------|-----------|-------------------------------|------------------|
 | DRAFT | Stored status is DRAFT | Draft | Yes |
 | AWAITING_DISPATCH | Stored status is AWAITING_DISPATCH | Pending Review | Yes |
+| CLOSED | FINALIZED supply order with `SupplyOrderDetail.closed_at` set | Closed | No |
 | PENDING_BOARD_APPROVAL | FINALIZED, `uses_board_release`, `board_released_at` is null | Pending FY Budget Approval | No |
-| FINALIZED | FINALIZED and released, or a work type without board release | Finalized | Yes |
+| FINALIZED | FINALIZED and released, or a work type without board release; not a closed supply order | Finalized | Yes |
 | NEEDS_RESPONSE | At least one NEEDS_INFO line and one NEEDS_ADJUSTMENT line | Response Needed | No |
 | NEEDS_INFO | At least one NEEDS_INFO line | Info Requested | Line-level only |
 | NEEDS_ADJUSTMENT | At least one NEEDS_ADJUSTMENT line | Changes Requested | Line-level only |
 | UNDER_REVIEW | SUBMITTED with at least one PENDING line | Under Review | Yes, unwritten |
 | SUBMITTED | SUBMITTED with no PENDING lines | Under Review | Yes |
-| PAUSED | Fallback: any other stored status passes through unchanged (`computations.py:240-241`) | Paused | Yes |
+| PAUSED | Fallback: any other stored status passes through unchanged (`computations.py:247-248`) | Paused | Yes |
 
-`PENDING_BOARD_APPROVAL` and `NEEDS_RESPONSE` appear in no constants file.
-Templates compare against them as bare string literals: `home.html:168` and
-`:178`, `components/_work_item_card.html:15` and `:41`,
-`budget/division_home.html:67`, `budget/department_home.html:56`, and
-`macros/status_pill.html:41`. Rewriting those literals into a constant import
+`CLOSED`, `PENDING_BOARD_APPROVAL` and `NEEDS_RESPONSE` appear in no constants
+file. Templates compare against them as bare string literals: `home.html:164`,
+`:170` and `:180`, `components/_work_item_card.html:11`, `:16` and `:42`,
+`budget/division_home.html:67`, `budget/department_home.html:54` and `:58`, and
+`macros/status_pill.html:42` and `:44`. Rewriting those literals into a constant import
 raises `ImportError` at best and silently drops the branch at worst, because the
 name does not exist. Leave them as literals.
 
@@ -130,7 +139,7 @@ name does not exist. Leave them as literals.
 
 `WorkLine.status` and `WorkLineReview.status` are separate columns written by
 different code paths. Do not assume they agree; finalization is the step that
-forces them into line (`admin_final/helpers.py:487-522`).
+forces them into line (`admin_final/helpers.py:497-532`).
 
 | Status | Meaning | Next step |
 |--------|---------|-----------|
@@ -148,7 +157,7 @@ note is required and posts as a public `[REOPENED]` comment.
 
 | State | Trigger | Next state | Who can do it |
 | --- | --- | --- | --- |
-| APPROVED or REJECTED | Reopen with a note | PENDING | Routed group member, that work type's admin, or super admin (`can_reopen_line`, `approvals/helpers.py:320`) |
+| APPROVED or REJECTED | Reopen with a note | PENDING | Routed group member, that work type's admin, or super admin (`can_reopen_line`, `approvals/helpers.py`) |
 | NEEDS_INFO | Reopen | Refused | Nobody; the requester owes a response |
 
 ## Review stages
@@ -161,15 +170,15 @@ SUPPLY by category, CONTRACT would route by contract type, AV by the config's
 default group. See [Work types](work-types.md) for the strategy per type.
 
 Approval group actions, all at `app/routes/approvals/reviews.py`: approve
-(`:247`), approve with comments (`:254`), reject (`:261`), request information
-(`:268`), and request adjustment (`:275`). A kickback sets
+(`:307`), approve with comments (`:314`), reject (`:321`), request information
+(`:328`), and request adjustment (`:335`). A kickback sets
 `needs_requester_action` on the line; the requester's response returns it to
 PENDING for re-review.
 
-`can_decide_line` (`approvals/helpers.py:305`) is the one rule the decision
+`can_decide_line` (`approvals/helpers.py`) is the one rule the decision
 buttons and routes read. On a work type without `has_admin_final`, an admin of
 that work type counts as a reviewer of every line, including lines routed to
-groups they are not in (`is_reviewer_for_line`, `:142`).
+groups they are not in (`is_reviewer_for_line`, same file).
 
 Admin final review is where the authoritative amounts are set. An admin can
 override an approval group recommendation, and finalize auto-approves any
@@ -182,8 +191,8 @@ board to approve the event topline. Release state is derived, not stored.
 
 | Field | Meaning |
 |-------|---------|
-| `EventCycle.board_approved_at` (`app/models/org.py:41`) | The gate. Set once, on the first release run (`admin_final/helpers.py:1431`). |
-| `WorkItem.board_released_at` (`app/models/workflow.py:303`) | Stamped per item at release (`admin_final/helpers.py:1436`), and at finalize when the board already approved (`:545`). |
+| `EventCycle.board_approved_at` (`app/models/org.py:55`) | The gate. Set once, on the first release run (`admin_final/helpers.py:1480`). |
+| `WorkItem.board_released_at` (`app/models/workflow.py:315`) | Stamped per item at release (`admin_final/helpers.py:1485`), and at finalize when the board already approved (`:555`). |
 
 Release queues the department email inside the same transaction as the stamp and
 the audit row, so neither can exist without the other. Delivery is not recorded
@@ -203,7 +212,7 @@ are not checkoutable at all.
 
 Rules from `app/routes/work/helpers/checkout.py`:
 
-- Only a SUBMITTED item can be checked out (`:113`). No other status qualifies.
+- Only a SUBMITTED item can be checked out (`:138`). No other status qualifies.
 - A work type without review sessions has no checkout at all; as of November
   2026 that is TechOps and Supply. `uses_review_sessions()`
   (`review_state.py`) decides: it returns False for any work type without
@@ -212,18 +221,18 @@ Rules from `app/routes/work/helpers/checkout.py`:
   `approvals/helpers.py`). Row locks on the request and the review take its
   place (`apply_review_decision`, `approvals/helpers.py`). A missing config
   keeps the lock.
-- Eligible holders (`:116-123`): a SUPER_ADMIN, anyone with `approval_group_ids`,
+- Eligible holders (`:144-152`): a SUPER_ADMIN, anyone with `approval_group_ids`,
   or the WORKTYPE_ADMIN for that item's work type. Work-type admins were added
   because admin-final decisions require the lock.
-- `can_checkout()` returns `tuple[bool, str]`, not a bare bool (`:106`). Callers
+- `can_checkout()` returns `tuple[bool, str]`, not a bare bool. Callers
   that treat the return value as truthy always see True.
 - Admin-final decisions refuse without the lock: "You must check out this item
-  before making an admin decision" (`admin_final/reviews.py:173`).
+  before making an admin decision" (`admin_final/reviews.py:174`).
 
 ### Timeouts
 
-Defaults in minutes (`checkout.py:34-38`), overridable through the
-`CHECKOUT_TIMEOUTS` config key (`:43`):
+Defaults in minutes (`checkout.py:59-63`), overridable through the
+`CHECKOUT_TIMEOUTS` config key (`:68`):
 
 | Role | Timeout |
 |------|---------|
@@ -234,14 +243,14 @@ Defaults in minutes (`checkout.py:34-38`), overridable through the
 ### Expiry
 
 An abandoned lock stops blocking on its own. `is_checked_out()` returns False
-once `checked_out_expires_at` has passed (`checkout.py:60-66`), so `can_checkout()`
+once `checked_out_expires_at` has passed (`checkout.py`), so `can_checkout()`
 falls through and the next eligible reviewer's checkout overwrites the stale row
-(`checkout.py:135-155`). Nobody needs to intervene. Review is never blocked
+(`checkout.py:163-183`). Nobody needs to intervene. Review is never blocked
 waiting for an admin to clear a lock.
 
 The columns keep their old values until something overwrites or clears them, so a
 row can name a holder whose lock no longer blocks anything. `get_checkout_info()`
-reports that state as `is_expired` (`checkout.py:69-93`).
+reports that state as `is_expired` (`checkout.py`).
 
 ### Release before expiry
 
@@ -251,7 +260,7 @@ review decision.
 | Path | Who | Where |
 |------|-----|-------|
 | End the review session | The current holder, always allowed | `/checkin` route, `work_items/actions.py:215` |
-| Force release | SUPER_ADMIN anywhere, or the WORKTYPE_ADMIN for that item's work type | `checkout.py:175-186` |
+| Force release | SUPER_ADMIN anywhere, or the WORKTYPE_ADMIN for that item's work type | `checkout.py:203-213` |
 
 A TechOps admin cannot force-release a Budget item. Force release is work-type
 scoped, not global.
@@ -268,7 +277,7 @@ a SUPER_ADMIN. It offers two manual actions: release one named lock
 (`locks.py:87`), and clear every expired lock at once (`locks.py:111`).
 
 Both are buttons a person clicks. `release_expired_checkouts()`
-(`checkout.py:196-215`) has one caller, the `/release-expired` POST route at
+(`checkout.py`) has one caller, the `/release-expired` POST route at
 `locks.py:113`. It appears in no CLI command, no `Procfile` entry, and no
 `app.json` scheduler config. Nothing runs it on a timer. It nulls columns that
 `is_checked_out()` already ignores, so it is housekeeping, not the mechanism that
@@ -277,7 +286,7 @@ frees a lock.
 ### Lock columns and audit trail
 
 Three nullable columns on `work_item` hold the whole lock
-(`app/models/workflow.py:284-286`):
+(`app/models/workflow.py:296-298`):
 
 | Column | Holds |
 |--------|-------|
@@ -286,14 +295,14 @@ Three nullable columns on `work_item` hold the whole lock
 | `checked_out_expires_at` | The moment it stops blocking |
 
 Both ends write an item-level audit event, `CHECKOUT` and `CHECKIN`
-(`constants.py:153-154`). Checkout records the expiry it granted
+(`constants.py:341-342`). Checkout records the expiry it granted
 (`work_items/actions.py:200`). Checkin records the previous holder and whether the
 release was forced (`work_items/actions.py:250`).
 
 ### Checkout in the permissions dict
 
 `build_work_item_perms()` exposes four lock fields on `WorkItemPerms`
-(`checkout.py:280-306`). Templates and routes read these rather than calling
+(`checkout.py`). Templates and routes read these rather than calling
 `can_checkout()` directly.
 
 | Field | True when |
@@ -304,7 +313,7 @@ release was forced (`work_items/actions.py:250`).
 | `is_checked_out_by_current_user` | That unexpired lock belongs to the current user |
 
 `is_worktype_admin` returns True for a SUPER_ADMIN as well
-(`work/helpers/context.py:243-246`), so `can_checkin` covers both admin cases.
+(`work/helpers/context.py`), so `can_checkin` covers both admin cases.
 See [Permissions](permissions.md) for the rest of the dict.
 
 ## Supply review, finalize and close
@@ -386,7 +395,7 @@ same approval flow. A reason is optional and shows beside the date in list views
 
 Supplementary requests pause when their PRIMARY is unfinalized, and resume when
 it finalizes again. Resuming requires every line to still have a budget detail, a
-routed approval group, and an approval-group review (`admin_final/helpers.py:597-614`).
+routed approval group, and an approval-group review (`admin_final/helpers.py:611-628`).
 
 ## Notifications
 
@@ -396,12 +405,12 @@ retries, and suppression.
 
 | Trigger | Audience | Function (`app/services/notifications.py`) |
 |---------|----------|--------------------------------------------|
-| Request submitted | Work-type admins when `uses_dispatch` is set, otherwise the routed approval groups | `notify_work_item_submitted` (`:67`) |
-| Request submitted | Department members, division members, and the TechOps primary contact | `notify_submission_confirmation` (`:88`) |
-| Lines dispatched, or a line rerouted by an admin | Members of each routed approval group | `notify_work_item_dispatched` (`:178`) |
-| Line marked NEEDS_INFO or NEEDS_ADJUSTMENT | Department members | `notify_needs_attention` (`:208`) |
-| Requester responded to a kickback | The reviewer who asked | `notify_response_received` (`:229`) |
-| Board release, or finalize after board approval | Department members | `notify_work_item_finalized` (`:286`) |
+| Request submitted | Work-type admins when `uses_dispatch` is set, otherwise the routed approval groups | `notify_work_item_submitted` |
+| Request submitted | Department members, division members, and the TechOps primary contact | `notify_submission_confirmation` |
+| Lines dispatched, or a line rerouted by an admin | Members of each routed approval group | `notify_work_item_dispatched` |
+| Line marked NEEDS_INFO or NEEDS_ADJUSTMENT | Department members | `notify_needs_attention` |
+| Requester responded to a kickback | The reviewer who asked | `notify_response_received` |
+| Board release, or finalize after board approval | Department members | `notify_work_item_finalized` |
 | Supply finalize, with a changes list when the order differs from the request | Department members | `notify_supply_finalized` |
 | Supply close, with the reason | Department members | `notify_supply_closed` |
 
@@ -411,7 +420,7 @@ fallback to reach. `notify_submission_confirmation` logs a warning when it
 refuses; the others block at enqueue and log per recipient.
 
 One unreachable recipient does not cost the others their email. Each recipient
-row is enqueued inside a savepoint (`notifications.py:258`).
+row is enqueued inside a savepoint (`notifications.py:287`).
 
 ## Key routes
 
@@ -420,17 +429,17 @@ slash; the admin dashboards do.
 
 | Route | Purpose |
 |-------|---------|
-| `/<event>/<dept>/budget` | Portfolio landing (`work/portfolio.py:90`) |
-| `/<event>/<dept>/budget/primary/new` | Create a primary request (`work_items/create.py:30`) |
-| `/<event>/<dept>/budget/item/<public_id>/submit` | Submit for review (`work_items/actions.py:37`) |
-| `/<event>/<dept>/budget/item/<public_id>/checkout` | Acquire the lock (`work_items/actions.py:165`) |
-| `/<event>/<dept>/budget/item/<public_id>/checkin` | Release the lock (`work_items/actions.py:216`) |
-| `/approvals/` | Approver dashboard (`approvals/dashboard.py:18`) |
-| `/approvals/<group_code>` | Approval group queue (`approvals/dashboard.py:35`) |
-| `/dispatch/item/<id>/dispatch` | Assign groups and dispatch (`dispatch/dashboard.py:210`) |
-| `/admin/final-review/` | Admin final review dashboard (`admin_final/dashboard.py:84`) |
-| `/admin/final-review/finalize/<id>` | Finalize a request (`admin_final/dashboard.py:134`) |
-| `/admin/final-review/board-release/` | Record board approval and release held budgets (`admin_final/dashboard.py:515`) |
+| `/<event>/<dept>/budget` | Portfolio landing (`portfolio_landing`, `work/portfolio.py`) |
+| `/<event>/<dept>/budget/primary/new` | Create a primary request (`primary_new`, `work_items/create.py`) |
+| `/<event>/<dept>/budget/item/<public_id>/submit` | Submit for review (`work_item_submit`, `work_items/actions.py`) |
+| `/<event>/<dept>/budget/item/<public_id>/checkout` | Acquire the lock (`work_item_checkout`, `work_items/actions.py`) |
+| `/<event>/<dept>/budget/item/<public_id>/checkin` | Release the lock (`work_item_checkin`, `work_items/actions.py`) |
+| `/approvals/` | Approver dashboard (`dashboard_home`, `approvals/dashboard.py`) |
+| `/approvals/<group_code>` | Approval group queue (`dashboard_group`, `approvals/dashboard.py`) |
+| `/dispatch/item/<id>/dispatch` | Assign groups and dispatch (`dispatch_to_queue`, `dispatch/dashboard.py`) |
+| `/admin/final-review/` | Admin final review dashboard (`dashboard`, `admin_final/dashboard.py`) |
+| `/admin/final-review/finalize/<id>` | Finalize a request (`finalize`, `admin_final/dashboard.py`) |
+| `/admin/final-review/board-release/` | GET shows the held budgets (`board_release_form`); POST records board approval and releases them (`board_release`). Both in `admin_final/dashboard.py` |
 
 ## Code locations
 

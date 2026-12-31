@@ -5,8 +5,8 @@ change a given thing. Three mechanisms decide it, and they are independent.
 
 | Mechanism | Stored in | Scope |
 |-----------|-----------|-------|
-| System roles | `UserRole` (`app/models/workflow.py:187`) | Global, one work type, or one approval group |
-| Memberships | `DepartmentMembership`, `DivisionMembership` (`app/models/org.py:227`, `:115`) | One department or division, for one event cycle |
+| System roles | `UserRole` (`app/models/workflow.py`) | Global, one work type, or one approval group |
+| Memberships | `DepartmentMembership`, `DivisionMembership` (`app/models/org.py`) | One department or division, for one event cycle |
 | Checkout lock | Columns on `work_item` | One work item, while a reviewer holds it |
 
 A user with no role and no membership sees nothing beyond the dashboard.
@@ -17,36 +17,35 @@ A user with no role and no membership sees nothing beyond the dashboard.
 | --- | --- | --- | --- |
 | `SUPER_ADMIN` | Global. Every department, work type, and admin page | Admin → Users → Edit User, "Super Admin" box. Writes a `UserRole` row with both scope columns NULL | Same form with the box cleared |
 | `WORKTYPE_ADMIN` | One work type, via `user_roles.work_type_id` | Admin → Users → Edit User, the box for that work type | Same form with the box cleared |
-| `WORKTYPE_VIEWER` | Read-only on one work type: every request, line and review queue. Never decides, reopens or comments | Admin → Users → Edit User, the Work Type Viewer box. Offered for TechOps only (`VIEWER_ROLE_WORK_TYPES`, `admin/users.py:47`) | Same form with the box cleared |
+| `WORKTYPE_VIEWER` | Read-only on one work type: every request, line and review queue. Never decides, reopens or comments | Admin → Users → Edit User, the Work Type Viewer box. Offered for TechOps only (`VIEWER_ROLE_WORK_TYPES`, `admin/users.py:49`) | Same form with the box cleared |
 | `APPROVER` | One approval group, via `user_roles.approval_group_id` | Admin → Users → Edit User, the box for that group | Same form with the box cleared |
 | Department membership | One department, one event cycle | Admin → Departments → [Department] → Members → Add Member (`admin/departments.py:453`) | Delete on the member row (`departments.py:603`) |
 | Division membership | Every department in one division, one event cycle | Admin → Divisions → [Division] → Members → Add Member (`admin/divisions.py:372`) | Delete on the member row (`divisions.py:495`) |
 
 Every role checkbox posts to the same handler. `_update_user_roles()`
-(`admin/users.py:343`) deletes every existing role row for the user, then rewrites
+(`admin/users.py`) deletes every existing role row for the user, then rewrites
 the set from the submitted form. An unchecked box is a revocation, and so is a
 viewer row on a work type the form does not offer.
 
 Memberships also arrive in bulk through Admin → Data Upload, which accepts CSV for
 department and division memberships. The POST importers are
-`department_memberships_upload()` (`admin/data_upload.py:958`) and
-`division_memberships_upload()` (`:1102`). The
+`department_memberships_upload()` and `division_memberships_upload()`, both in
+`admin/data_upload.py`. The
 upload updates an existing membership for the same user, unit, and event cycle
-rather than creating a second one (`:1044`).
+rather than creating a second one (`admin/data_upload.py:1052`).
 
 ## Membership is event-scoped
 
 A membership grants access for one event cycle, not forever. Both models carry
-`event_cycle_id` (`org.py:246`, `:139`) and both include it in their unique
-constraint (`:270`, `:162`). A user who worked SMF2026 has no access to SMF2027
+`event_cycle_id` (`org.py:260`, `:153`) and both include it in their unique
+constraint (`:284`, `:176`). A user who worked SMF2026 has no access to SMF2027
 until someone adds a membership for that cycle.
 
 Membership alone grants nothing either. Per-work-type rows in
-`DepartmentMembershipWorkTypeAccess` (`org.py:294`) and
-`DivisionMembershipWorkTypeAccess` (`:186`) carry the actual view and edit flags,
+`DepartmentMembershipWorkTypeAccess` and
+`DivisionMembershipWorkTypeAccess` (both in `org.py`) carry the actual view and edit flags,
 read through `can_view_work_type()` and `can_edit_work_type()`, declared once per
-membership model (`org.py:283`, `:288` for departments; `:175`, `:180` for
-divisions).
+membership model in the same file.
 The `can_view` and `can_edit` columns on the membership row itself are legacy and
 are not what `build_portfolio_perms()` consults.
 
@@ -57,13 +56,13 @@ prefix, and two pages under `/admin/config/` fall on opposite sides.
 
 | Page | Guard | Who gets in |
 |------|-------|-------------|
-| `/admin/` system dashboard | `require_admin(user_ctx)` (`admin_final/dashboard.py:261`) | SUPER_ADMIN only |
+| `/admin/` system dashboard | `require_admin(user_ctx)` (`admin_final/dashboard.py:262`) | SUPER_ADMIN only |
 | `/admin/config/users/` | `@require_super_admin` | SUPER_ADMIN only |
 | `/admin/config/approval-groups/` | `@require_super_admin` (`admin/approval_groups.py:66`) | SUPER_ADMIN only |
 | `/admin/config/expense-accounts/` | `@require_budget_admin` (`admin/expense_accounts.py:144`) | Budget admin or SUPER_ADMIN |
-| `/admin/budget/` | Checked inside the view (`admin_final/dashboard.py:301`) | Budget admin or SUPER_ADMIN |
-| `/admin/techops/requests/` | `_require_techops_staff` (`work/techops/admin.py:51`) | TechOps admin, TechOps viewer or SUPER_ADMIN |
-| `/admin/techops/` TechOps home | `_require_techops_staffer` (`work/techops/admin.py:172`) | Any TechOps approval group member, TechOps admin, TechOps viewer or SUPER_ADMIN |
+| `/admin/budget/` | Checked inside the view (`admin_final/dashboard.py:302`) | Budget admin or SUPER_ADMIN |
+| `/admin/techops/requests/` | `_require_techops_staff` (`work/techops/admin.py`) | TechOps admin, TechOps viewer or SUPER_ADMIN |
+| `/admin/techops/` TechOps home | `_require_techops_staffer` (`work/techops/admin.py`) | Any TechOps approval group member, TechOps admin, TechOps viewer or SUPER_ADMIN |
 | `/admin/techops/worklist/` | `_require_techops_staffer` | Same as the TechOps home |
 | `/admin/techops/worklist.csv` | `_require_techops_staffer` | Same as the TechOps home |
 
@@ -127,10 +126,10 @@ collision will follow the same rule.
 
 | Name | Decorator (`admin/helpers.py`) | Callable (`admin_final/helpers.py`) |
 |------|-------------------------------|-------------------------------------|
-| `require_budget_admin` | `:48`, takes `f` | `:119`, takes `user_ctx` |
-| `require_super_admin` | `:28`, takes `f` | none |
-| `require_supply_admin` | `:69`, takes `f` | none |
-| `require_admin` | none | `:113`, takes `user_ctx`, checks SUPER_ADMIN |
+| `require_budget_admin` | Takes `f` | Takes `user_ctx` |
+| `require_super_admin` | Takes `f` | none |
+| `require_supply_admin` | Takes `f` | none |
+| `require_admin` | none | Takes `user_ctx`, checks SUPER_ADMIN |
 
 ```python
 # Decorator form
@@ -148,7 +147,7 @@ def budget_admin_home():
 
 ## Where the permission helpers live
 
-Every helper below takes `user_ctx`, a `UserContext` (`app/routes/__init__.py:55`).
+Every helper below takes `user_ctx`, a `UserContext` (`app/routes/__init__.py`).
 It is a frozen per-request snapshot of `user_id`, `user`, `roles`,
 `is_super_admin`, and `approval_group_ids`; build it with `get_user_ctx()`. The
 helpers are spread across three modules, and the module is not guessable from the
@@ -156,25 +155,25 @@ name.
 
 | Function | Module | Kind |
 |----------|--------|------|
-| `get_user_ctx()` |  `app/routes/__init__.py:77` | Returns the request's `UserContext` |
-| `is_super_admin()` | `app/__init__.py:543` | Zero-arg, reads the session |
-| `_has_super_admin_role()` | `app/__init__.py:523` | Zero-arg, ignores beta overrides |
-| `is_worktype_admin(user_ctx, work_type_id)` | `work/helpers/context.py:244` | Boolean |
-| `is_worktype_viewer(user_ctx, work_type_id)` | `work/helpers/context.py:258` | Boolean |
-| `is_budget_admin(user_ctx, work_type_id=None)` | `work/helpers/context.py:257` | Boolean |
-| `is_any_worktype_admin(user_ctx)` | `work/helpers/context.py:265` | Boolean |
-| `build_portfolio_perms(ctx)` | `work/helpers/context.py:282` | Returns `PortfolioPerms` |
-| `build_work_item_perms(item, ctx)` | `work/helpers/checkout.py:241` | Returns `WorkItemPerms` |
-| `require_portfolio_view(ctx)` | `work/helpers/context.py:355` | Callable, aborts 403 |
-| `require_portfolio_edit(ctx)` | `work/helpers/context.py:363` | Callable, aborts 403 |
-| `require_work_item_view(item, ctx)` | `work/helpers/context.py:371` | Callable, aborts 403 |
-| `is_reviewer_for_line(line, user_ctx)` | `approvals/helpers.py:142` | Boolean |
-| `can_decide_line(line, user_ctx)` | `approvals/helpers.py:305` | Boolean; the one decision rule |
-| `can_reopen_line(line, user_ctx)` | `approvals/helpers.py:320` | Boolean |
-| `can_respond_to_work_item(item, ctx, user_ctx)` | `approvals/helpers.py:148` | Boolean |
+| `get_user_ctx()` |  `app/routes/__init__.py` | Returns the request's `UserContext` |
+| `is_super_admin()` | `app/__init__.py` | Zero-arg, reads the session |
+| `_has_super_admin_role()` | `app/__init__.py` | Zero-arg, ignores beta overrides |
+| `is_worktype_admin(user_ctx, work_type_id)` | `work/helpers/context.py` | Boolean |
+| `is_worktype_viewer(user_ctx, work_type_id)` | `work/helpers/context.py` | Boolean |
+| `is_budget_admin(user_ctx, work_type_id=None)` | `work/helpers/context.py` | Boolean |
+| `is_any_worktype_admin(user_ctx)` | `work/helpers/context.py` | Boolean |
+| `build_portfolio_perms(ctx)` | `work/helpers/context.py` | Returns `PortfolioPerms` |
+| `build_work_item_perms(item, ctx)` | `work/helpers/checkout.py` | Returns `WorkItemPerms` |
+| `require_portfolio_view(ctx)` | `work/helpers/context.py` | Callable, aborts 403 |
+| `require_portfolio_edit(ctx)` | `work/helpers/context.py` | Callable, aborts 403 |
+| `require_work_item_view(item, ctx)` | `work/helpers/context.py` | Callable, aborts 403 |
+| `is_reviewer_for_line(line, user_ctx)` | `approvals/helpers.py` | Boolean |
+| `can_decide_line(line, user_ctx)` | `approvals/helpers.py` | Boolean; the one decision rule |
+| `can_reopen_line(line, user_ctx)` | `approvals/helpers.py` | Boolean |
+| `can_respond_to_work_item(item, ctx, user_ctx)` | `approvals/helpers.py` | Boolean |
 
 `build_work_item_perms()` lives in `checkout.py` while the `WorkItemPerms`
-dataclass it returns is declared in `context.py:67`. Both builders take a
+dataclass it returns is declared in `context.py`. Both builders take a
 `PortfolioContext`, so call `get_portfolio_context()` first.
 
 `is_any_worktype_admin()` has no callers as of August 2026 and is kept on
@@ -186,20 +185,20 @@ likely to be wanted again.
 `is_worktype_admin()`. When callers pass a work type, the name no longer describes
 what it checks: `build_portfolio_perms()` calls
 `is_budget_admin(ctx.user_ctx, ctx.work_type.id)` for TechOps portfolios too
-(`context.py:284`).
+(`context.py`).
 
 ## Beta testing role override
 
 `is_super_admin()` respects a session role override; `_has_super_admin_role()`
 does not. The override applies only when `BETA_TESTING_MODE` is set and only for a
-user who holds the role in the database (`app/__init__.py:533-540`). Values `none`
+user who holds the role in the database (`app/__init__.py:599-607`). Values `none`
 and `approver` drop the caller to non-admin, and `approver` narrows
 `approval_group_ids` to the single group chosen in the session. Use
 `_has_super_admin_role()` only to decide whether an override is permitted.
 
 ## Permission dicts
 
-`PortfolioPerms` (`context.py:52`) and `WorkItemPerms` (`context.py:67`) are frozen
+`PortfolioPerms` and `WorkItemPerms` (both in `context.py`) are frozen
 dataclasses that templates read instead of calling the checks themselves.
 
 ```python
@@ -231,7 +230,7 @@ The four lock fields on `WorkItemPerms` follow the checkout rules described in
 [Workflow](workflow.md#checkout-and-locking), which is authoritative for locking.
 
 `can_create_supplementary` also depends on the event cycle. The primary must be
-FINALIZED unless the cycle sets `allow_early_supplementary` (`context.py:323-327`).
+FINALIZED unless the cycle sets `allow_early_supplementary` (`context.py:336-340`).
 
 ## Duplicate role rows in dev
 
@@ -255,7 +254,7 @@ suspected duplicate-role bug against PostgreSQL before treating it as real.
 ## Role changes are not in the config audit log
 
 Editing a user writes a `config_audit_log` row only when `track_changes()` finds a
-difference, and `_user_to_dict()` (`admin/users.py:45`) reports just `email`,
+difference, and `_user_to_dict()` (`admin/users.py`) reports just `email`,
 `display_name`, and `is_active`. Granting or revoking a role changes none of those
 fields. As of August 2026, a role change made on its own leaves no audit row, and
 the only record is the current contents of `user_roles`.

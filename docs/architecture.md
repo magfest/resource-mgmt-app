@@ -176,7 +176,7 @@ board approves the event topline; see [Workflow: Board release](./workflow.md#bo
 /<event>/<dept>/                     # Department landing (all work types)
 /<event>/<dept>/budget/              # Budget portfolio
 /<event>/<dept>/budget/item/<id>     # Budget work item detail
-/<event>/<dept>/techops              # TechOps portfolio (app/routes/work/techops/portfolio.py:25)
+/<event>/<dept>/techops              # TechOps portfolio (app/routes/work/techops/portfolio.py:16)
 /<event>/<dept>/supply               # Supply orders (app/routes/work/supply/portfolio.py:22)
 /<event>/<dept>/contracts            # Contracts placeholder page (app/routes/work/portfolio.py:176)
 

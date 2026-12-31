@@ -6,7 +6,7 @@ share the same workflow engine.
 ## Current Work Types
 
 State as of August 2026. Slugs are the seeded `WorkTypeConfig.url_slug` values
-(`app/seeds/bootstrap.py:170-255`).
+(`app/seeds/bootstrap.py:172-259`).
 
 | Work type | URL slug | State | What exists | Contact |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ State as of August 2026. Slugs are the seeded `WorkTypeConfig.url_slug` values
 BUDGET is the only work type in general production use. A route package on this
 branch is not evidence that a work type is in service.
 
-`bootstrap.py:67-71` seeds BUDGET and SUPPLY with `is_active=True`; CONTRACT,
+`bootstrap.py:68-72` seeds BUDGET and SUPPLY with `is_active=True`; CONTRACT,
 TECHOPS, and AV seed inactive. TECHOPS runs in production despite seeding inactive,
 so a fresh development database will not show it in the pickers until someone
 enables it under Admin, Work Types. That flip is a manual step.
@@ -72,8 +72,8 @@ Four flags on `WorkTypeConfig` decide which stages a request passes through.
 | `uses_board_release` | Whether a finished item waits for board sign-off before its department is told. See [Workflow: Board release](./workflow.md#board-release) |
 | `uses_review_sessions` | Whether a reviewer must check out the item before deciding. Default `True`; BUDGET keeps it. SUPPLY and TECHOPS are set to `False` by migration `sr4k8w2q6n1d` and by `app/seeds/bootstrap.py` |
 
-The first three default to `False` (`app/models/workflow.py:102`, `:103`,
-`:108`). A new work type opts into every stage explicitly. `uses_review_sessions`
+The first three default to `False` (`app/models/workflow.py:108`, `:109`,
+`:114`). A new work type opts into every stage explicitly. `uses_review_sessions`
 is the one flag that defaults to `True`, so a work type with no config row keeps
 the lock rather than losing it silently. `uses_review_sessions()`
 (`app/routes/work/helpers/review_state.py`) also returns False for any work type
