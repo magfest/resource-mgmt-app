@@ -1,5 +1,5 @@
 """LensRentals pages: upload a saved manifest, check its boxes, and fix an order by hand."""
-from flask import abort, flash, redirect, request, url_for
+from flask import abort, current_app, flash, redirect, request, url_for
 from sqlalchemy.exc import IntegrityError
 
 from app import db
@@ -7,7 +7,9 @@ from app.inventory import lensrentals as lr
 from app.inventory.cards import default_event
 from app.inventory.csv_export import csv_response
 from app.inventory.ledger import InventoryError
-from app.inventory.lr_manifest import from_json, parse_manifest, to_json
+from app.inventory.lr_manifest import (
+    UNKNOWN_LAYOUT, Manifest, from_json, parse_manifest, to_json,
+)
 from app.inventory.people import actor_name, names_for
 from app.inventory.printing import local_when
 from app.models import Department, EventCycle, InvLrBox, InvLrOrder
@@ -93,17 +95,33 @@ def _preview_page(manifest):
         chosen_department=request.form.get("department_id", type=int), **_choices())
 
 
+def _read_upload() -> Manifest:
+    """Read the uploaded page, or refuse it.
+
+    The page holds the saver's email and session token. Crash reports include local
+    variables, so the page stays in this function and its errors are not re-raised.
+    """
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        raise InventoryError("Choose the saved page first.")
+    try:
+        data = upload.read(MAX_FILE_BYTES + 1)
+        if len(data) <= MAX_FILE_BYTES:
+            return parse_manifest(data.decode("utf-8", errors="replace"))
+    except InventoryError:
+        raise
+    except Exception as exc:
+        # Only the type: the message or traceback could quote the page.
+        current_app.logger.error("Could not read a LensRentals page: %s", type(exc).__name__)
+        raise InventoryError(UNKNOWN_LAYOUT) from None
+    raise InventoryError("The file is larger than 1 MB. Choose the .html file.")
+
+
 @inventory_bp.post("/admin/lensrentals/preview")
 @require_inventory_admin
 def lr_preview():
-    upload = request.files.get("file")
     try:
-        if not upload or not upload.filename:
-            raise InventoryError("Choose the saved page first.")
-        data = upload.read(MAX_FILE_BYTES + 1)
-        if len(data) > MAX_FILE_BYTES:
-            raise InventoryError("The file is larger than 1 MB. Choose the .html file.")
-        return _preview_page(parse_manifest(data.decode("utf-8", errors="replace")))
+        return _preview_page(_read_upload())
     except InventoryError as exc:
         flash(str(exc), "error")
         return _to_list()

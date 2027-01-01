@@ -8,8 +8,9 @@ import pytest
 from app import db
 from app.inventory import lensrentals as lr
 from app.inventory.ledger import Actor
-from app.inventory.lr_manifest import parse_manifest, to_json
+from app.inventory.lr_manifest import UNKNOWN_LAYOUT, parse_manifest, to_json
 from app.models import Department, EventCycle, InvLrBox, InvLrOrder
+from app.routes.inventory import admin_lensrentals
 from tests.inventory.helpers import login
 from tests.inventory.lr_pages import box_row, page, piece_row
 
@@ -107,6 +108,43 @@ def test_a_newer_page_says_what_changes_and_keeps_the_department(client, org, or
 def test_a_bad_upload_says_why(client, org, html, message):
     login(client, "test:invadmin")
     assert message in _preview(client, html).get_data(as_text=True)
+
+
+PRIVATE = "invented-session-token"
+
+
+def _page_with_token():
+    return page(box_row(1, "1Z999AA10000000001")) + f"<script>{PRIVATE}</script>"
+
+
+def test_an_unexpected_reading_error_keeps_the_page_out_of_the_log(
+        client, org, monkeypatch, caplog):
+    def broken(html):
+        raise ValueError(html)
+
+    monkeypatch.setattr(admin_lensrentals, "parse_manifest", broken)
+    login(client, "test:invadmin")
+    assert UNKNOWN_LAYOUT in _preview(client, _page_with_token()).get_data(as_text=True)
+    record = next(r for r in caplog.records if "LensRentals" in r.getMessage())
+    assert record.levelname == "ERROR" and "ValueError" in record.getMessage()
+    assert not record.exc_info
+    assert PRIVATE not in caplog.text
+
+
+def test_a_preview_crash_does_not_hold_the_page(client, org, monkeypatch):
+    """Crash reports include each function's local variables."""
+    def broken(manifest):
+        raise ValueError("broken")
+
+    monkeypatch.setattr(lr, "plan_upload", broken)
+    login(client, "test:invadmin")
+    with pytest.raises(ValueError, match="broken") as caught:
+        _preview(client, _page_with_token())
+    frames = [entry.frame for entry in caught.traceback
+              if str(entry.path).endswith("admin_lensrentals.py")
+              and "routes" in str(entry.path)]
+    assert frames
+    assert not any(PRIVATE in repr(frame.f_locals) for frame in frames)
 
 
 @pytest.mark.parametrize("carried", ["", "{", '{"order": "1", "boxes": [[1]]}'])
