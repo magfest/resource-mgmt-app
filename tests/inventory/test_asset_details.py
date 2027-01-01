@@ -221,13 +221,17 @@ def test_page_names_what_is_not_recorded(client, inv, unit):
     kind = seed_gear_kind("TV", "TV", [("SIZE", "Size", "NUMBER", "in")])
     inv.laptop.gear_kind_id = kind.id
     db.session.commit()
+    blank = r'<dt>([^<]*)</dt><dd><span class="muted">Not recorded</span></dd>'
     login(client, "test:operator")
-    text = _text(client, _url(unit))
-    assert ("Not recorded: model, manufacturer, purchase date, size, asset tag, serial number, "
-            "MAC address. An inventory admin can add them.") in text
+    page = client.get(_url(unit)).get_data(as_text=True)
+    assert re.findall(blank, page) == [
+        "Manufacturer", "Model", "Purchase date", "Size", "Asset tag", "Serial number",
+        "MAC address"]
+    assert "An inventory admin can add what is not recorded." in page
+    assert "Purchase cost" not in page
     login(client, "test:invadmin")
-    text = _text(client, _url(unit))
-    assert "purchase cost" in text and "Add them" in text
+    page = client.get(_url(unit)).get_data(as_text=True)
+    assert "Purchase cost" in re.findall(blank, page) and "Edit details" in page
 
 
 def test_history_says_how_much_it_shows(client, unit):
@@ -271,7 +275,13 @@ def test_saving_the_edit_form_as_shown_changes_nothing(client, unit, raw, stored
     assert (unit.purchase_date, unit.purchase_cost_cents, unit.model) == (stored, 124999, "M-250")
 
 
-def test_missing_names_keep_their_own_capitals():
-    from app.inventory.unit_about import _mid_sentence
-    assert [_mid_sentence(w) for w in ("Tape or media", "HDMI", "DisplayPort", "MAC address", "X")] == [
-        "tape or media", "HDMI", "DisplayPort", "MAC address", "X"]
+def test_the_edit_form_says_which_details_come_from_the_type(client, unit, inv):
+    kind = seed_gear_kind("LAPTOP", "Laptop", [("OS", "System", "TEXT", None),
+                                               ("RAM", "Memory", "TEXT", None)])
+    inv.laptop.gear_kind_id = kind.id
+    db.session.commit()
+    login(client, "test:invadmin")
+    page = client.get(_url(unit, "edit")).get_data(as_text=True)
+    lines = re.findall(r'<h3 class="inv-line">([^<]*)</h3>', page)
+    assert lines == ["Every asset", "From the Laptop type"]
+    assert page.index('name="model"') < page.index("From the Laptop type") < page.index(">System")

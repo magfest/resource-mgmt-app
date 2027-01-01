@@ -85,40 +85,44 @@ def find_by_rows(unit) -> list[tuple[str, str]]:
     return rows
 
 
-def detail_rows(unit, show_cost: bool = False) -> list[tuple[str, str]]:
-    """What the asset is, its own details, then the item settings that drive its checks."""
+def type_heading(unit, field=None) -> str:
+    """Name the asset type a field comes from. An item that changed type leaves older fields."""
+    kind = unit.item.gear_kind
+    if kind is None or (field is not None and field.gear_kind_id != kind.id):
+        return "From an earlier asset type"
+    return f"From the {kind.name} type"
+
+
+def detail_groups(unit, show_cost: bool = False) -> list[tuple[str, list[tuple[str, str]]]]:
+    """The asset's details under headings that say where each group comes from.
+
+    A detail nobody has filled in keeps its row with empty text, so a blank is never
+    mistaken for hidden.
+    """
     item = unit.item
+    rented = is_rented(unit)
     lines = len(active_check_items(item))
     check = (f"{lines} checklist line{'' if lines == 1 else 's'}" if lines
              else "Works or Broken")
-    rows = [("Item", item.item_name),
-            ("Asset type", item.gear_kind.name if item.gear_kind else "Not set"),
-            ("Manufacturer", unit.manufacturer), ("Model", unit_model(unit)),
-            ("Purchase date", show_purchase_date(unit.purchase_date))]
+    bought = [("Purchase date", show_purchase_date(unit.purchase_date))]
     if show_cost:
-        rows.append(("Purchase cost", money(unit.purchase_cost_cents)))
-    rows += [(field.name, text) for field, text in unit_field_rows(unit)]
-    if is_rented(unit):
-        rows.append(("Rental reference", unit.rental_reference))
-    rows += [("Needs an asset tag", "Yes" if item.needs_asset_tag else "No"), ("Check", check)]
-    return [(label, text) for label, text in rows if text]
-
-
-def _mid_sentence(label: str) -> str:
-    """Lowercase a label's first letter, unless its first word has other capitals, as HDMI does."""
-    return label[0].lower() + label[1:] if label.split()[0][1:].islower() else label
-
-
-def missing_details(unit, show_cost: bool = False) -> list[str]:
-    """Names of the details nobody has filled in, so a blank is never mistaken for hidden."""
-    blanks = [("Model", unit_model(unit)), ("Manufacturer", unit.manufacturer)]
-    if not is_rented(unit):
-        blanks.append(("Purchase date", unit.purchase_date))
-        if show_cost:
-            blanks.append(("Purchase cost", money(unit.purchase_cost_cents)))
-    blanks += [(field.name, text) for field, text in unit_field_rows(unit) if field.is_active]
+        bought.append(("Purchase cost", money(unit.purchase_cost_cents)))
+    if rented:
+        # A rental is not bought, so a blank here is not a gap.
+        bought = [row for row in bought + [("Rental reference", unit.rental_reference)] if row[1]]
+    groups = {"Every asset": [
+        ("Item", item.item_name),
+        ("Asset type", item.gear_kind.name if item.gear_kind else "Not set"),
+        ("Manufacturer", unit.manufacturer), ("Model", unit_model(unit)), *bought]}
+    for field, text in unit_field_rows(unit):
+        groups.setdefault(type_heading(unit, field), []).append((field.name, text))
     held = {i.kind for i in unit.identifiers if i.retired_at is None}
-    kinds = [INV_IDENT_VENDOR_TAG if is_rented(unit) else INV_IDENT_MAGFEST_TAG,
-             INV_IDENT_SERIAL, INV_IDENT_MAC]
-    blanks += [(_FIXED_WORDS[kind], kind in held) for kind in kinds]
-    return [_mid_sentence(label) for label, value in blanks if not value]
+    expected = (INV_IDENT_VENDOR_TAG if rented else INV_IDENT_MAGFEST_TAG,
+                INV_IDENT_SERIAL, INV_IDENT_MAC)
+    groups["Tags and numbers"] = (
+        [row for row in find_by_rows(unit) if row[0] != "Name"]
+        + [(_FIXED_WORDS[kind], "") for kind in expected if kind not in held])
+    groups["Set on the item"] = [
+        ("Needs an asset tag", "Yes" if item.needs_asset_tag else "No"), ("Check", check)]
+    return [(heading, [(label, text or "") for label, text in rows])
+            for heading, rows in groups.items()]

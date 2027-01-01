@@ -15,7 +15,7 @@ from app.inventory.rentals import (
     received_counts, receive_rental, set_closed, update_line, update_order,
 )
 from app.inventory.resolver import KIND_AMBIGUOUS, KIND_UNIT, KIND_UNKNOWN, resolve
-from app.inventory.unit_about import detail_rows
+from app.inventory.unit_about import detail_groups
 from app.inventory.unit_station import finish_unit, give_unit_number
 from app.models import (
     EventCycle, InvLabelCode, InvPrintJob, InvRentalLine, InvRentalOrder,
@@ -209,11 +209,11 @@ def test_the_line_model_prints_until_the_asset_has_its_own(inv, event):
     fields = fields_for_unit(unit)
     assert ["Model", "Rented model"] in fields["rows"]
     assert ["Vendor tag", "Vendor A: 0001234"] in fields["rows"]
-    assert ("Model", "Rented model") in detail_rows(unit)
+    assert ("Model", "Rented model") in dict(detail_groups(unit))["Every asset"]
     unit.model = "Typed model"
     db.session.commit()
     assert ["Model", "Typed model"] in fields_for_unit(unit)["rows"]
-    assert [r for r in detail_rows(unit) if r[0] == "Model"] == [("Model", "Typed model")]
+    assert [r for r in dict(detail_groups(unit))["Every asset"] if r[0] == "Model"] == [("Model", "Typed model")]
 
 
 def test_finishing_a_check_on_a_rental_prints_nothing(inv, event):

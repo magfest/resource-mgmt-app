@@ -129,6 +129,11 @@
 .asset-actions form { margin-top: 8px; }
 .asset-actions form .btn { margin-top: 12px; }
 .asset-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+/* A small heading with a line after it, for groups inside one section. */
+.inv .inv-line { display: flex; align-items: center; gap: 12px; margin: 18px 0 8px; font-size: 14px; font-weight: 600; color: var(--soft); }
+.inv-line::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.inv h2 + .inv-line { margin-top: 0; }
+.inv .asset-fields .inv-line { grid-column: 1 / -1; margin: 6px 0 0; }
 .asset-facts { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 7px 12px; margin: 0; }
 .asset-facts dt { color: var(--soft); }
 .asset-facts dd { margin: 0; }

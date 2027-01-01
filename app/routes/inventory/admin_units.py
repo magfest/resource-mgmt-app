@@ -34,8 +34,7 @@ from app.inventory.history import CONDITION_WORDS, COST_KEY
 from app.inventory.people import actor_name, names_for
 from app.inventory.history import unit_history
 from app.inventory.unit_about import (
-    added_line, check_line, detail_rows, find_by_rows, missing_details, placed_line,
-    where_sentence,
+    added_line, check_line, detail_groups, placed_line, type_heading, where_sentence,
 )
 from app.models.constants import (
     INV_CONDITION_FOUND, INV_CONDITION_IN_SERVICE, INV_CONDITION_LOST, INV_CONDITION_REPAIR,
@@ -130,15 +129,14 @@ def unit_page(unit_id: int):
         kind_name = ""
     subline = " \u00b7 ".join(part for part in (unit.item.item_name, kind_name,
                                                details_line(unit)) if part)
-    found_by = [row for row in find_by_rows(unit) if row[0] != "Name"]
     seen = last_seen_dates([unit.id]).get(unit.id)
     context.update(
         subline=subline, check=check_line(unit),
         added=added_line(unit), last_seen=local_day(seen) if seen else None,
         open_flags=len(open_rows), allocation=allocation_sentence(unit),
         where=where_sentence(unit), placed=placed_line(unit),
-        owner=owner_name(unit), details=detail_rows(unit, is_admin) + found_by,
-        missing=missing_details(unit, is_admin), history_shown=HISTORY_SHOWN,
+        owner=owner_name(unit), details=detail_groups(unit, is_admin),
+        history_shown=HISTORY_SHOWN,
         notes=note_views, open_rows=open_rows, history=history)
     return render_inventory_page("inventory/unit.html", **context)
 
@@ -157,6 +155,7 @@ def _field_inputs(unit: InvUnit) -> list[dict]:
             value = text[: -len(field.unit_label) - 1]
         inputs.append({
             "field": field, "value": value, "text": text,
+            "heading": type_heading(unit, field),
             "choices": (offered_choices(field, text)
                         if field.field_type == INV_FIELD_CHOICE else []),
             "is_choice": field.field_type == INV_FIELD_CHOICE,

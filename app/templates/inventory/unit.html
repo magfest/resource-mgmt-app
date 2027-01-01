@@ -22,6 +22,7 @@
 <form method="post" action="{{ url_for('inventory.unit_set_details', unit_id=unit.id) }}" class="card mb-16">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="asset-fields">
+  <h3 class="inv-line">Every asset</h3>
   <label>Name
     <input type="text" name="name" value="{{ unit.name or '' }}" maxlength="64">
   </label>
@@ -50,6 +51,7 @@
   </label>
   {% endif %}
   {% for f in field_inputs %}
+  {% if loop.changed(f.heading) %}<h3 class="inv-line">{{ f.heading }}</h3>{% endif %}
   <label>{{ f.field.name }}{% if f.is_number and f.field.unit_label %} ({{ f.field.unit_label }}){% endif %}{% if not f.field.is_active %} (turned off){% endif %}
     {% if f.is_choice %}
     <select name="field_{{ f.field.id }}">
@@ -70,7 +72,7 @@
   </label>
   {% endfor %}
   </div>
-  {% if not has_gear_kind %}<p class="muted">This item has no asset type, so it has no fields of its own. Set one on <a href="{{ url_for('inventory.item_page', item_id=unit.item_id, tab='inventory') }}">its item page</a>.</p>{% endif %}
+  {% if not has_gear_kind %}<p class="muted">This item has no asset type, so it asks for nothing else. Set one on <a href="{{ url_for('inventory.item_page', item_id=unit.item_id, tab='inventory') }}">its item page</a>.</p>{% endif %}
   <button type="submit" class="btn btn-primary">Save details</button>
 </form>
 
@@ -204,8 +206,11 @@
 <div class="asset-two">
 <div>
 <h2 id="details">Details</h2>
-<dl class="asset-facts">{% for label, value in details %}<dt>{{ label }}</dt><dd>{% if label == 'Item' %}<a href="{{ url_for('inventory.item_page', item_id=unit.item_id) }}">{{ value }}</a>{% else %}{{ value }}{% endif %}</dd>{% endfor %}</dl>
-{% if missing %}<div class="inv-showing"><p>Not recorded: {{ missing|join(', ') }}. {% if is_inv_admin %}<a href="{{ url_for('inventory.unit_page', unit_id=unit.id, tab='edit') }}">Add them</a>{% else %}An inventory admin can add them.{% endif %}</p></div>{% endif %}
+{% for group, rows in details %}
+<h3 class="inv-line">{{ group }}</h3>
+<dl class="asset-facts">{% for label, value in rows %}<dt>{{ label }}</dt><dd>{% if label == 'Item' %}<a href="{{ url_for('inventory.item_page', item_id=unit.item_id) }}">{{ value }}</a>{% elif value %}{{ value }}{% else %}<span class="muted">Not recorded</span>{% endif %}</dd>{% endfor %}</dl>
+{% endfor %}
+<p class="muted">{% if is_inv_admin %}<a href="{{ url_for('inventory.unit_page', unit_id=unit.id, tab='edit') }}">Edit details</a>{% else %}An inventory admin can add what is not recorded.{% endif %}</p>
 </div>
 <div>
 <h2 id="notes">Notes</h2>
