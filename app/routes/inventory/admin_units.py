@@ -1,9 +1,5 @@
-"""Assets page: find an asset by any number, then correct it or print its label."""
-from datetime import datetime
-
+"""One asset's page: read it, correct it, add a note or print its label."""
 from flask import abort, flash, redirect, request, url_for
-from sqlalchemy import false, func, or_
-from sqlalchemy.orm import selectinload
 
 from app import db
 from app.routes import get_user_ctx
@@ -18,34 +14,20 @@ from app.inventory.asset_details import (
 )
 from app.inventory.allocation import allocation_sentence, current_allocation
 from app.inventory.checks import checked_serial, unit_code, unit_phrase
-from app.inventory.codes import normalize_code, normalize_identifier, normalize_mac
 from app.inventory.ledger import (
     ASSET_NUMBER_KINDS, INV_CONDITIONS, InventoryError, add_identifier, replace_number,
     retire_identifier, set_condition,
 )
-from app.inventory.csv_export import csv_response
 from app.inventory.notes import NOTE_TYPE_WORDS, SOURCE_WORDS, add_note, unit_notes
-from app.inventory.names import name_key, set_unit_name
-from app.inventory.tree import display_name
+from app.inventory.names import set_unit_name
 from app.inventory.printing import (
     REPRINT_CURRENT_DETAILS, REPRINT_MODES, REPRINT_TODAY, REPRINT_ORIGINAL_DATE,
-    local_day, local_iso, local_today, local_when, picked_printer, printer_choices,
-    reprint, reprint_options, unit_job_type,
+    local_day, local_when, picked_printer, printer_choices, reprint, reprint_options, unit_job_type,
 )
-from app.inventory.resolver import KIND_AMBIGUOUS, KIND_UNIT, resolve
-from app.inventory.unit_fields import (
-    active_fields, details_line, parse_value, set_unit_value, unit_field_rows,
-    unit_model,
-)
-from app.inventory.last_check import (
-    CHECK_FILTERS, CHECK_WORDS, check_filter, check_word, last_seen_dates,
-    latest_check_rows, parse_since, since_start, counted_units,
-)
+from app.inventory.unit_fields import details_line, parse_value, set_unit_value, unit_field_rows
+from app.inventory.last_check import last_seen_dates
 from app.inventory.unit_station import give_unit_number, number_refusal
-from app.models import (
-    InvContainer, InvField, InvFlag, InvGearKind, InvRentalLine, InvUnit,
-    InvUnitIdentifier, InvUnitValue, SupplyItem,
-)
+from app.models import InvFlag, InvUnit, InvUnitIdentifier, SupplyItem
 from app.inventory.history import CONDITION_WORDS, COST_KEY
 from app.inventory.people import actor_name, names_for
 from app.inventory.history import unit_history
@@ -66,7 +48,6 @@ from .helpers import (
     require_inventory_admin, require_inventory_operator,
 )
 
-SEARCH_LIMIT = 50
 HISTORY_SHOWN = 10
 CONDITION_PILLS = {INV_CONDITION_IN_SERVICE: "pill-approved", INV_CONDITION_REPAIR: "pill-warning",
                    INV_CONDITION_LOST: "pill-rejected", INV_CONDITION_FOUND: "pill-warning", INV_CONDITION_RETIRED: "pill-draft"}
@@ -77,186 +58,6 @@ KIND_WORDS = dict(IDENTIFIER_KINDS)
 REPRINT_WORDS = {REPRINT_CURRENT_DETAILS: "Print the current details",
                  REPRINT_TODAY: "Reprint, dated today",
                  REPRINT_ORIGINAL_DATE: "Reprint, original date"}
-
-
-# The units table reads these on every row.
-_ROW_LOADS = (selectinload(InvUnit.item),
-              selectinload(InvUnit.current_container).selectinload(InvContainer.kind),
-              selectinload(InvUnit.identifiers), selectinload(InvUnit.owner_department),
-              selectinload(InvUnit.rental_line))
-
-
-def _like_escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def _search_condition(q: str):
-    """Units matched by the resolver, name, model, manufacturer or an active identifier."""
-    clauses = []
-    resolution = resolve(q)
-    if resolution.kind == KIND_UNIT:
-        clauses.append(InvUnit.id == resolution.unit.id)
-    elif resolution.kind == KIND_AMBIGUOUS:
-        ids = [c.id for c in resolution.candidates if isinstance(c, InvUnit)]
-        if ids:
-            clauses.append(InvUnit.id.in_(ids))
-    key = name_key(q)
-    if key is not None:
-        clauses.append(InvUnit.name_key.like(f"%{_like_escape(key)}%", escape="\\"))
-        words = f"%{_like_escape(key)}%"
-        clauses += [func.lower(column).like(words, escape="\\")
-                    for column in (InvUnit.model, InvUnit.manufacturer)]
-        clauses.append(InvUnit.rental_line_id.in_(
-            db.session.query(InvRentalLine.id)
-            .filter(func.lower(InvRentalLine.model).like(words, escape="\\"))))
-    patterns = {normalize_code(q)}
-    if normalize_mac(q):
-        patterns.add(normalize_identifier(INV_IDENT_MAC, q))
-    patterns.discard("")
-    for pattern in patterns:
-        clauses.append(db.session.query(InvUnitIdentifier.id).filter(
-            InvUnitIdentifier.unit_id == InvUnit.id, InvUnitIdentifier.retired_at.is_(None),
-            InvUnitIdentifier.normalized_value.like(
-                f"%{_like_escape(pattern)}%", escape="\\")).exists())
-    return or_(*clauses) if clauses else false()
-
-
-def _filter_fields(kind: InvGearKind | None) -> list[InvField]:
-    """Active CHOICE and BOOL fields of the kind; the only ones the page can filter on."""
-    return [f for f in active_fields(kind)
-            if f.field_type in (INV_FIELD_CHOICE, INV_FIELD_BOOL)]
-
-
-def _selected_filters(fields: list[InvField]) -> dict[int, str]:
-    """Valid f_<field_id> answers by field id. Unknown fields and answers are dropped."""
-    chosen = {}
-    for field in fields:
-        raw = (request.args.get(f"f_{field.id}") or "").strip()
-        if field.field_type == INV_FIELD_BOOL and raw in ("yes", "no"):
-            chosen[field.id] = raw
-        elif (field.field_type == INV_FIELD_CHOICE and raw.isascii() and raw.isdigit()
-              and len(raw) <= 9):
-            if int(raw) in {c.id for c in field.choices}:
-                chosen[field.id] = raw
-    return chosen
-
-
-def _value_matches(field: InvField, answer: str):
-    if field.field_type == INV_FIELD_BOOL:
-        column_test = InvUnitValue.bool_value.is_(answer == "yes")
-    else:
-        column_test = InvUnitValue.choice_id == int(answer)
-    return (db.session.query(InvUnitValue.id)
-            .filter(InvUnitValue.unit_id == InvUnit.id, InvUnitValue.field_id == field.id,
-                    column_test).exists())
-
-
-def _units_query(q: str, kind: InvGearKind | None, fields: list[InvField],
-                 chosen: dict[int, str], show: str, since: datetime):
-    """Units matching the search text, kind, field answers and check filter.
-
-    Retired units are listed only when the search text finds them.
-    """
-    query = db.session.query(InvUnit).join(SupplyItem, SupplyItem.id == InvUnit.item_id)
-    if kind is not None:
-        query = query.filter(SupplyItem.gear_kind_id == kind.id)
-    if q:
-        query = query.filter(_search_condition(q))
-    else:
-        query = query.filter(InvUnit.condition != INV_CONDITION_RETIRED)
-    for field in fields:
-        if field.id in chosen:
-            query = query.filter(_value_matches(field, chosen[field.id]))
-    if show:
-        query = query.filter(check_filter(show, since))
-    return query
-
-
-def _unit_rows(units: list[InvUnit]) -> list[dict]:
-    ids = [u.id for u in units]
-    counts = (dict(db.session.query(InvFlag.unit_id, func.count(InvFlag.id))
-                   .filter(InvFlag.unit_id.in_(ids), InvFlag.resolved_at.is_(None))
-                   .group_by(InvFlag.unit_id).all()) if ids else {})
-    preps = latest_check_rows(ids)
-    seen = last_seen_dates(ids)
-    rows = []
-    for u in units:
-        prep = preps.get(u.id)
-        word = check_word(prep)
-        rows.append({
-            "unit": u, "number": unit_code(u), "open_flags": counts.get(u.id, 0),
-            "check_word": CHECK_WORDS.get(word, ""),
-            "checked_at": prep.created_at if word else None,
-            "seen_at": seen.get(u.id),
-            "checked_day": local_day(prep.created_at) if word else "",
-            "seen_day": local_day(seen[u.id]) if u.id in seen else "",
-            "where": display_name(u.current_container) if u.current_container else "Not placed yet"})
-    return rows
-
-
-def _cost_cells(unit: InvUnit, with_cost: bool) -> list[str]:
-    if not with_cost:
-        return []
-    cents = unit.purchase_cost_cents
-    return ["" if cents is None else f"{cents // 100}.{cents % 100:02d}"]
-
-
-def _csv_rows(rows: list[dict], with_cost: bool) -> list[list]:
-    return [[r["unit"].name or "", r["number"] or "", r["unit"].item.item_name,
-             unit_model(r["unit"]) or "", r["check_word"] or "Never",
-             local_iso(r["checked_at"]) if r["checked_at"] else "",
-             local_iso(r["seen_at"]) if r["seen_at"] else "",
-             CONDITION_WORDS.get(r["unit"].condition, r["unit"].condition), r["where"],
-             r["open_flags"], owner_name(r["unit"]) or f"Rented from {r['unit'].vendor_name}",
-             r["unit"].manufacturer or "", r["unit"].purchase_date or "",
-             *_cost_cells(r["unit"], with_cost)]
-            for r in rows]
-
-
-@inventory_bp.get("/admin/units")
-@require_inventory_operator
-def units():
-    q = (request.args.get("q") or "").strip()
-    kind_code = (request.args.get("kind") or "").strip()
-    kind = (db.session.query(InvGearKind).filter_by(code=kind_code).first()
-            if kind_code else None)
-    fields = _filter_fields(kind)
-    chosen = _selected_filters(fields)
-    day, fell_back = parse_since(request.args.get("since"))
-    start = since_start(day)
-    show = request.args.get("show", "")
-    if show not in CHECK_FILTERS:
-        show = ""
-    query = _units_query(q, kind, fields, chosen, show, start)
-    # NULLs sort first on SQLite and last on PostgreSQL; nulls_last() makes both agree.
-    ordered = query.order_by(InvUnit.name_sort.asc().nulls_last(), InvUnit.id)
-    if request.args.get("format") == "csv":
-        found = ordered.options(*_ROW_LOADS).all()
-        with_cost = is_inventory_admin(get_user_ctx())
-        return csv_response(
-            f"assets-{local_today():%Y-%m-%d}.csv",
-            ["Name", "Number", "Item", "Model number", "Last checked",
-             "Last checked at", "Last seen", "Condition", "Where", "Open flags",
-             "Owner", "Manufacturer", "Purchase date", *([COST_KEY] if with_cost else [])],
-            _csv_rows(_unit_rows(found), with_cost))
-    total = query.count()
-    counted = query.filter(counted_units()).count()
-    checked = query.filter(check_filter("checked", start)).count()
-    broken = query.filter(check_filter("broken", start)).count()
-    pages = max(1, -(-total // SEARCH_LIMIT))
-    page = min(max(request.args.get("page", 1, type=int), 1), pages)
-    found = (ordered.options(*_ROW_LOADS).limit(SEARCH_LIMIT)
-             .offset((page - 1) * SEARCH_LIMIT).all())
-    kinds = db.session.query(InvGearKind).order_by(InvGearKind.name).all()
-    keep = {k: v for k, v in request.args.items() if k not in ("page", "format") and v}
-    return render_inventory_page(
-        "inventory/units.html", q=q, rows=_unit_rows(found), kinds=kinds, kind=kind,
-        total=total, counted=counted, checked=checked, broken=broken, show=show, page=page, pages=pages,
-        since=day.isoformat(), since_word=local_day(start), fell_back=fell_back,
-        keep=keep, filter_fields=fields, chosen=chosen, condition_words=CONDITION_WORDS,
-        show_buttons=(("checked", "Checked"), ("not_checked", "Not checked"),
-                      ("broken", "Broken"), ("no_number", "No number yet"),
-                      ("found", "Found")))
 
 
 def _unit_or_404(unit_id: int) -> InvUnit:

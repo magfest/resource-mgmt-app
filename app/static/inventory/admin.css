@@ -69,6 +69,24 @@
 .inv-jobs dt { margin-top: 10px; }
 .inv-jobs dd { margin: 0; color: var(--soft); font-size: 14px; }
 
+/* Assets list */
+.inv-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; align-items: end; }
+.inv .inv-filters label { min-width: 0; margin: 0; }
+.inv .inv-filters + .inv-more { margin-top: 12px; }
+@media (min-width: 801px) { .inv-filters .wide { grid-column: span 2; } }
+.inv-filters .btn { justify-self: start; white-space: nowrap; }
+.inv-more { margin: 12px 0; }
+.inv-more summary { width: fit-content; cursor: pointer; padding: 4px 0; color: var(--blue); }
+.inv-more .inv-filters { margin-top: 10px; }
+.inv-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; }
+.inv-chip { padding: 5px 12px; border: 1px solid var(--edge); border-radius: 16px; text-decoration: none; overflow-wrap: anywhere; }
+.inv .inv-chip { color: #111; }
+.inv .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.inv-chip::after { content: " \00d7" / ""; color: var(--soft); }
+.inv-chip:hover { border-color: var(--blue); }
+.asset-list small { display: block; color: var(--soft); font-size: 14px; }
+.asset-list .asset-name { font-weight: 600; }
+
 /* One asset */
 .asset-page { overflow-wrap: anywhere; }
 .asset-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
@@ -102,6 +120,9 @@
 .asset-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 22rem)); gap: 14px 24px; margin-bottom: 16px; align-items: start; }
 
 @media (max-width: 800px) {
+  .inv-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inv-filters .wide { grid-column: 1 / -1; }
+  .asset-list.responsive-cards td > div { text-align: right; min-width: 0; }
   .asset-two, .asset-fields { grid-template-columns: minmax(0, 1fr); }
   .asset-answers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .asset-answers > div:nth-child(2) { border-right: 0; }

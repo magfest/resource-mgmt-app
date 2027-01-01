@@ -50,7 +50,7 @@
   <button type="button" class="btn btn-small" id="where-open">Open all</button>
   <button type="button" class="btn btn-small" id="where-close">Close all</button>
 </div>
-{% if retired %}<div class="inv-showing"><p>Not shown: {{ retired }} retired asset{{ '' if retired == 1 else 's' }}. Search <a href="{{ url_for('inventory.units') }}">Assets</a> by name or number to open one.</p></div>{% endif %}
+{% if retired %}<div class="inv-showing"><p>Not shown: {{ retired }} retired asset{{ '' if retired == 1 else 's' }}. <a href="{{ url_for('inventory.units', show='retired') }}">Show retired assets</a></p></div>{% endif %}
 {% if tree.roots or tree.not_placed or tree.lost %}
 <div id="where-tree">
   {% for r in tree.roots %}{{ node(r, true) }}{% endfor %}

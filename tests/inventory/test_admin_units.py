@@ -441,16 +441,15 @@ def test_unicode_digit_filter_is_ignored(client, inv):
         assert _ids_in(resp.get_data(as_text=True), units) == [u.id for u in units]
 
 
-def test_retired_units_are_hidden_until_searched_for_and_the_page_says_so(client, inv):
+def test_retired_units_are_hidden_and_the_page_says_so(client, inv):
     from app.inventory.ledger import set_condition
     kind, units = _tvs(inv)
     set_condition(units[0], "RETIRED")
     db.session.commit()
     login(client, "test:operator")
     page = client.get("/inv/admin/units", query_string={"kind": "TV"}).get_data(as_text=True)
-    assert "Retired assets are hidden." in page
+    assert "1 retired asset (" in page and "show=retired" in page
     assert units[0].id not in _ids_in(page, units)
-    assert "Retired assets are hidden." not in _search(client, "TV-1")
 
 
 def test_un_retiring_into_a_held_name_is_refused(client, inv, unit):
@@ -621,8 +620,10 @@ def test_kind_and_search_lists_load_related_rows_up_front(client, inv):
     login(client, "test:operator")
     _placed_tvs(inv, 0, 3)
     for args in ({"kind": "TV"}, {"q": "placed tv"}):
+        db.session.expire_all()
         few = _selects(lambda: client.get("/inv/admin/units", query_string=args))
         _placed_tvs(inv, len(db.session.query(InvUnit).all()), 4)
+        db.session.expire_all()
         more = _selects(lambda: client.get("/inv/admin/units", query_string=args))
         assert more == few, args
 
@@ -650,7 +651,7 @@ def test_unit_without_a_number_says_so_and_never_shows_its_database_id(client, n
     login(client, "test:operator")
     page = _search(client, "Lobby")
     assert "Lobby Laptop" in page
-    assert '<span class="muted">No number yet</span>' in page
+    assert "<small>No number yet</small>" in page
     assert f"unit {nameless_number.id}" not in page
 
 
@@ -704,13 +705,14 @@ def test_units_page_lists_without_a_search(client, inv):
     assert _list(client).data.count(b'class="unit-row"') == 3
 
 
-def test_retired_units_show_only_when_searched_for(client, inv):
+def test_retired_units_show_only_when_asked_for(client, inv):
     _, units = _week_units(inv)
     units[0].condition = "RETIRED"
     db.session.commit()
     login(client, "test:operator")
     assert _list(client).data.count(b'class="unit-row"') == 2
-    assert _list(client, q="WK-000").data.count(b'class="unit-row"') == 1
+    assert _list(client, q="WK-000").data.count(b'class="unit-row"') == 0
+    assert _list(client, q="WK-000", show="retired").data.count(b'class="unit-row"') == 1
 
 
 def _check(unit, days_ago, status="CHECKED", event=None):
@@ -787,8 +789,7 @@ def test_units_list_has_the_new_columns(client, inv):
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
     heads = re.findall(r"<th>(.*?)</th>", page)
-    assert heads == ["Name", "Number", "Item", "Last checked",
-                     "Last seen", "Condition", "Where", "Flags"]
+    assert heads == ["Asset", "Item", "Owner", "Where", "Last checked", "Condition"]
     assert "Number and name" not in page and "This week" not in page
 
 
@@ -804,7 +805,7 @@ def test_units_list_cells_for_a_checked_named_unit(client, inv):
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
     stamp = local_day(datetime.utcnow() - timedelta(days=3))
-    assert f'<a href="/inv/admin/units/{u.id}">Front desk</a>' in page
+    assert f'href="/inv/admin/units/{u.id}">Front desk</a>' in page
     assert "WK-000" in page
     assert f"Works · {stamp}" in page
     assert "Back shelf" in page
@@ -823,8 +824,7 @@ def test_units_list_links_a_nameless_numberless_unit(client, inv):
     db.session.commit()
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
-    assert (f'<a href="/inv/admin/units/{u.id}"><span class="muted">No number yet</span></a>'
-            in page)
+    assert f'href="/inv/admin/units/{u.id}">No number yet</a>' in page
 
 
 def test_units_list_summary_line(client, inv):
@@ -838,7 +838,7 @@ def test_units_list_summary_line(client, inv):
     since = _since(10)
     page = _list(client, since=since).get_data(as_text=True)
     day = local_day(since_start(date.fromisoformat(since)))
-    assert f"2 assets, 2 of 2 checked since {day}, 1 broken" in page
+    assert "Showing all 2 assets." in page and f"2 of 2 checked since {day}, 1 broken." in page
 
 
 def test_units_list_says_so_when_the_date_cannot_be_used(client, inv):
@@ -869,7 +869,7 @@ def test_page_shows_where_and_counts(client, inv):
     _check(units[0], 2)
     login(client, "test:operator")
     page = _list(client, since=_since(10)).get_data(as_text=True)
-    assert "2 assets, 1 of 2 checked since" in page and ", 0 broken" in page
+    assert "1 of 2 checked since" in page and ", 0 broken." in page
     assert "C6TS Back shelf" in page
     assert ">More filters<" in page
 
@@ -928,7 +928,7 @@ def test_local_iso_converts_utc():
 def test_csv_filename_uses_local_date(client, inv, monkeypatch):
     from datetime import date
     _week_units(inv, 1)
-    monkeypatch.setattr("app.routes.inventory.admin_units.local_today",
+    monkeypatch.setattr("app.routes.inventory.admin_asset_list.local_today",
                         lambda: date(2026, 12, 4))
     login(client, "test:operator")
     assert 'filename="assets-2026-12-04.csv"' in _list(client, format="csv").headers[
@@ -959,7 +959,7 @@ def test_pager_next_link_keeps_the_filters(client, inv):
     db.session.commit()
     login(client, "test:operator")
     page = _list(client, q="pager", kind="TV", show="not_checked").get_data(as_text=True)
-    href = unescape(re.search(r'<a href="([^"]*)">Next</a>', page).group(1))
+    href = unescape(re.search(r'href="([^"]*)">Next</a>', page).group(1))
     assert "q=pager" in href and "kind=TV" in href and "show=not_checked" in href
     assert "page=2" in href
 
@@ -1355,12 +1355,13 @@ def test_refused_note_returns_to_the_top_where_the_error_shows(client, unit):
     assert "A note cannot be blank." in page
 
 
-def test_units_table_scrolls_instead_of_breaking_words(client, inv):
+def test_assets_table_stacks_on_a_phone(client, inv):
     _week_units(inv, 1)
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
-    assert '<table class="units-table">' in page
-    assert "table-layout: auto" in page and "width: max-content" in page
+    assert '<table class="responsive-cards asset-list">' in page
+    assert all(f'data-label="{word}"' in page
+               for word in ("Owner", "Where", "Last checked", "Condition"))
 
 
 def test_retire_confirm_listener_runs_in_the_capture_phase(client, unit):
@@ -1384,7 +1385,7 @@ def test_csv_leaves_last_seen_empty_when_a_unit_was_never_seen(client, inv):
 def test_assets_list_and_page_use_the_new_words(client, unit):
     login(client, "test:invadmin")
     listing = client.get("/inv/admin/units").get_data(as_text=True)
-    assert "<h1>Assets</h1>" in listing and "<th>Number</th>" in listing
+    assert "<h1>Assets</h1>" in listing and "<th>Asset</th>" in listing
     assert "<th>Item</th>" in listing
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     assert "<h2>Numbers</h2>" in page and "Change item" in page and "Add a number" in page
@@ -1407,10 +1408,10 @@ def test_assets_list_filters_found(client, inv, unit):
     assert other.condition == "IN_SERVICE"
 
 
-def test_assets_page_marks_the_found_button_pressed(client, inv, unit):
+def test_assets_page_keeps_found_picked(client, inv, unit):
     login(client, "test:invadmin")
     html = client.get("/inv/admin/units?show=found").get_data(as_text=True)
-    assert 'value="found" class="btn btn-small" aria-pressed="true"' in html
+    assert '<option value="found" selected>' in html
 
 
 def test_an_allocated_asset_cannot_change_item(client, alloc):

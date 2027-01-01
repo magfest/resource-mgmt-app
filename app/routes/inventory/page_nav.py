@@ -41,7 +41,7 @@ class Area:
 AREAS = (
     Area("Assets", (
         Page("inventory.units", "Assets", "Every tracked piece: TVs, PCs, printers",
-             OPERATOR, FIND, covers=("inventory.unit_page",)),
+             OPERATOR, FIND, covers=("inventory.unit_page", "inventory.units_owner")),
         Page("inventory.supplies", "Supplies on hand", "Counted stock, such as pens and tape",
              OPERATOR, FIND),
         Page("inventory.flags", "Flags", "Problems someone reported at a scanner",

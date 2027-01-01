@@ -5,6 +5,7 @@ up parent links is cheaper to read than a recursive CTE and fast enough.
 """
 from __future__ import annotations
 
+from app import db
 from app.models import InvContainer
 
 
@@ -29,6 +30,20 @@ def path_text(container: InvContainer) -> str:
     """Return the location path from the top, such as `P4KD Warehouse > C7K2 (Pallet)`."""
     chain = list(reversed(ancestors(container))) + [container]
     return " > ".join(display_name(c) for c in chain)
+
+
+def contained_ids(container: InvContainer) -> set[int]:
+    """Return the ids of the container and everything inside it, at any depth."""
+    children: dict[int | None, list[int]] = {}
+    for child, parent in db.session.query(InvContainer.id, InvContainer.parent_id):
+        children.setdefault(parent, []).append(child)
+    found, waiting = set(), [container.id]
+    while waiting:
+        node = waiting.pop()
+        if node not in found:
+            found.add(node)
+            waiting += children.get(node, [])
+    return found
 
 
 def would_cycle(container: InvContainer, new_parent: InvContainer | None) -> bool:
