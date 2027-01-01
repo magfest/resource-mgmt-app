@@ -1,0 +1,64 @@
+{% extends "inventory/_page.html" %}
+{% from "inventory/_asset_inputs.html" import owner_select, purchase_date_box, purchase_cost_box, type_field %}
+{% block title %}Add an asset - Inventory{% endblock %}
+{% macro box(label, name, max, scan=false) %}
+<label>{{ label }} <input type="text" name="{{ name }}" value="{{ typed.get(name, '') }}" maxlength="{{ max }}" autocomplete="off"{% if scan %} data-scan{% endif %}></label>
+{% endmacro %}
+{% block inventory %}
+<p><a href="{{ url_for('inventory.units') }}">Back to Assets</a></p>
+<h1>Add an asset</h1>
+<p class="muted">Only the item is required. You can fill in the rest later.</p>
+{% if problem %}
+<div class="callout callout-danger" role="alert">{% if already %}Already received: <a href="{{ url_for('inventory.unit_page', unit_id=already.unit_id) }}">{{ already.item_name }} {{ already.code }}</a> has that asset tag or serial number.{% else %}{{ problem }}{% endif %} Nothing was saved.</div>
+{% endif %}
+<form method="post" action="{{ url_for('inventory.asset_create') }}" id="asset-new" class="asset-new">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="page_token" value="{{ page_token }}">
+  <input type="hidden" name="shown_item" value="{{ item.id if item else '' }}">
+
+  <h2>What is it?</h2>
+  <div class="asset-fields">
+    <div class="asset-item"><label>Item
+      <select name="item_id" required>
+        <option value="">Pick an item</option>
+        {% for i in items %}<option value="{{ i.id }}"{% if item and i.id == item.id %} selected{% endif %}>{{ i.item_name }}</option>{% endfor %}
+      </select></label>
+      <button type="submit" class="btn" name="choose_item" value="1" formnovalidate>Show its details</button></div>
+    {{ owner_select(owners, typed.get('owner_department_id', '')) }}
+    {{ box('Manufacturer', 'manufacturer', 128) }}
+    {{ box('Model', 'model', 128) }}
+    {% if type_line and field_inputs %}<h3 class="inv-line">{{ type_line }}</h3>{% endif %}
+    {% for f in field_inputs %}{{ type_field(f) }}{% endfor %}
+  </div>
+  <p class="muted">Item not in the list? Counted supplies and turned-off items are left out. Rentals come in through <a href="{{ url_for('inventory.rentals') }}">their rental order</a>.</p>
+
+  <h2>How do you tell this one apart?</h2>
+  <p class="muted">It gets its own A number when you save. Scan or type any others it has.</p>
+  <div class="asset-fields">
+    {{ box('Name', 'name', 64) }}
+    <div>{{ box('Asset tag', 'tag', 64, true) }}
+      {% if item and item.needs_asset_tag %}<span class="muted">This item needs an asset tag. You can save now and add it later.</span>{% endif %}</div>
+    {{ box('Serial number', 'serial', 64, true) }}
+    {{ box('MAC address', 'mac', 64, true) }}
+  </div>
+
+  <h2>Where is it, and when was it bought?</h2>
+  <div class="asset-fields">
+    <label>Location
+      <select name="place_id">
+        <option value="">Not placed yet</option>
+        {% for c, path in places %}<option value="{{ c.id }}"{% if c.id|string == typed.get('place_id') %} selected{% endif %}>{{ path }}</option>{% endfor %}
+      </select></label>
+    {{ purchase_date_box(typed.get('purchase_date', '')) }}
+    {% if with_cost %}{{ purchase_cost_box(typed.get('purchase_cost', '')) }}{% endif %}
+  </div>
+
+  <label class="asset-print"><input type="checkbox" name="print_label" value="1"{% if typed.get('print_label') %} checked{% endif %}> Print a label when I save</label>
+  <div class="asset-actions">
+    <button type="submit" class="btn btn-primary">Save</button>
+    <button type="submit" class="btn" name="another" value="1">Save and add another</button>
+  </div>
+  <p class="muted">Save and add another keeps everything except the name, the tag and numbers, and the details from the asset type.</p>
+</form>
+<script src="{{ url_for('static', filename='inventory/asset_new.js') }}" nonce="{{ csp_nonce }}"></script>
+{% endblock %}

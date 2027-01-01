@@ -1,0 +1,44 @@
+{# Boxes shared by the Add an asset page and an asset's edit form. #}
+{% macro owner_select(owners, current) %}
+<label>Owned by
+  <select name="owner_department_id">
+    <option value="">FestOps</option>
+    {% for d in owners %}<option value="{{ d.id }}"{% if d.id|string == current|string %} selected{% endif %}>{{ d.name }}</option>{% endfor %}
+  </select>
+</label>
+{% endmacro %}
+
+{% macro purchase_date_box(value) %}
+<label>Purchase date
+  <input type="text" name="purchase_date" value="{{ value }}" maxlength="16" autocomplete="off">
+  <span class="muted">Such as 2024, 3/2024 or 3/15/2024</span>
+</label>
+{% endmacro %}
+
+{% macro purchase_cost_box(value) %}
+<label>Purchase cost
+  <input type="text" inputmode="decimal" name="purchase_cost" value="{{ value }}" maxlength="16" autocomplete="off">
+  <span class="muted">Only inventory admins see this</span>
+</label>
+{% endmacro %}
+
+{% macro type_field(f) %}
+<label>{{ f.field.name }}{% if f.is_number and f.field.unit_label %} ({{ f.field.unit_label }}){% endif %}{% if not f.field.is_active %} (turned off){% endif %}
+  {% if f.is_choice %}
+  <select name="field_{{ f.field.id }}">
+    <option value=""></option>
+    {% for label, shown in f.choices %}<option value="{{ label }}"{% if f.value == label %} selected{% endif %}>{{ shown }}</option>{% endfor %}
+  </select>
+  {% elif f.is_bool %}
+  <select name="field_{{ f.field.id }}">
+    <option value=""></option>
+    <option value="Yes" {% if f.value == 'Yes' %}selected{% endif %}>Yes</option>
+    <option value="No" {% if f.value == 'No' %}selected{% endif %}>No</option>
+  </select>
+  {% elif f.is_number %}
+  <input type="text" inputmode="decimal" name="field_{{ f.field.id }}" value="{{ f.value }}" maxlength="16" style="width: 8em;">
+  {% else %}
+  <input type="text" name="field_{{ f.field.id }}" value="{{ f.value }}" maxlength="128">
+  {% endif %}
+</label>
+{% endmacro %}

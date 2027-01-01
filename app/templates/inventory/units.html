@@ -3,7 +3,10 @@
 {% block title %}Assets - Inventory{% endblock %}
 {% macro option(value, word, name) %}<option value="{{ value }}"{% if values.get(name) == value|string %} selected{% endif %}>{{ word }}</option>{% endmacro %}
 {% block inventory %}
-<h1>Assets</h1>
+<div class="asset-head">
+  <h1>Assets</h1>
+  <a class="btn" href="{{ url_for('inventory.asset_new') }}">Add an asset</a>
+</div>
 {% set more_open = filters.kind or filters.show in ('checked', 'not_checked') or filters.fell_back %}
 <form method="get" id="asset-filters">
   <div class="inv-filters">

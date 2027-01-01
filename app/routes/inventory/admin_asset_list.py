@@ -141,6 +141,13 @@ def _place_option(container: InvContainer) -> str:
     return name if top is container else f"{name}, in {place_name(top)}"
 
 
+def place_options() -> list[tuple[InvContainer, str]]:
+    """Each active container and what a select calls it, ordered by full path."""
+    places = (db.session.query(InvContainer).filter(InvContainer.is_active.is_(True))
+              .options(selectinload(InvContainer.kind)).all())
+    return [(c, _place_option(c)) for c in sorted(places, key=lambda c: path_text(c).casefold())]
+
+
 @dataclass(frozen=True)
 class Choices:
     """What each filter offers. The list keeps containers loaded, so paths need no more queries."""
@@ -156,13 +163,10 @@ class Choices:
             InvUnit.owner_department_id.isnot(None))
         typed = db.session.query(SupplyItem.gear_kind_id).filter(
             SupplyItem.gear_kind_id.isnot(None))
-        places = (db.session.query(InvContainer).filter(InvContainer.is_active.is_(True))
-                  .options(selectinload(InvContainer.kind)).all())
         return cls(
             items=db.session.query(SupplyItem).filter(SupplyItem.id.in_(has_assets))
             .order_by(SupplyItem.item_name, SupplyItem.id).all(),
-            places=[(c, _place_option(c)) for c in
-                    sorted(places, key=lambda c: path_text(c).casefold())],
+            places=place_options(),
             owners=db.session.query(Department)
             .filter(or_(Department.is_active.is_(True), Department.id.in_(owning)),
                     Department.name != OWNER_DEFAULT).order_by(Department.name).all(),

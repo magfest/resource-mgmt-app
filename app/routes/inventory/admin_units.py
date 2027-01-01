@@ -76,7 +76,7 @@ def _print_modes(options: dict) -> list[str]:
     return modes
 
 
-def _selectable_items(unit: InvUnit) -> list[SupplyItem]:
+def selectable_items() -> list[SupplyItem]:
     return (db.session.query(SupplyItem)
             .filter(SupplyItem.is_active.is_(True), SupplyItem.is_serialized.is_(True))
             .order_by(SupplyItem.item_name).all())
@@ -105,8 +105,9 @@ def unit_page(unit_id: int):
             purchase_date=typed_purchase_date(unit.purchase_date),
             identifiers=sorted(unit.identifiers, key=lambda i: (i.retired_at is not None, i.id)),
             kind_words=KIND_WORDS, kinds=IDENTIFIER_KINDS, conditions=INV_CONDITIONS,
-            items=_selectable_items(unit), retired_condition=INV_CONDITION_RETIRED,
-            field_inputs=_field_inputs(unit), has_gear_kind=unit.item.gear_kind is not None,
+            items=selectable_items(), retired_condition=INV_CONDITION_RETIRED,
+            field_inputs=[field_input(field, text) | {"heading": type_heading(unit, field)}
+                          for field, text in unit_field_rows(unit)], has_gear_kind=unit.item.gear_kind is not None,
             can_give_number=_can_give_number(unit))
 
     flags = (db.session.query(InvFlag).filter(InvFlag.unit_id == unit.id)
@@ -145,22 +146,17 @@ def _can_give_number(unit: InvUnit) -> bool:
     return number_refusal(unit) is None
 
 
-def _field_inputs(unit: InvUnit) -> list[dict]:
-    """Fields with the text a form control starts on."""
-    inputs = []
-    for field, text in unit_field_rows(unit):
-        number = field.field_type == INV_FIELD_NUMBER
-        value = text
-        if number and field.unit_label and text.endswith(f" {field.unit_label}"):
-            value = text[: -len(field.unit_label) - 1]
-        inputs.append({
-            "field": field, "value": value, "text": text,
-            "heading": type_heading(unit, field),
+def field_input(field, text: str) -> dict:
+    """One asset type field with the text its form control starts on."""
+    number = field.field_type == INV_FIELD_NUMBER
+    value = text
+    if number and field.unit_label and text.endswith(f" {field.unit_label}"):
+        value = text[: -len(field.unit_label) - 1]
+    return {"field": field, "value": value,
             "choices": (offered_choices(field, text)
                         if field.field_type == INV_FIELD_CHOICE else []),
             "is_choice": field.field_type == INV_FIELD_CHOICE,
-            "is_bool": field.field_type == INV_FIELD_BOOL, "is_number": number})
-    return inputs
+            "is_bool": field.field_type == INV_FIELD_BOOL, "is_number": number}
 
 
 def _back(unit: InvUnit, tab: str | None = None):

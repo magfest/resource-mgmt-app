@@ -11,6 +11,18 @@ An asset is one thing FestOps tracks by itself, such as one TV or one printer. T
 
 The line above the list says how many assets are not shown, and why. Retired assets appear only when **Status** is **Retired**.
 
+## Add one asset by hand
+
+Use this for one or a few things. For a pile of gear, a Receive station is faster. Rentals come in through their rental order.
+
+1. Open **Inventory**, then **Assets**, and press **Add an asset**.
+2. Pick the item. The details its asset type asks for appear below it.
+3. Fill in what you know. Only the item is required. A USB scanner works in the asset tag, serial number and MAC address boxes.
+4. Tick **Print a label when I save** if it needs one.
+5. Press **Save**, or **Save and add another** for the next one of the same kind.
+
+A tag or serial number that is already in use is refused, with a link to the asset that has it.
+
 ## Choose what to record about a kind of asset
 
 Every asset has a model, manufacturer, purchase date and purchase cost. An asset type adds details of its own, such as the screen size of a laptop. Only inventory admins can do this.

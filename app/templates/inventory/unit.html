@@ -1,4 +1,5 @@
 {% extends "inventory/_page.html" %}
+{% from "inventory/_asset_inputs.html" import owner_select, purchase_date_box, purchase_cost_box, type_field %}
 {% from "inventory/_printer_select.html" import printer_select %}
 {% from "inventory/_flag_rows.html" import resolve_form %}
 {% set heading = unit.name or number or "No number yet" %}
@@ -27,12 +28,7 @@
     <input type="text" name="name" value="{{ unit.name or '' }}" maxlength="64">
   </label>
   {% if unit.ownership != "RENTED" %}
-  <label>Owned by
-    <select name="owner_department_id">
-      <option value="">FestOps</option>
-      {% for d in owners %}<option value="{{ d.id }}"{% if d.id == unit.owner_department_id %} selected{% endif %}>{{ d.name }}</option>{% endfor %}
-    </select>
-  </label>
+  {{ owner_select(owners, unit.owner_department_id or '') }}
   {% endif %}
   <label>Manufacturer
     <input type="text" name="manufacturer" value="{{ unit.manufacturer or '' }}" maxlength="128">
@@ -41,35 +37,12 @@
     <input type="text" name="model" value="{{ unit.model or '' }}" maxlength="128"{% if unit.rental_line and unit.rental_line.model %} placeholder="{{ unit.rental_line.model }}"{% endif %}>
   </label>
   {% if unit.ownership != "RENTED" %}
-  <label>Purchase date
-    <input type="text" name="purchase_date" value="{{ purchase_date }}" maxlength="16" autocomplete="off">
-    <span class="muted">Such as 2024, 3/2024 or 3/15/2024</span>
-  </label>
-  <label>Purchase cost
-    <input type="text" inputmode="decimal" name="purchase_cost" value="{{ cost }}" maxlength="16" autocomplete="off">
-    <span class="muted">Only inventory admins see this</span>
-  </label>
+  {{ purchase_date_box(purchase_date) }}
+  {{ purchase_cost_box(cost) }}
   {% endif %}
   {% for f in field_inputs %}
   {% if loop.changed(f.heading) %}<h3 class="inv-line">{{ f.heading }}</h3>{% endif %}
-  <label>{{ f.field.name }}{% if f.is_number and f.field.unit_label %} ({{ f.field.unit_label }}){% endif %}{% if not f.field.is_active %} (turned off){% endif %}
-    {% if f.is_choice %}
-    <select name="field_{{ f.field.id }}">
-      <option value=""></option>
-      {% for label, shown in f.choices %}<option value="{{ label }}"{% if f.value == label %} selected{% endif %}>{{ shown }}</option>{% endfor %}
-    </select>
-    {% elif f.is_bool %}
-    <select name="field_{{ f.field.id }}">
-      <option value=""></option>
-      <option value="Yes" {% if f.value == 'Yes' %}selected{% endif %}>Yes</option>
-      <option value="No" {% if f.value == 'No' %}selected{% endif %}>No</option>
-    </select>
-    {% elif f.is_number %}
-    <input type="text" inputmode="decimal" name="field_{{ f.field.id }}" value="{{ f.value }}" maxlength="16" style="width: 8em;">
-    {% else %}
-    <input type="text" name="field_{{ f.field.id }}" value="{{ f.value }}" maxlength="128">
-    {% endif %}
-  </label>
+  {{ type_field(f) }}
   {% endfor %}
   </div>
   {% if not has_gear_kind %}<p class="muted">This item has no asset type, so it asks for nothing else. Set one on <a href="{{ url_for('inventory.item_page', item_id=unit.item_id, tab='inventory') }}">its item page</a>.</p>{% endif %}

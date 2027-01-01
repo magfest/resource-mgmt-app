@@ -201,6 +201,7 @@
   </ol>
   {% endif %}
   {% elif tab == 'assets' %}
+  {% if item.is_active and inv_nav.home %}<p><a href="{{ url_for('inventory.asset_new', item_id=item.id) }}">Add one with its tag, serial number or details</a></p>{% endif %}
   {% if is_inv_admin and item.is_active %}
   {% if item.needs_asset_tag %}
   <p class="muted">Each of these needs an asset tag, so add them at a Receive station.</p>

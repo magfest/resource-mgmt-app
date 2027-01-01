@@ -85,12 +85,16 @@ def find_by_rows(unit) -> list[tuple[str, str]]:
     return rows
 
 
+def kind_heading(kind) -> str:
+    return f"From the {kind.name} type"
+
+
 def type_heading(unit, field=None) -> str:
     """Name the asset type a field comes from. An item that changed type leaves older fields."""
     kind = unit.item.gear_kind
     if kind is None or (field is not None and field.gear_kind_id != kind.id):
         return "From an earlier asset type"
-    return f"From the {kind.name} type"
+    return kind_heading(kind)
 
 
 def detail_groups(unit, show_cost: bool = False) -> list[tuple[str, list[tuple[str, str]]]]:
