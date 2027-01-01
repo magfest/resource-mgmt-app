@@ -197,11 +197,12 @@
 
   function footer() {
     var row = el('div', 'rcv-foot');
-    // The box may be off the screen by now, so its Undo says which one it takes back.
-    var undo = button(last && last.box_id ? 'Undo ' + last.code : 'Undo last', 'rcv-small', undoLast);
+    // What a box screen's Undo takes back may be off the screen by now, so the button names it.
+    var named = last && (last.box_id || isBoxes());
+    var undo = button(named ? 'Undo ' + last.code : 'Undo last', 'rcv-small', undoLast);
     undo.disabled = !last;
     // A box keeps its shipping label, so there is nothing to print for one.
-    if (last ? !last.box_id : !isBoxes()) {
+    if (!isBoxes() && !(last && last.box_id)) {
       var rented = last ? last.line : isRental();
       var reprint = button(rented ? 'Print label' : 'Reprint last', 'rcv-small', reprintLast);
       reprint.disabled = !last;
@@ -695,38 +696,44 @@
     if (last) { reprint(last.unit_id, last.code); }
   }
 
+  // A scan can be saved while an undo is on its way, so the undone thing is held here and
+  // `last` is cleared only if it is still that one.
   function undoLast() {
-    if (!last) { return; }
-    if (last.box_id) { undoBox(); return; }
-    guarded(cfg.undoUrl, {unit_id: last.unit_id}, function (answer) {
-      if (last.line) {
+    var undone = last;
+    if (!undone) { return; }
+    if (undone.box_id) { undoBox(undone); return; }
+    guarded(cfg.undoUrl, {unit_id: undone.unit_id}, function (answer) {
+      if (undone.line) {
         // Choosing a rental again fetches a new copy of its line, so match by id.
-        if (setup.line && setup.line.id === last.line) { setup.line.received = answer.received; }
+        if (setup.line && setup.line.id === undone.line) { setup.line.received = answer.received; }
       } else {
         done = Math.max(0, done - 1);
       }
-      note = {code: null, waiting: false, text: (last.code + ' undone. ' + answer.message).trim()};
-      if (last.scanned) { S.forgetScan(last.scanned); }
-      last = null;
-      S.feedback('ok');
-      S.showMessage('', 'info');
-      render();
-      refocus();
+      afterUndo(undone, (undone.code + ' undone. ' + answer.message).trim());
     });
   }
 
-  function undoBox() {
-    guarded(cfg.lrUndoUrl, {box_id: last.box_id}, function (answer) {
-      note = {code: null, waiting: false, text: 'Undone: ' + last.code + '. ' + answer.department +
-              ' has ' + answer.received + ' of ' + answer.total + ' here.'};
-      S.forgetScan(last.scanned);
+  function undoBox(undone) {
+    guarded(cfg.lrUndoUrl, {box_id: undone.box_id}, function (answer) {
+      if (shownBox && shownBox.order_number === answer.order_number) {
+        shownBox.received = answer.received;
+      }
+      afterUndo(undone, 'Undone: ' + undone.code + '. ' + answer.department +
+                        ' has ' + answer.received + ' of ' + answer.total + ' here.');
+    });
+  }
+
+  function afterUndo(undone, text) {
+    note = {code: null, waiting: false, text: text};
+    if (undone.scanned) { S.forgetScan(undone.scanned); }
+    if (last === undone) {
       last = null;
       shownBox = null;
-      S.feedback('ok');
-      S.showMessage('', 'info');
-      render();
-      refocus();
-    });
+    }
+    S.feedback('ok');
+    S.showMessage('', 'info');
+    render();
+    refocus();
   }
 
   S.start({station: 'RECEIVE', onScan: onScan});

@@ -1,4 +1,7 @@
 """Scanner routes that receive LensRentals boxes by their shipping label."""
+import os
+import shutil
+
 import pytest
 
 from app import db
@@ -8,6 +11,7 @@ from app.inventory.shifts import end_shift, start_shift
 from app.models import Department, EventCycle, InvLrBox, InvUnit
 from app.models.constants import INV_SHIFT_END_ENDED
 from tests.inventory.helpers import enrolled_client
+from tests.inventory.test_receive import PAGE_SCRIPT, STATIC, _node
 
 BOXES = "/inv/scan/api/lensrentals"
 A, B, FEDEX = "1Z999AA10000000001", "1Z999AA10000000002", "999900000001"
@@ -102,3 +106,67 @@ def test_the_station_page_knows_the_routes(client, device):
     page = client.get("/inv/scan/receive").get_data(as_text=True)
     assert f'data-lr-receive-url="{BOXES}/receive"' in page
     assert f'data-lr-undo-url="{BOXES}/undo"' in page
+
+
+# Drives the LensRentals side of the page on the Receive tests' stub document and shell.
+BOX_SCRIPT = PAGE_SCRIPT.split("(async () => {")[0].replace("require(process.env.RECEIVE_JS);", r"""
+Object.assign(document.currentScript.dataset, {lrReceiveUrl: '/box', lrUndoUrl: '/unbox'});
+const forgotten = [];
+InvScan.forgetScan = (code) => forgotten.push(code);
+require(process.env.RECEIVE_JS);""") + r"""
+const has = (text) => texts(panel).some((x) => x.includes(text));
+const tap = async (label) => { const b = find(panel, label); assert.ok(b, 'button ' + label); b.handlers.click(); await tick(); };
+const box = (n, received) => ({ok: true, box_id: n, box_number: n, order_number: '1234567',
+                               department: 'Arcade', received: received, total: 9});
+(async () => {
+  await tap('Choose item'); await tap('Start scanning');
+  await onScan('T1');
+  let p = onScan('S1'); await tick();
+  writes[0].resolve({ok: true, unit_id: 1, code: 'A001', station_seen: true, waiting: 0}); await p;
+  await tap('Change setup'); await tap('LensRentals'); await tap('Start scanning');
+  p = onScan('NOPE'); await tick();
+  writes[1].resolve({ok: false, message: 'Not on a LensRentals order.'}); await p;
+  assert.ok(find(panel, 'Undo A001') && !find(panel, 'Undo last') && !find(panel, 'Reprint last'),
+            'the box screen names the asset its Undo would take back');
+
+  p = onScan('BOX3'); await tick();
+  writes[2].resolve(box(3, 1)); await p;
+  assert.ok(has('Box 3 of 9') && has('1 of 9 here'));
+  // Undo is tapped while the next box is still being saved.
+  p = onScan('BOX4'); await tick();
+  await tap('Undo box 3, order 1234567');
+  assert.deepEqual([writes[4].path, writes[4].body.box_id], ['/unbox', 3]);
+  writes[3].resolve(box(4, 2)); await p;
+  writes[4].resolve(box(3, 1)); await tick();
+  assert.ok(has('Undone: box 3, order 1234567.') && !has('Undone: box 4'));
+  assert.ok(has('Box 4 of 9') && has('1 of 9 here'), 'the newer box stays up with the new count');
+  assert.deepEqual(forgotten, ['BOX3'], 'only the undone label can be scanned again at once');
+  await tap('Undo box 4, order 1234567');
+  assert.equal(writes[5].body.box_id, 4, 'the newer box can still be undone');
+  writes[5].resolve(box(4, 0)); await tick();
+  assert.ok(has('Undone: box 4') && has('Scan the SHIPPING LABEL') && !has('Box 4 of 9'));
+
+  // The same overlap on the asset side.
+  await tap('Change setup'); await tap('Owned'); await tap('Start scanning');
+  await onScan('T5'); p = onScan('S5'); await tick();
+  writes[6].resolve({ok: true, unit_id: 5, code: 'A005', station_seen: true, waiting: 0}); await p;
+  await onScan('T6'); p = onScan('S6'); await tick();
+  await tap('Undo last');
+  assert.equal(writes[8].body.unit_id, 5);
+  writes[7].resolve({ok: true, unit_id: 6, code: 'A006', station_seen: true, waiting: 0}); await p;
+  writes[8].resolve({ok: true, message: ''}); await tick();
+  assert.ok(has('A005 undone.') && !has('A006 undone.'));
+  await tap('Undo last');
+  assert.equal(writes[9].body.unit_id, 6);
+  console.log('boxes ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_undo_takes_back_the_box_its_button_named(tmp_path):
+    """Runs the page script on a stub DOM under node; it does not drive a browser."""
+    result = _node(tmp_path, BOX_SCRIPT, "box_check.js",
+                   RECEIVE_JS=os.path.abspath(os.path.join(STATIC, "station_receive.js")))
+    assert result.returncode == 0, result.stderr
+    assert "boxes ok" in result.stdout
