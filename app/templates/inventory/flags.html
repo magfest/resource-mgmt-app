@@ -1,23 +1,24 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% from "inventory/_flag_rows.html" import subject, resolve_form %}
 {% block title %}Flags - Inventory{% endblock %}
-{% block content %}
+{% from "inventory/_showing.html" import showing, pager %}
+{% block inventory %}
 <h1>Flags</h1>
 <div class="muted mb-16">Problems raised at a scanner station. Fix the cause on the asset page, then resolve the flag with a note.</div>
 <h2>Open ({{ open_rows|length }})</h2>
 <div style="overflow-x: auto;">
-<table>
+<table class="responsive-cards">
   <thead><tr><th>When</th><th>Station</th><th>Reason</th><th>Subject</th><th>Raised by</th><th>Note</th><th>Resolve</th></tr></thead>
   <tbody>
   {% for r in open_rows %}
     <tr>
-      <td class="muted">{{ r.when }}</td>
-      <td>{{ r.station }}</td>
-      <td>{{ r.reason }}</td>
-      <td>{{ subject(r) }}</td>
-      <td>{{ r.raised_by }}</td>
-      <td>{{ r.flag.note or '' }}</td>
-      <td>{{ resolve_form(r) }}</td>
+      <td data-label="When" class="muted">{{ r.when }}</td>
+      <td data-label="Station">{{ r.station }}</td>
+      <td data-label="Reason">{{ r.reason }}</td>
+      <td data-label="Subject">{{ subject(r) }}</td>
+      <td data-label="Raised by">{{ r.raised_by }}</td>
+      <td data-label="Note">{{ r.flag.note or '' }}</td>
+      <td data-label="Resolve">{{ resolve_form(r) }}</td>
     </tr>
   {% else %}
     <tr><td colspan="7" class="muted">No open flags.</td></tr>
@@ -26,20 +27,20 @@
 </table>
 </div>
 <h2>Resolved</h2>
-<div class="muted mb-16">Latest {{ resolved_limit }}.</div>
+<div class="inv-showing"><p>{{ showing(first, first + resolved_rows|length - 1, resolved_total, 'resolved flag', 'resolved flags', ', newest first') }}</p></div>
 <div style="overflow-x: auto;">
-<table>
+<table class="responsive-cards">
   <thead><tr><th>Raised</th><th>Reason</th><th>Subject</th><th>Note</th><th>Resolved by</th><th>Resolved</th><th>Resolution</th></tr></thead>
   <tbody>
   {% for r in resolved_rows %}
     <tr>
-      <td class="muted">{{ r.when }}</td>
-      <td>{{ r.reason }}</td>
-      <td>{{ subject(r) }}</td>
-      <td>{{ r.flag.note or '' }}</td>
-      <td>{{ r.resolved_by }}</td>
-      <td class="muted">{{ r.resolved_when }}</td>
-      <td>{{ r.flag.resolution_note }}</td>
+      <td data-label="Raised" class="muted">{{ r.when }}</td>
+      <td data-label="Reason">{{ r.reason }}</td>
+      <td data-label="Subject">{{ subject(r) }}</td>
+      <td data-label="Note">{{ r.flag.note or '' }}</td>
+      <td data-label="Resolved by">{{ r.resolved_by }}</td>
+      <td data-label="Resolved" class="muted">{{ r.resolved_when }}</td>
+      <td data-label="Resolution">{{ r.flag.resolution_note }}</td>
     </tr>
   {% else %}
     <tr><td colspan="7" class="muted">Nothing resolved yet.</td></tr>
@@ -47,4 +48,5 @@
   </tbody>
 </table>
 </div>
+{{ pager(page, pages, 'inventory.flags', {}) }}
 {% endblock %}

@@ -1,4 +1,4 @@
-"""The inventory home page: tiles counted from a chosen date, and grouped links."""
+"""The inventory home page: what needs attention since a chosen date, and grouped links."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -6,7 +6,7 @@ import pytest
 from app import db
 from app.inventory.ledger import Actor, add_unit
 from app.inventory.printing import queue_summary
-from app.models import EventCycle, InvCheck, InvPrepStatus, InvPrintJob
+from app.models import EventCycle, InvCheck, InvPrepStatus, InvPrintJob, InvUnit
 from app.models.constants import INV_JOB_QUEUED
 from tests.inventory.helpers import login
 from tests.inventory.test_admin_printers import _printer, _station
@@ -69,22 +69,27 @@ def test_home_counts_checks_since_the_chosen_date(client, week):
     day = _chosen(10)
     login(client, "test:invadmin")
     page = client.get("/inv/", query_string={"since": day.isoformat()}).data.decode()
-    assert f"Checked since {local_day(since_start(day))}" in page
-    assert "1 of 2" in page
+    assert f"1 of 2</a> assets checked since {local_day(since_start(day))}." in page
+    assert f"1 asset has not been checked since {local_day(since_start(day))}" in page
     assert f'value="{day.isoformat()}"' in page
     for word in ("This week", "Seen", "Not seen", "No default event is set."):
         assert word not in page
     assert "That date could not be used" not in page
 
 
-def test_home_tiles_link_to_the_list_with_the_date(client, week):
+def test_home_links_to_the_list_with_the_date(client, week, inv):
     day = _chosen(10)
+    _unit(inv, "No number")
+    broken = _unit(inv, "Broken one", "A003")
+    _prep(broken, week, "FAILED_CHECK", "FAILED")
+    db.session.commit()
     login(client, "test:invadmin")
     page = client.get("/inv/", query_string={"since": day.isoformat()}).data.decode()
     for show in ("checked", "not_checked", "broken", "no_number"):
         assert f'href="/inv/admin/units?show={show}&amp;since={day.isoformat()}"' in page
-    assert "0 waiting" in page
-    assert "Print station offline" not in page
+    assert "1 asset is broken" in page and "1 asset has no number" in page
+    assert "No found assets to look at, open flags and labels waiting." in page
+    assert "print station is offline" not in page
 
 
 def test_home_without_since_shows_the_default_day_and_no_fallback(client, week):
@@ -93,7 +98,7 @@ def test_home_without_since_shows_the_default_day_and_no_fallback(client, week):
     page = client.get("/inv/").data.decode()
     assert f'value="{default_since().isoformat()}"' in page
     assert "That date could not be used" not in page
-    assert "Day to day" in page and "<h1>Inventory</h1>" in page
+    assert "Find things" in page and "<h1>Inventory</h1>" in page
 
 
 def test_home_falls_back_on_a_bad_date(client, week):
@@ -127,14 +132,13 @@ def test_home_warns_when_a_station_is_offline(client, week):
     db.session.commit()
     login(client, "test:invadmin")
     page = client.get("/inv/").data.decode()
-    assert "2 waiting" in page
-    assert '<span class="pill pill-warning">Print station offline</span>' in page
+    assert "A print station is offline, 2 labels waiting" in page
 
 
 def test_groups_are_headed_and_admin_sees_set_up_links(client, week):
     login(client, "test:invadmin")
     page = client.get("/inv/").data.decode()
-    for heading in ("Day to day", "Set up", "History"):
+    for heading in ("Find things", "Bring things in", "Get orders out", "Set up"):
         assert heading in page
     assert "Scanners and print stations" in page and "Import old tech lists" in page
 
@@ -142,33 +146,35 @@ def test_groups_are_headed_and_admin_sees_set_up_links(client, week):
 def test_operator_does_not_see_admin_links(client, week):
     login(client, "test:operator")
     page = client.get("/inv/").data.decode()
-    assert "Day to day" in page
+    assert "Find things" in page
     for href in ("/inv/admin/devices", "/inv/admin/printers",
                  "/inv/admin/operators", "/inv/admin/movements"):
         assert f'href="{href}"' not in page
     assert 'href="/inv/admin/items"' in page
-    assert "Import old tech lists" not in page
+    assert "Import old tech lists</a>" not in page
 
 
-def test_home_shows_found_and_moved_since(client, week):
-    from app.models import InvUnit
-    units = db.session.query(InvUnit).limit(2).all()
-    for unit in units:
+def test_home_shows_found(client, week):
+    for unit in db.session.query(InvUnit).limit(2).all():
         unit.condition = "FOUND"
     db.session.commit()
+    for user in ("test:invadmin", "test:operator"):
+        login(client, user)
+        page = client.get("/inv/").data.decode()
+        assert 'show=found">2 lost assets were found again</a>' in page
+
+
+def test_home_says_so_when_all_is_well(client, inv):
     login(client, "test:invadmin")
-    page = client.get("/inv/?since=2026-11-01").data.decode()
-    assert "show=found" in page and "Found<strong>2</strong>" in page
-    assert "Moved since" in page
-    assert "action=MOVE" in page and "since=2026-11-01" in page
-    login(client, "test:operator")
     page = client.get("/inv/").data.decode()
-    assert "Found<strong>2</strong>" in page and "Moved since" not in page
+    assert "Nothing needs attention" in page
+    assert ("No broken assets, unchecked assets, assets without a number, found assets to look at, "
+            "open flags and labels waiting.") in page
 
 
 def test_operator_home_links_the_planning_pages(client, week):
     login(client, "test:operator")
     page = client.get("/inv/").data.decode()
-    assert "Planning" in page
+    assert "Get orders out" in page
     assert 'href="/inv/allocation"' in page and "Allocation" in page
     assert 'href="/inv/allocation/report"' in page and "Deployment report" in page

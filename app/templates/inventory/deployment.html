@@ -1,6 +1,6 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Deployment report - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <style nonce="{{ csp_nonce }}">
   .scroll-x { overflow-x: auto; max-width: 100%; margin-bottom: 16px; }
   .deploy-form label { display: block; margin-bottom: 8px; }
@@ -31,6 +31,7 @@
   <button type="submit" class="btn btn-small">Show</button>
 </form>
 <p><a href="{{ url_for('inventory.deployment_csv', event=event.id, group=group) }}">Download CSV</a></p>
+<div class="inv-showing"><p>Draft, archived and rejected lines appear only while an asset is allocated to them.</p></div>
 {% for name, rows in groups %}
 <h2>{{ name }}</h2>
 <div class="scroll-x">

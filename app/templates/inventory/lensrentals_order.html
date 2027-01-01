@@ -1,4 +1,4 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% from "inventory/_lr_macros.html" import event_and_department %}
 {% macro box_fields(box=none) %}
 <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
@@ -14,7 +14,7 @@
 </div>
 {% endmacro %}
 {% block title %}LensRentals {{ order.order_number }}{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>LensRentals {{ order.order_number }}</h1>
 <p><strong>{{ order.department.name }}</strong> <span class="muted">{{ order.event_cycle.name }} &middot; <a href="{{ url_for('inventory.lensrentals') }}">All LensRentals orders</a></span></p>
 {% if order.notes %}<p style="white-space: pre-line;">{{ order.notes }}</p>{% endif %}

@@ -1,6 +1,6 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Where things are - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>Where things are</h1>
 <style nonce="{{ csp_nonce }}">
   .where-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
@@ -46,10 +46,11 @@
 {% endmacro %}
 
 <div class="where-controls">
-  <input type="search" id="where-search" placeholder="Find a location, container, asset or item">
+  <input type="search" id="where-search" aria-label="Find a location, container, asset or item" placeholder="Find a location, container, asset or item">
   <button type="button" class="btn btn-small" id="where-open">Open all</button>
   <button type="button" class="btn btn-small" id="where-close">Close all</button>
 </div>
+{% if retired %}<div class="inv-showing"><p>Not shown: {{ retired }} retired asset{{ '' if retired == 1 else 's' }}. Search <a href="{{ url_for('inventory.units') }}">Assets</a> by name or number to open one.</p></div>{% endif %}
 {% if tree.roots or tree.not_placed or tree.lost %}
 <div id="where-tree">
   {% for r in tree.roots %}{{ node(r, true) }}{% endfor %}

@@ -1,8 +1,8 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% from "components/_request_tabs.html" import request_tabs with context %}
 {% from "inventory/_printer_select.html" import printer_select %}
 {% block title %}{{ item.item_name }} - Items - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <style nonce="{{ csp_nonce }}">
   .item-page, .item-page td { overflow-wrap: anywhere; }
   .item-page .pair { width: 100%; border-collapse: collapse; }
@@ -11,7 +11,7 @@
   .item-page .stack > label, .item-page .stack > div { display: block; margin-bottom: 12px; }
   .item-page .stack label:has(> input[type=checkbox]) { display: flex; align-items: center; gap: 8px; }
   .item-page .stack input[type=text], .item-page .stack input[type=number],
-  .item-page .stack select, .item-page .stack textarea { display: block; max-width: 100%; margin-top: 4px; }
+  .item-page .stack select, .item-page .stack textarea { display: block; margin-top: 4px; }
   .item-page ul.plain { list-style: none; margin: 0; padding: 0; }
 </style>
 <div class="item-page">
@@ -125,7 +125,7 @@
   <form method="post" action="{{ url_for('inventory.set_model_defaults', item_id=item.id) }}" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% for field, text, choices in defaults %}
-    <label>{{ field.name }}
+    <label>{{ field.name }}{% if field.field_type == 'NUMBER' and field.unit_label %} ({{ field.unit_label }}){% endif %}
       {% if field.field_type == 'CHOICE' %}
       <select name="field_{{ field.id }}"><option value=""></option>
         {% for label in choices %}<option value="{{ label }}" {% if text == label %}selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -136,7 +136,7 @@
         <option value="No" {% if text == 'No' %}selected{% endif %}>No</option>
       </select>
       {% elif field.field_type == 'NUMBER' %}
-      <input type="text" inputmode="decimal" name="field_{{ field.id }}" value="{{ text[:-(field.unit_label|length + 1)] if field.unit_label and text.endswith(' ' ~ field.unit_label) else text }}" maxlength="16" style="width: 8em; max-width: 100%;">{% if field.unit_label %} {{ field.unit_label }}{% endif %}
+      <input type="text" inputmode="decimal" name="field_{{ field.id }}" value="{{ text[:-(field.unit_label|length + 1)] if field.unit_label and text.endswith(' ' ~ field.unit_label) else text }}" maxlength="16" style="width: 8em; max-width: 100%;">
       {% else %}
       <input type="text" name="field_{{ field.id }}" value="{{ text }}" maxlength="128">
       {% endif %}

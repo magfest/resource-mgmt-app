@@ -24,7 +24,8 @@ from app.models.constants import (
 
 from . import inventory_bp
 from .helpers import (
-    admin_actor, render_inventory_page, require_inventory_admin, require_inventory_operator,
+    admin_actor, page_of, render_inventory_page, require_inventory_admin,
+    require_inventory_operator,
 )
 
 ROUTE_TYPES = (
@@ -201,15 +202,18 @@ def save_routes():
 @inventory_bp.get("/admin/print-queue")
 @require_inventory_operator
 def print_queue():
-    jobs = (db.session.query(InvPrintJob)
-            .filter(InvPrintJob.status.in_((INV_JOB_QUEUED, INV_JOB_CLAIMED, INV_JOB_FAILED)))
-            .order_by(InvPrintJob.created_at.desc(), InvPrintJob.id.desc())
-            .limit(QUEUE_LIMIT).all())
+    query = db.session.query(InvPrintJob).filter(
+        InvPrintJob.status.in_((INV_JOB_QUEUED, INV_JOB_CLAIMED, INV_JOB_FAILED)))
+    total = query.count()
+    page, pages = page_of(total, QUEUE_LIMIT)
+    jobs = (query.order_by(InvPrintJob.created_at.desc(), InvPrintJob.id.desc())
+            .limit(QUEUE_LIMIT).offset((page - 1) * QUEUE_LIMIT).all())
     users = {u.id: u.display_name or u.email for u in db.session.query(User).filter(
         User.id.in_({j.performed_by_user_id for j in jobs if j.performed_by_user_id})).all()}
     printers_ = db.session.query(InvPrinter).order_by(InvPrinter.name).all()
     return render_inventory_page(
-        "inventory/print_queue.html", jobs=jobs, users=users,
+        "inventory/print_queue.html", jobs=jobs, total=total, page=page, pages=pages,
+        first=(page - 1) * QUEUE_LIMIT + 1, users=users,
         statuses=[(p, printer_status(p)) for p in printers_ if p.is_active],
         queued=INV_JOB_QUEUED, failed=INV_JOB_FAILED, signin_card=INV_JOB_SIGNIN_CARD, page_token=secrets.token_hex(8))
 

@@ -1,7 +1,7 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% from "inventory/_printer_select.html" import printer_select %}
 {% block title %}Print labels - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>{{ specs|length }} label{{ '' if specs|length == 1 else 's' }}</h1>
 {% if unknown %}
 <div class="card mb-16"><strong>Not printed, no record holds these numbers:</strong> {{ unknown|join(', ') }}</div>

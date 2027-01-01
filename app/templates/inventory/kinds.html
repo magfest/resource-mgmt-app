@@ -1,6 +1,6 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Location and container kinds - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>Location and container kinds</h1>
 <div class="muted mb-16">
   A fixed spot, such as a shelf or the dock, shows as a Location. Any kind can hold any other. A kind in use is
@@ -15,16 +15,16 @@
   </div>
   <button type="submit" class="btn btn-primary">Add kind</button>
 </form>
-<table>
+<table class="responsive-cards">
   <thead><tr><th>Code</th><th>Name</th><th>Sort</th><th>Fixed spot</th><th>Active</th><th></th></tr></thead>
   <tbody>
   {% for k in kinds %}
     <tr>
-      <td><code>{{ k.code }}</code></td>
-      <td><input type="text" form="kind-{{ k.id }}" name="name" value="{{ k.name }}" maxlength="64" required></td>
-      <td><input type="number" form="kind-{{ k.id }}" name="sort_order" min="0" max="10000" value="{{ k.sort_order if k.sort_order is not none else '' }}" style="width: 80px;"></td>
-      <td><input type="checkbox" form="kind-{{ k.id }}" name="is_fixed" value="1" {% if k.is_fixed %}checked{% endif %}></td>
-      <td><input type="checkbox" form="kind-{{ k.id }}" name="is_active" value="1" {% if k.is_active %}checked{% endif %}></td>
+      <td data-label="Code"><code>{{ k.code }}</code></td>
+      <td data-label="Name"><input type="text" form="kind-{{ k.id }}" name="name" aria-label="Name of {{ k.name }}" value="{{ k.name }}" maxlength="64" required></td>
+      <td data-label="Sort"><input type="number" form="kind-{{ k.id }}" name="sort_order" aria-label="Sort order of {{ k.name }}" min="0" max="10000" value="{{ k.sort_order if k.sort_order is not none else '' }}" style="width: 80px;"></td>
+      <td data-label="Fixed spot"><input type="checkbox" form="kind-{{ k.id }}" name="is_fixed" aria-label="{{ k.name }} is a fixed spot" value="1" {% if k.is_fixed %}checked{% endif %}></td>
+      <td data-label="Active"><input type="checkbox" form="kind-{{ k.id }}" name="is_active" aria-label="{{ k.name }} is active" value="1" {% if k.is_active %}checked{% endif %}></td>
       <td>
         <form id="kind-{{ k.id }}" method="post" action="{{ url_for('inventory.update_kind', kind_id=k.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

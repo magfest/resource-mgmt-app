@@ -1,6 +1,6 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}{{ line.item.item_name }} - Rentals{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>{{ line.item.item_name }}{% if line.model %}, {{ line.model }}{% endif %}</h1>
 <p class="muted"><a href="{{ url_for('inventory.rental_order', order_id=line.order_id) }}">{{ line.order.vendor_name }}{% if line.order.reference %}, order {{ line.order.reference }}{% endif %}</a>{% if line.order.closed_at %} &middot; Closed{% endif %} &middot; Scan: {{ scan_words[line.scan_mode] }}</p>
 <style nonce="{{ csp_nonce }}">

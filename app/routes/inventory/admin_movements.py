@@ -14,7 +14,7 @@ from app.models.constants import (
 from app.models import InvContainer, InvDevice, InvMovement, InvUnit, SupplyItem
 
 from . import inventory_bp
-from .helpers import render_inventory_page, require_inventory_admin
+from .helpers import page_of, render_inventory_page, require_inventory_admin
 
 PAGE_SIZE = 200
 ACTIONS = (INV_ACTION_ADD, INV_ACTION_MOVE, INV_ACTION_ADJUST, INV_ACTION_DISCARD)
@@ -50,6 +50,8 @@ def movements():
             query = query.filter(InvMovement.created_at >= datetime.strptime(since, "%Y-%m-%d"))
         except ValueError:
             flash("Since must be a date (YYYY-MM-DD).", "error")
+    total = query.count()
+    page, pages = page_of(total, PAGE_SIZE)
     rows = (query.options(
                 selectinload(InvMovement.item),
                 selectinload(InvMovement.unit).selectinload(InvUnit.identifiers),
@@ -58,10 +60,12 @@ def movements():
                 selectinload(InvMovement.to_container),
                 selectinload(InvMovement.shift),
                 selectinload(InvMovement.device))
-            .order_by(InvMovement.id.desc()).limit(PAGE_SIZE).all())
+            .order_by(InvMovement.id.desc()).limit(PAGE_SIZE)
+            .offset((page - 1) * PAGE_SIZE).all())
     return render_inventory_page(
         "inventory/movements.html",
         rows=[(m, describe_movement(m), describe_actor(m)) for m in rows],
         items=db.session.query(SupplyItem).filter_by(is_active=True).order_by(SupplyItem.item_name).all(),
         devices=db.session.query(InvDevice).order_by(InvDevice.name).all(),
-        args=request.args, page_size=PAGE_SIZE, actions=ACTIONS, action_words=ACTION_WORDS)
+        args=request.args, total=total, page=page, pages=pages,
+        first=(page - 1) * PAGE_SIZE + 1, actions=ACTIONS, action_words=ACTION_WORDS)

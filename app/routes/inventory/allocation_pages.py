@@ -155,6 +155,7 @@ def _render_allocation(error=None, picked=None, was=None):
     dept_id = _int(request.values.get("dept"))
     dept_id = dept_id if dept_id in options_by_id else None
     held = _held(assets)
+    every_asset = len(assets)
     if dept_id:
         # One department's view: its allocations for this event, and every free asset.
         assets = [u for u in assets if u.id not in held or (
@@ -177,6 +178,8 @@ def _render_allocation(error=None, picked=None, was=None):
         "inventory/allocation.html", totals=shortfall(selection, lines), rows=rows,
         tab=tab, dept_id=dept_id, dept_options=list(options_by_id.items()), lines_show=lines_show,
         filters=filters, groups=group_by_department(shown), lines_count=len(shown), assets_count=len(assets),
+        lines_left_out=len(filter_lines(lines, dept_id, LINES_ALL)) - len(shown),
+        assets_left_out=every_asset - len(assets),
         pick_codes=pick_codes, short_order=short_order, **ctx)
 
 

@@ -1,6 +1,6 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Assets - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>Assets</h1>
 {% macro page_link(n) %}{{ url_for('inventory.units', page=n, **keep) }}{% endmacro %}
 <form method="get" class="card mb-16">

@@ -1,9 +1,12 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Supplies on hand - Inventory{% endblock %}
-{% block content %}
+{% from "inventory/_showing.html" import showing, pager %}
+{% block inventory %}
 <h1>Supplies on hand</h1>
-<p>{{ rows|length }} item{{ '' if rows|length == 1 else 's' }}
-  &middot; <a href="{{ url_for('inventory.supplies', format='csv') }}">Download CSV</a></p>
+<div class="inv-showing"><p>{{ showing(1, rows|length, rows|length, 'item in stock', 'items in stock') }}
+  {% if left_out %}Not shown: {{ left_out }} counted item{{ '' if left_out == 1 else 's' }} with none recorded in stock.
+  <a href="{{ url_for('inventory.items') }}">See every item</a>{% endif %}</p>
+  <p><a href="{{ url_for('inventory.supplies', format='csv') }}">Download as CSV</a></p></div>
 <div style="overflow-x: auto;">
 <table>
   <thead><tr><th>Item</th><th>On hand</th><th>Last counted</th><th>Where</th></tr></thead>

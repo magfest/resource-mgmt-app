@@ -1,7 +1,7 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block page_attrs %} data-flash-at-anchor{% endblock %}
 {% block title %}Picking - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <style nonce="{{ csp_nonce }}">
   .count-tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
   .count-tile { flex: 1 1 120px; max-width: 100%; padding: 12px 16px; border: 1px solid #ddd; border-radius: 6px; }
@@ -47,6 +47,8 @@
 
 {% macro boxes_for(department) %}{% for line in lensrentals.get(department.id, []) %}<br><span class="muted small">{{ line }}</span>{% endfor %}{% endmacro %}
 <h2>Orders</h2>
+<div class="inv-showing"><p><strong>Showing {{ rows|length }} open order{{ '' if rows|length == 1 else 's' }} for {{ event.code }}.</strong>
+  Not shown: closed orders, and orders still being written or reviewed.{% if can_print %} <a href="{{ url_for('work.supply_all_orders') }}">See all Supply orders</a>{% endif %}</p></div>
 {% if rows %}
 <table class="pick-table responsive-cards">
   <thead><tr><th>Order</th><th>Department</th><th>Pickup</th><th>State</th><th>Short lines</th><th>Totes</th>{% if can_print %}<th></th>{% endif %}</tr></thead>

@@ -1,0 +1,16 @@
+{# How much of a list is on screen. `noun` and `plural` name one row and several. #}
+{% macro showing(first, last, total, noun, plural, tail='') %}
+{%- if total == 0 %}<strong>No {{ plural }}.</strong>
+{%- elif first == 1 and last == total %}<strong>Showing {{ 'the 1 ' ~ noun if total == 1 else 'all ' ~ total ~ ' ' ~ plural }}{{ tail }}.</strong>
+{%- else %}<strong>Showing {{ first }} to {{ last }} of {{ total }} {{ plural }}{{ tail }}.</strong>{% endif %}
+{%- endmacro %}
+
+{% macro pager(page, pages, endpoint, args) %}
+{% if pages > 1 %}
+<nav class="inv-pager" aria-label="More results">
+  {% if page > 1 %}<a class="btn" href="{{ url_for(endpoint, **dict(args, page=page - 1)) }}">Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="{{ url_for(endpoint, **dict(args, page=page + 1)) }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

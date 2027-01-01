@@ -1,10 +1,12 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Locations and containers - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>Locations and containers</h1>
 <div class="muted mb-16">
   Create locations and containers here in batches, then print their labels. Use Edit to rename one
   or move it inside another. Kinds marked Fixed spot list as Locations.
+  Each count covers only what sits directly there, not what is inside its containers.
+  <a href="{{ url_for('inventory.where') }}">Where things are</a> shows everything inside.
 </div>
 <form method="post" action="{{ url_for('inventory.create_containers') }}" class="card mb-16">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

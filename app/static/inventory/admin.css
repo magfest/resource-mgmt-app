@@ -1,0 +1,77 @@
+/* Inventory admin pages. Every rule sits under .inv so no other RMS page changes.
+   app/templates/layout/base.html styles only text boxes and selects, at full width. */
+.inv { --line: #dcdfe3; --edge: #a3abb4; --wash: #f3f6f9; --blue: #0a66c2; --soft: #595959; }
+.inv a { color: var(--blue); }
+.inv .muted { color: var(--soft); }
+.inv h1 { font-size: 28px; line-height: 1.2; }
+.inv h2 { font-size: 18px; margin: 28px 0 8px; }
+
+/* The bar */
+.inv-bar { margin: 0 -24px 22px; padding: 0 24px; border-bottom: 1px solid var(--line); }
+.inv-bar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; column-gap: 22px; }
+.inv-bar a { display: block; padding: 11px 0 8px; border-bottom: 3px solid transparent; color: #333; text-decoration: none; }
+.inv-bar a:hover { color: var(--blue); }
+.inv-bar a[aria-current] { border-color: var(--blue); color: #111; font-weight: 600; }
+.inv-bar .inv-pages { margin: 0 -24px; padding: 0 24px; background: var(--wash); font-size: 15px; }
+.inv-bar .inv-pages a { padding: 8px 0; border: 0; }
+.inv-bar .inv-pages a[aria-current] { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
+
+/* Form controls: one height, even padding, and a width that suits what goes in the box. */
+.inv :is(input, select, textarea):where(:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"])) {
+  box-sizing: border-box; width: 100%; max-width: 22rem; min-height: 40px; padding: 8px 10px;
+  border: 1px solid var(--edge); border-radius: 6px; background-color: #fff; color: #111; font: inherit;
+}
+.inv :is(input[type="date"], input[type="time"]) { width: 11rem; }
+.inv input[type="number"] { width: 7rem; }
+.inv textarea { max-width: 40rem; }
+.inv :is(input[type="checkbox"], input[type="radio"]) { width: 18px; height: 18px; margin: 0 6px 0 0; vertical-align: -3px; }
+.inv :is(input, select, textarea, button, a, summary):focus-visible { outline: 3px solid #7db4ec; outline-offset: 1px; }
+.inv :is(a.btn, button.btn) { box-sizing: border-box; min-height: 40px; padding: 8px 14px; line-height: 22px; color: #111; }
+.inv td :is(a.btn, button.btn) { min-height: 34px; padding: 5px 10px; }
+/* base.html's `button.btn` outranks its own .btn-primary, so the blue is set here. */
+.inv :is(a, button).btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+.inv :is(a, button).btn-primary:hover { background: #084f97; }
+.inv li > :is(a.btn, button.btn, form > button.btn) { min-height: 34px; padding: 5px 10px; margin: 3px 0; }
+.inv td form :is(input[type="text"], select) { margin-bottom: 6px; }
+.inv form.card > strong { display: block; margin-bottom: 10px; }
+/* A label sits above its box; a checkbox keeps its words beside it. */
+.inv label:has(> :is(input:not([type="checkbox"], [type="radio"]), select, textarea)) {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 14px; font-weight: 600;
+}
+.inv label > :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
+/* A hint under a box is not part of its bold label. */
+.inv label > .muted { font-weight: 400; }
+.inv form > label:not(:has(> input[type="checkbox"])) + :is(label, button, p) { margin-top: 12px; }
+.inv form .row { justify-content: flex-start; align-items: flex-end; gap: 12px 16px; margin: 0 0 14px; }
+.inv form .row > label { min-width: 0; max-width: 100%; }
+.inv form .row > label:has(> input[type="checkbox"]) { min-height: 40px; display: flex; align-items: center; }
+.inv .card { padding: 16px 18px; }
+.inv td, .inv th { padding: 10px 8px; }
+
+/* What a page shows, and what it leaves out */
+.inv-showing { background: var(--wash); padding: 11px 16px; margin: 14px 0 10px; display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: space-between; }
+.inv-showing p { margin: 0; max-width: 78ch; }
+.inv-pager { display: flex; align-items: center; gap: 14px; margin: 16px 0; }
+
+/* Home */
+.inv-find { display: flex; align-items: flex-end; gap: 8px; max-width: 640px; margin: 14px 0 24px; }
+.inv-find label { flex: 1; min-width: 0; }
+.inv .inv-find input { max-width: none; }
+.inv-attention { background: var(--wash); border-left: 4px solid #8a5300; padding: 14px 18px 16px; margin-bottom: 30px; }
+.inv-attention.clear { border-color: #2e7d4f; }
+.inv-attention h2 { margin-top: 0; }
+.inv-attention ul { list-style: none; margin: 0 0 10px; padding: 0; }
+.inv-attention li { padding: 3px 0; }
+.inv-attention form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.inv-jobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 48px; max-width: 1100px; }
+.inv-jobs h2 { margin-top: 0; }
+.inv-jobs dl { margin: 0; }
+.inv-jobs dt { margin-top: 10px; }
+.inv-jobs dd { margin: 0; color: var(--soft); font-size: 14px; }
+
+@media (max-width: 800px) {
+  .inv table.responsive-cards td > :is(input[type="text"], form:has(input[type="text"])) { flex: 1; min-width: 0; }
+  .inv-jobs { grid-template-columns: minmax(0, 1fr); }
+  .inv :is(input[type="text"], input[type="search"], input:not([type]), select, textarea) { max-width: none; }
+  .inv form .row > label:has(> :is(input[type="text"], input[type="search"], select, textarea)) { flex: 1 1 100%; }
+}

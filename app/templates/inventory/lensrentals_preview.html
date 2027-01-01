@@ -1,7 +1,7 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% from "inventory/_lr_macros.html" import box_title, event_and_department, piece_count, piece_list %}
 {% block title %}LensRentals {{ manifest.order_number }} - Preview{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>LensRentals {{ manifest.order_number }}</h1>
 <p>This page has {{ manifest.boxes|length }} box{{ '' if manifest.boxes|length == 1 else 'es' }}, {{ pieces }} piece{{ '' if pieces == 1 else 's' }}. Nothing is saved yet.</p>
 <form method="post" action="{{ url_for('inventory.lr_save') }}" class="card mb-16">

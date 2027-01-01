@@ -1,9 +1,9 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% from "inventory/_printer_select.html" import printer_select %}
 {% from "inventory/_flag_rows.html" import resolve_form %}
 {% from "components/_request_tabs.html" import request_tabs with context %}
 {% block title %}{{ unit.name or number or "No number yet" }} - Assets - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 {% set number_word = "R number" if unit.ownership == "RENTED" else "A number" %}
 <style nonce="{{ csp_nonce }}">
   .unit-page h2 { margin: 24px 0 8px; font-size: 1.15em; }

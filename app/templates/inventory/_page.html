@@ -1,0 +1,22 @@
+{% extends "layout/base.html" %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='inventory/admin.css') }}">{% endblock %}
+{% block content %}
+<div class="inv">
+<nav class="inv-bar" aria-label="Inventory">
+  <ul>
+    {% if inv_nav.home %}<li><a href="{{ url_for('inventory.home') }}"{% if inv_nav.at_home %} aria-current="page"{% endif %}>Inventory home</a></li>{% endif %}
+    {% for area in inv_nav.areas %}
+    <li><a href="{{ url_for(area.endpoint) }}"{% if area.current %} aria-current="true"{% endif %}>{{ area.label }}</a></li>
+    {% endfor %}
+  </ul>
+  {% if inv_nav.pages|length > 1 %}
+  <ul class="inv-pages">
+    {% for page in inv_nav.pages %}
+    <li><a href="{{ url_for(page.endpoint) }}"{% if page.current %} aria-current="page"{% endif %}>{{ page.label }}</a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</nav>
+{% block inventory %}{% endblock %}
+</div>
+{% endblock %}

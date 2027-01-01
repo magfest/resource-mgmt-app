@@ -1,4 +1,4 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% macro line_fields(line=none, fixed_item=false) %}
   <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
     {% if fixed_item %}
@@ -25,7 +25,7 @@
   </div>
 {% endmacro %}
 {% block title %}{{ order.vendor_name }} - Rentals{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>{{ order.vendor_name }}{% if order.reference %}, order {{ order.reference }}{% endif %}</h1>
 <p class="muted">{{ order.event_cycle.name }}{% if order.closed_at %} &middot; Closed{% endif %} &middot; <a href="{{ url_for('inventory.rentals') }}">All rentals</a></p>
 {% if order.notes %}<p style="white-space: pre-line;">{{ order.notes }}</p>{% endif %}

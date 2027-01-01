@@ -1,12 +1,11 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Items - Inventory{% endblock %}
-{% block content %}
+{% from "inventory/_showing.html" import showing, pager %}
+{% block inventory %}
 <h1>Items</h1>
 <div class="muted mb-16">
   Items tracked as assets are followed one piece at a time. Items that are not
   orderable never appear in the Supply catalog.
-  {% if show_inactive %}<a href="{{ url_for('inventory.items') }}">Show active items</a>
-  {% else %}<a href="{{ url_for('inventory.items', show='inactive') }}">Show inactive items</a>{% endif %}
 </div>
 {% if rights.can_edit_shared %}
 <form id="add-item" method="post" action="{{ url_for('inventory.create_deploy_item') }}" class="card mb-16">
@@ -26,6 +25,10 @@
   <button type="submit" class="btn btn-primary">Add item</button>
 </form>
 {% endif %}
+{% set shown, other = ('inactive', 'active') if show_inactive else ('active', 'inactive') %}
+<div class="inv-showing"><p>{{ showing(1, items|length, items|length, shown ~ ' item', shown ~ ' items') }}
+  {% if left_out %}Not shown: {{ left_out }} {{ other }} item{{ '' if left_out == 1 else 's' }}.
+  <a href="{{ url_for('inventory.items', show=none if show_inactive else 'inactive') }}">Show {{ other }} items</a>{% endif %}</p></div>
 <div style="overflow-x: auto;">
 <table>
   <thead><tr><th>Item</th><th>Category</th><th>Orderable</th><th>Tracking</th><th>Asset type</th></tr></thead>

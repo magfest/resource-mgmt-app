@@ -36,10 +36,12 @@ def items():
             .options(joinedload(SupplyItem.gear_kind))
             .filter(SupplyItem.is_active.is_(not show_inactive))
             .order_by(SupplyCategory.name, SupplyItem.item_name).all())
+    left_out = (db.session.query(SupplyItem)
+                .filter(SupplyItem.is_active.is_(show_inactive)).count())
     categories = (db.session.query(SupplyCategory).filter_by(is_active=True)
                   .order_by(SupplyCategory.name).all())
     return render_inventory_page("inventory/items.html", items=rows, categories=categories,
-                                 show_inactive=show_inactive,
+                                 show_inactive=show_inactive, left_out=left_out,
                                  rights=item_rights(get_user_ctx()))
 
 
