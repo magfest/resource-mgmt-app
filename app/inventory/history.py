@@ -23,6 +23,8 @@ from app.models.constants import (
     INV_CHECK_FAILED, INV_CHECK_PASSED, INV_CHECK_SET_ASIDE, INV_NOTE_SOURCE_PERSON,
 )
 
+# The audit key for purchase cost, which only inventory admins may see.
+COST_KEY = "Purchase cost"
 CONDITION_WORDS = {"IN_SERVICE": "In service", "REPAIR": "In repair", "LOST": "Lost",
                    "FOUND": "Found", "RETIRED": "Retired"}
 
@@ -85,8 +87,11 @@ def _audit_texts(action: str, changes: dict) -> list[str]:
     return texts
 
 
-def unit_history(unit: InvUnit) -> list[HistoryLine]:
-    """Return every line of the asset's history, newest first, in a fixed number of queries."""
+def unit_history(unit: InvUnit, show_cost: bool) -> list[HistoryLine]:
+    """Return every line of the asset's history, newest first, in a fixed number of queries.
+
+    Without `show_cost`, changes to the purchase cost are left out.
+    """
     movements = (db.session.query(InvMovement).filter(InvMovement.unit_id == unit.id)
                  .options(selectinload(InvMovement.to_container),
                           selectinload(InvMovement.from_container)).all())
@@ -139,6 +144,8 @@ def unit_history(unit: InvUnit) -> list[HistoryLine]:
     for row, changes in audits:
         who_name = actor_name(row.created_by_user_id, None, names)
         lines += [HistoryLine(row.created_at, who_name, text)
-                  for text in _audit_texts(row.action, changes)]
+                  for text in _audit_texts(row.action, {
+                      key: change for key, change in changes.items()
+                      if show_cost or key != COST_KEY})]
     lines.sort(key=lambda line: line.at, reverse=True)
     return lines

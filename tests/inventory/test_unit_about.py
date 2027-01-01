@@ -1,4 +1,4 @@
-"""The facts the About tab shows for one unit."""
+"""The facts the asset page shows for one unit."""
 import pytest
 
 from app import db
@@ -53,17 +53,17 @@ def test_check_line_never_checked(inv):
     assert check_line(_unit(inv)) == {"word": None, "text": "Never"}
 
 
-def test_detail_rows_start_with_the_settings_that_drive_the_unit(inv):
+def test_detail_rows_for_a_bare_asset(inv):
     unit = _unit(inv)
     assert detail_rows(unit) == [
         ("Item", "Laptop"), ("Asset type", "Not set"),
-        ("Needs an asset tag", "No"), ("Check", "Works or Broken"), ("Owned by", "FestOps")]
+        ("Needs an asset tag", "No"), ("Check", "Works or Broken")]
 
 
 def test_detail_rows_name_the_gear_type_checklist_and_tag_rule(inv):
     from app.models import InvCheckItem
     from tests.inventory.helpers import seed_gear_kind
-    inv.laptop.gear_kind_id = seed_gear_kind("LAPTOP", "Laptop", [("MODEL", "Model", "TEXT", None)]).id
+    inv.laptop.gear_kind_id = seed_gear_kind("LAPTOP", "Laptop", []).id
     inv.laptop.needs_asset_tag = True
     db.session.add_all([InvCheckItem(item_id=inv.laptop.id, position=1, prompt="Powers on?",
                                      missing_means="FAIL"),
@@ -81,11 +81,8 @@ def test_detail_rows_name_the_gear_type_checklist_and_tag_rule(inv):
 def test_detail_rows_for_a_rental(inv):
     unit = _unit(inv)
     unit.ownership = "RENTED"
-    assert detail_rows(unit)[-1] == ("Rented from", "Vendor not recorded")
-    unit.vendor_name = "Invented AV Co"
     unit.rental_reference = "ORD-0001"
-    assert detail_rows(unit)[-2:] == [("Rented from", "Invented AV Co"),
-                                      ("Rental reference", "ORD-0001")]
+    assert ("Rental reference", "ORD-0001") in detail_rows(unit)
 
 
 def test_added_line_uses_the_oldest_movement(inv, places):

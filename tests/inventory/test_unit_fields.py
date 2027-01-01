@@ -155,7 +155,6 @@ ON = {"on_label": True}
 
 def _printer_kind(inv):
     kind = seed_gear_kind("PRINTER", "Printer", [
-        ("MODEL", "Model", INV_FIELD_TEXT, None),
         ("PRINT", "Print", INV_FIELD_CHOICE, [("Black and white", "BW"), ("Color", "C")], ON),
         ("USB", "USB", INV_FIELD_BOOL, None, {"on_label": True, "label_text": "USB"}),
         ("DUPLEX", "Duplex", INV_FIELD_BOOL, None,
@@ -172,12 +171,12 @@ def test_label_specs_follow_position_and_skip_no_and_blank(inv):
     from app.inventory.unit_fields import label_specs, model_number, spec_line
     kind = _printer_kind(inv)
     unit = _unit(inv)
-    model, prints, usb, duplex, toner = kind.fields
+    prints, usb, duplex, toner = kind.fields
     set_unit_value(unit, duplex, "no")
     set_unit_value(unit, usb, "yes")
     set_unit_value(unit, prints, "black and white")
     set_unit_value(unit, toner, "TN820")
-    set_unit_value(unit, model, "MFC-L2820DW")
+    unit.model = "MFC-L2820DW"
     assert label_specs(unit) == ["BW", "USB"]
     assert spec_line(unit) == "Laser Printer (BW, USB)"
     assert model_number(unit) == "MFC-L2820DW"
@@ -195,8 +194,6 @@ def test_spec_line_without_specs_is_the_bare_type(inv):
 def test_tv_spec_line(inv):
     from app.inventory.unit_fields import spec_line
     kind = seed_gear_kind("TV", "TV", [
-        ("MODEL", "Model", INV_FIELD_TEXT, None),
-        ("BRAND", "Brand", INV_FIELD_TEXT, None),
         ("SIZE", "Size", INV_FIELD_NUMBER, "in", ON),
         ("RESOLUTION", "Resolution", INV_FIELD_CHOICE, ["720p", "1080p", "4k"], ON),
         ("HDMI", "HDMI", INV_FIELD_BOOL, None, {"on_label": True, "label_text": "HDMI"}),
@@ -207,8 +204,7 @@ def test_tv_spec_line(inv):
     inv.laptop.gear_kind_id = kind.id
     db.session.flush()
     unit = _unit(inv)
-    _, brand, size, resolution, hdmi, dp = kind.fields
-    set_unit_value(unit, brand, "Roku")
+    size, resolution, hdmi, dp = kind.fields
     set_unit_value(unit, size, "50")
     set_unit_value(unit, resolution, "4k")
     set_unit_value(unit, hdmi, "yes")
@@ -234,3 +230,12 @@ def test_add_unit_needs_a_name_when_it_has_no_identifiers(inv):
         add_unit(inv.laptop, None, ACTOR, [])
     unit = add_unit(inv.laptop, None, ACTOR, [], name="Loaner 3")
     assert unit.name == "Loaner 3" and unit.name_key == "loaner 3"
+
+
+def test_a_default_on_a_turned_off_field_is_not_copied(inv):
+    kind = _tv(inv)
+    brand = kind.fields[0]
+    set_model_default(inv.laptop, brand, "Roku")
+    brand.is_active = False
+    db.session.flush()
+    assert brand.id not in {v.field_id for v in _unit(inv).values}

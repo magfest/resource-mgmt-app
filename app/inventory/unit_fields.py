@@ -21,8 +21,6 @@ _MAX_NUMBER = 1000
 _MAX_TEXT = 128
 _NUMBER_SUFFIXES = ('"', "inch", "in")
 _MAX_SHOWN = 3
-# Seeded on every gear kind; the label prints it as the Model row.
-MODEL_FIELD_CODE = "MODEL"
 
 
 def active_fields(gear_kind: InvGearKind | None) -> list[InvField]:
@@ -124,14 +122,12 @@ def apply_model_defaults(unit: InvUnit) -> None:
     """Copy the item's defaults into fields the unit has no value for.
 
     Defaults are copied once. Changing a default later does not rewrite units.
-    A default Model is skipped when the unit's rental line names the model.
     """
     have = {v.field_id for v in db.session.query(InvUnitValue.field_id)
             .filter_by(unit_id=unit.id)}
-    line_model = unit.rental_line is not None and unit.rental_line.model
     defaults = db.session.query(InvModelDefault).filter_by(item_id=unit.item_id).all()
     for default in defaults:
-        if default.field_id in have or (line_model and default.field.code == MODEL_FIELD_CODE):
+        if default.field_id in have or not default.field.is_active:
             continue
         db.session.add(InvUnitValue(
             unit_id=unit.id, field_id=default.field_id,
@@ -182,11 +178,12 @@ def unit_field_rows(unit: InvUnit) -> list[tuple[InvField, str]]:
 
 
 def details_line(unit: InvUnit) -> str:
-    """The first three active fields that have a value, joined with commas.
+    """Manufacturer, model, then active fields; the first three with a value, joined by commas.
 
     Commas, not a middle dot: the Zebra printer font has no middle dot and prints a gap.
     """
-    texts = [text for field, text in unit_field_rows(unit) if field.is_active and text]
+    texts = [text for text in (unit.manufacturer, unit.model) if text]
+    texts += [text for field, text in unit_field_rows(unit) if field.is_active and text]
     return ", ".join(texts[:_MAX_SHOWN])
 
 
@@ -228,13 +225,10 @@ def spec_line(unit: InvUnit) -> str:
 
 
 def model_number(unit: InvUnit) -> str | None:
-    """The vendor model number from the MODEL field, or None when blank."""
-    for value in unit.values:
-        if value.field.code == MODEL_FIELD_CODE and value.text_value:
-            return value.text_value
-    return None
+    """The asset's own model, or None when blank."""
+    return unit.model or None
 
 
 def unit_model(unit: InvUnit) -> str | None:
-    """The unit's own Model value, else the model on its rental line."""
+    """The asset's own model, else the model on its rental line."""
     return model_number(unit) or (unit.rental_line.model if unit.rental_line else None)

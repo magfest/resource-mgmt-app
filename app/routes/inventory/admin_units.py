@@ -12,6 +12,10 @@ from app.inventory.audit import (
     ACTION_RETIRE_CODE,
     record_unit_change,
 )
+from app.inventory.asset_details import (
+    owner_choices, owner_name, set_details, show_cost, show_purchase_date,
+    typed_purchase_date,
+)
 from app.inventory.allocation import allocation_sentence, current_allocation
 from app.inventory.checks import checked_serial, unit_code, unit_phrase
 from app.inventory.codes import normalize_code, normalize_identifier, normalize_mac
@@ -30,7 +34,7 @@ from app.inventory.printing import (
 )
 from app.inventory.resolver import KIND_AMBIGUOUS, KIND_UNIT, resolve
 from app.inventory.unit_fields import (
-    active_fields, details_line, model_number, parse_value, set_unit_value, unit_field_rows,
+    active_fields, details_line, parse_value, set_unit_value, unit_field_rows,
     unit_model,
 )
 from app.inventory.last_check import (
@@ -39,14 +43,15 @@ from app.inventory.last_check import (
 )
 from app.inventory.unit_station import give_unit_number, number_refusal
 from app.models import (
-    InvContainer, InvField, InvFlag, InvGearKind, InvUnit, InvUnitIdentifier,
-    InvUnitValue, SupplyItem,
+    InvContainer, InvField, InvFlag, InvGearKind, InvRentalLine, InvUnit,
+    InvUnitIdentifier, InvUnitValue, SupplyItem,
 )
-from app.inventory.history import CONDITION_WORDS
+from app.inventory.history import CONDITION_WORDS, COST_KEY
 from app.inventory.people import actor_name, names_for
 from app.inventory.history import unit_history
 from app.inventory.unit_about import (
-    added_line, check_line, detail_rows, find_by_rows, placed_line, where_sentence,
+    added_line, check_line, detail_rows, find_by_rows, missing_details, placed_line,
+    where_sentence,
 )
 from app.models.constants import (
     INV_CONDITION_FOUND, INV_CONDITION_IN_SERVICE, INV_CONDITION_LOST, INV_CONDITION_REPAIR,
@@ -62,6 +67,7 @@ from .helpers import (
 )
 
 SEARCH_LIMIT = 50
+HISTORY_SHOWN = 10
 CONDITION_PILLS = {INV_CONDITION_IN_SERVICE: "pill-approved", INV_CONDITION_REPAIR: "pill-warning",
                    INV_CONDITION_LOST: "pill-rejected", INV_CONDITION_FOUND: "pill-warning", INV_CONDITION_RETIRED: "pill-draft"}
 IDENTIFIER_KINDS = ((INV_IDENT_MAGFEST_TAG, "Asset tag"), (INV_IDENT_FESTOPS_LABEL, "Label"),
@@ -76,7 +82,8 @@ REPRINT_WORDS = {REPRINT_CURRENT_DETAILS: "Print the current details",
 # The units table reads these on every row.
 _ROW_LOADS = (selectinload(InvUnit.item),
               selectinload(InvUnit.current_container).selectinload(InvContainer.kind),
-              selectinload(InvUnit.identifiers))
+              selectinload(InvUnit.identifiers), selectinload(InvUnit.owner_department),
+              selectinload(InvUnit.rental_line))
 
 
 def _like_escape(text: str) -> str:
@@ -84,7 +91,7 @@ def _like_escape(text: str) -> str:
 
 
 def _search_condition(q: str):
-    """SQL condition for units the resolver, the name or an active identifier matches."""
+    """Units matched by the resolver, name, model, manufacturer or an active identifier."""
     clauses = []
     resolution = resolve(q)
     if resolution.kind == KIND_UNIT:
@@ -96,6 +103,12 @@ def _search_condition(q: str):
     key = name_key(q)
     if key is not None:
         clauses.append(InvUnit.name_key.like(f"%{_like_escape(key)}%", escape="\\"))
+        words = f"%{_like_escape(key)}%"
+        clauses += [func.lower(column).like(words, escape="\\")
+                    for column in (InvUnit.model, InvUnit.manufacturer)]
+        clauses.append(InvUnit.rental_line_id.in_(
+            db.session.query(InvRentalLine.id)
+            .filter(func.lower(InvRentalLine.model).like(words, escape="\\"))))
     patterns = {normalize_code(q)}
     if normalize_mac(q):
         patterns.add(normalize_identifier(INV_IDENT_MAC, q))
@@ -181,13 +194,22 @@ def _unit_rows(units: list[InvUnit]) -> list[dict]:
     return rows
 
 
-def _csv_rows(rows: list[dict]) -> list[list]:
+def _cost_cells(unit: InvUnit, with_cost: bool) -> list[str]:
+    if not with_cost:
+        return []
+    cents = unit.purchase_cost_cents
+    return ["" if cents is None else f"{cents // 100}.{cents % 100:02d}"]
+
+
+def _csv_rows(rows: list[dict], with_cost: bool) -> list[list]:
     return [[r["unit"].name or "", r["number"] or "", r["unit"].item.item_name,
              unit_model(r["unit"]) or "", r["check_word"] or "Never",
              local_iso(r["checked_at"]) if r["checked_at"] else "",
              local_iso(r["seen_at"]) if r["seen_at"] else "",
              CONDITION_WORDS.get(r["unit"].condition, r["unit"].condition), r["where"],
-             r["open_flags"]]
+             r["open_flags"], owner_name(r["unit"]) or f"Rented from {r['unit'].vendor_name}",
+             r["unit"].manufacturer or "", r["unit"].purchase_date or "",
+             *_cost_cells(r["unit"], with_cost)]
             for r in rows]
 
 
@@ -207,15 +229,16 @@ def units():
         show = ""
     query = _units_query(q, kind, fields, chosen, show, start)
     # NULLs sort first on SQLite and last on PostgreSQL; nulls_last() makes both agree.
-    ordered = query.order_by(InvUnit.name_key.asc().nulls_last(), InvUnit.id)
+    ordered = query.order_by(InvUnit.name_sort.asc().nulls_last(), InvUnit.id)
     if request.args.get("format") == "csv":
-        found = ordered.options(*_ROW_LOADS, selectinload(InvUnit.values)
-                                .selectinload(InvUnitValue.field)).all()
+        found = ordered.options(*_ROW_LOADS).all()
+        with_cost = is_inventory_admin(get_user_ctx())
         return csv_response(
             f"assets-{local_today():%Y-%m-%d}.csv",
             ["Name", "Number", "Item", "Model number", "Last checked",
-             "Last checked at", "Last seen", "Condition", "Where", "Open flags"],
-            _csv_rows(_unit_rows(found)))
+             "Last checked at", "Last seen", "Condition", "Where", "Open flags",
+             "Owner", "Manufacturer", "Purchase date", *([COST_KEY] if with_cost else [])],
+            _csv_rows(_unit_rows(found), with_cost))
     total = query.count()
     counted = query.filter(counted_units()).count()
     checked = query.filter(check_filter("checked", start)).count()
@@ -262,15 +285,22 @@ def _selectable_items(unit: InvUnit) -> list[SupplyItem]:
 def unit_page(unit_id: int):
     unit = _unit_or_404(unit_id)
     user_ctx = get_user_ctx()
-    context = {"unit": unit, "number": unit_code(unit), "active_tab": request.args.get("tab"),
+    is_admin = is_inventory_admin(user_ctx)
+    tab = request.args.get("tab")
+    context = {"unit": unit, "number": unit_code(unit), "editing": is_admin and tab == "edit",
+               "section": tab if tab in ("notes", "history") else None,
                "note_types": note_types_for(user_ctx), "note_type_words": NOTE_TYPE_WORDS,
                "condition_pills": CONDITION_PILLS, "condition_words": CONDITION_WORDS}
     options = reprint_options(unit)
     context.update(print_modes=[(m, REPRINT_WORDS[m]) for m in _print_modes(options)],
                    print_options=options, printer_choices=printer_choices([unit_job_type(unit)]))
-    if is_inventory_admin(user_ctx):
+    if context["editing"]:
+        owners = owner_choices()
+        if unit.owner_department is not None and unit.owner_department not in owners:
+            owners.append(unit.owner_department)
         context.update(
-            model=model_number(unit),
+            owners=owners, cost=show_cost(unit.purchase_cost_cents),
+            purchase_date=typed_purchase_date(unit.purchase_date),
             identifiers=sorted(unit.identifiers, key=lambda i: (i.retired_at is not None, i.id)),
             kind_words=KIND_WORDS, kinds=IDENTIFIER_KINDS, conditions=INV_CONDITIONS,
             items=_selectable_items(unit), retired_condition=INV_CONDITION_RETIRED,
@@ -289,7 +319,7 @@ def unit_page(unit_id: int):
                    if n.source not in SOURCE_WORDS else None}
                   for n in notes]
     history = [{"stamp": local_when(line.at), "who": line.who, "text": line.text, "note": line.note}
-               for line in unit_history(unit)]
+               for line in unit_history(unit, show_cost=is_admin)]
     kind = unit.item.gear_kind
     kind_name = kind.name if kind else ""
     # A Supply item that holds one kind of gear often shares its asset type's name.
@@ -297,13 +327,15 @@ def unit_page(unit_id: int):
         kind_name = ""
     subline = " \u00b7 ".join(part for part in (unit.item.item_name, kind_name,
                                                details_line(unit)) if part)
+    found_by = [row for row in find_by_rows(unit) if row[0] != "Name"]
     seen = last_seen_dates([unit.id]).get(unit.id)
     context.update(
         subline=subline, check=check_line(unit),
         added=added_line(unit), last_seen=local_day(seen) if seen else None,
         open_flags=len(open_rows), allocation=allocation_sentence(unit),
         where=where_sentence(unit), placed=placed_line(unit),
-        find_by=find_by_rows(unit), details=detail_rows(unit),
+        owner=owner_name(unit), details=detail_rows(unit, is_admin) + found_by,
+        missing=missing_details(unit, is_admin), history_shown=HISTORY_SHOWN,
         notes=note_views, open_rows=open_rows, history=history)
     return render_inventory_page("inventory/unit.html", **context)
 
@@ -330,6 +362,9 @@ def _field_inputs(unit: InvUnit) -> list[dict]:
 
 
 def _back(unit: InvUnit, tab: str | None = None):
+    """Return to the asset page, its edit form, or its notes."""
+    if tab == "notes":
+        return redirect(url_for("inventory.unit_page", unit_id=unit.id, _anchor="notes"))
     return redirect(url_for("inventory.unit_page", unit_id=unit.id, tab=tab))
 
 
@@ -344,7 +379,11 @@ def _active_codes(unit: InvUnit) -> list[str]:
 def _snapshot(unit: InvUnit) -> dict:
     """What the Changes table compares. Field values are keyed by the field's name."""
     snap = {"codes": _active_codes(unit), "condition": unit.condition,
-            "item": unit.item.item_name, "name": unit.name or ""}
+            "item": unit.item.item_name, "name": unit.name or "",
+            "owner": owner_name(unit) or "", "Model": unit.model or "",
+            "Manufacturer": unit.manufacturer or "",
+            "Purchase date": show_purchase_date(unit.purchase_date),
+            COST_KEY: show_cost(unit.purchase_cost_cents)}
     for field, text in unit_field_rows(unit):
         snap[field.name] = text
     return snap
@@ -365,7 +404,7 @@ def _audited(action, unit: InvUnit, audit_action: str):
 
 
 def _commit_or_flash(action, success: str, unit: InvUnit, tab: str | None = None,
-                     error_tab: str = "edit"):
+                     error_tab: str | None = "edit"):
     try:
         action()
     except InventoryError as error:
@@ -452,6 +491,7 @@ def unit_set_details(unit_id: int):
         for field, _ in rows:
             if field.id in raws:
                 parse_value(field, raws[field.id])
+        set_details(unit, request.form, with_cost=True)
         set_unit_name(unit, request.form.get("name"))
         for field, _ in rows:
             if field.id in raws:
@@ -473,7 +513,8 @@ def unit_add_note(unit_id: int):
             raise InventoryError("You cannot add that kind of note.")
         add_note(unit, note_type, request.form.get("body"), user_ctx.user_id)
 
-    return _commit_or_flash(add, "Note added.", unit, tab="notes", error_tab="notes")
+    # An error goes to the top of the page, where its message shows.
+    return _commit_or_flash(add, "Note added.", unit, tab="notes", error_tab=None)
 
 
 @inventory_bp.post("/admin/units/<int:unit_id>/give-number")
@@ -513,8 +554,8 @@ def unit_print(unit_id: int):
     mode = request.form.get("mode", "")
     if mode not in REPRINT_MODES:
         flash("Pick how to print the label.", "error")
-        return _back(unit, tab="edit")
+        return _back(unit)
     return _commit_or_flash(
         lambda: reprint(unit, mode, admin_actor(), printer=picked_printer(
             request.form.get("printer_id"), [unit_job_type(unit)])),
-                            "Label sent to the print queue.", unit)
+                            "Label sent to the print queue.", unit, error_tab=None)

@@ -18,11 +18,11 @@ from app.inventory.resolver import KIND_AMBIGUOUS, KIND_UNIT, KIND_UNKNOWN, reso
 from app.inventory.unit_about import detail_rows
 from app.inventory.unit_station import finish_unit, give_unit_number
 from app.models import (
-    EventCycle, InvLabelCode, InvModelDefault, InvPrintJob, InvRentalLine, InvRentalOrder,
-    InvUnit, InvUnitIdentifier, InvUnitValue,
+    EventCycle, InvLabelCode, InvPrintJob, InvRentalLine, InvRentalOrder,
+    InvUnit, InvUnitIdentifier,
 )
 from app.models.constants import INV_CODE_ENTITY_UNIT, INV_IDENT_FESTOPS_LABEL, INV_STATION_UNIT
-from tests.inventory.helpers import make_container, route_printer, seed_gear_kind
+from tests.inventory.helpers import make_container, route_printer
 
 ACTOR = Actor(user_id="test:operator")
 
@@ -203,19 +203,14 @@ def test_add_line_refuses_bad_input(inv, event):
         create_order(event.id, "  ", None, None, "test:invadmin")
 
 
-def test_the_line_model_prints_over_the_item_default(inv, event):
-    kind = seed_gear_kind("LAPTOP", "Laptop", [("MODEL", "Model", "TEXT", None)])
-    inv.laptop.gear_kind_id = kind.id
-    db.session.add(InvModelDefault(item_id=inv.laptop.id, field_id=kind.fields[0].id,
-                                   text_value="Default model"))
+def test_the_line_model_prints_until_the_asset_has_its_own(inv, event):
     line = _line(event, inv.laptop, model="Rented model")
     unit = db.session.get(InvUnit, _receive(line, tag="0001234")["unit_id"])
     fields = fields_for_unit(unit)
     assert ["Model", "Rented model"] in fields["rows"]
     assert ["Vendor tag", "Vendor A: 0001234"] in fields["rows"]
     assert ("Model", "Rented model") in detail_rows(unit)
-    db.session.add(InvUnitValue(unit_id=unit.id, field_id=kind.fields[0].id,
-                                text_value="Typed model"))
+    unit.model = "Typed model"
     db.session.commit()
     assert ["Model", "Typed model"] in fields_for_unit(unit)["rows"]
     assert [r for r in detail_rows(unit) if r[0] == "Model"] == [("Model", "Typed model")]

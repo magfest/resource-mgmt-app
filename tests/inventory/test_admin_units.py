@@ -302,7 +302,8 @@ def test_operator_sees_fields_but_cannot_save(client, inv, unit):
 def test_unit_without_gear_kind_points_to_items_page(client, unit):
     login(client, "test:invadmin")
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
-    assert "Set this item's asset type on the Items page to add fields." in page
+    assert "This item has no asset type" in page
+    assert f"/inv/admin/items/{unit.item_id}?tab=inventory" in page
 
 
 def test_units_search_shows_name_before_number(client, unit):
@@ -656,8 +657,8 @@ def test_unit_without_a_number_says_so_and_never_shows_its_database_id(client, n
 def test_unit_page_shows_the_internal_id_as_a_muted_line(client, nameless_number):
     login(client, "test:operator")
     page = client.get(f"/inv/admin/units/{nameless_number.id}?tab=edit").get_data(as_text=True)
-    assert (f'<div class="muted">Internal database ID: {nameless_number.id}. '
-            "For troubleshooting only; it is never printed or scanned.</div>") in page
+    assert (f'<p class="muted">Internal database ID: {nameless_number.id}. '
+            "For troubleshooting only; it is never printed or scanned.</p>") in page
     assert f"unit {nameless_number.id}" not in page
 
 
@@ -893,7 +894,8 @@ def test_units_csv_headers(client, inv):
     login(client, "test:operator")
     first = _list(client, format="csv").get_data(as_text=True).splitlines()[0]
     assert first == ("Name,Number,Item,Model number,Last checked,"
-                     "Last checked at,Last seen,Condition,Where,Open flags")
+                     "Last checked at,Last seen,Condition,Where,Open flags,"
+                     "Owner,Manufacturer,Purchase date")
 
 
 def test_csv_neutralises_formulas(client, inv):
@@ -1008,15 +1010,17 @@ def test_unit_page_status_says_works_with_local_time(client, inv):
     _prep(event, u, "CHECKED", datetime(2026, 12, 8, 15, 14))
     login(client, "test:operator")
     page = _page(client, u)
-    assert '<span class="works">Works</span> &middot; checked Dec 8 at 10:14 AM' in page
-    assert page.index("Last checked") < page.index('id="where"')
+    checked = page[page.index('id="checked"'):page.index("</dl>")]
+    assert '<span class="works">Works</span>' in checked
+    assert "Checked Dec 8 at 10:14 AM" in checked
 
 
 def test_unit_page_status_says_broken(client, inv):
     event, (u,) = _week_units(inv, 1)
     _prep(event, u, "FAILED_CHECK")
     login(client, "test:operator")
-    assert '<span class="broken">Broken</span> &middot; checked' in _page(client, u)
+    page = _page(client, u)
+    assert '<span class="broken">Broken</span>' in page and "<small>Checked " in page
 
 
 def test_unit_page_status_not_checked_has_no_time(client, inv):
@@ -1068,18 +1072,17 @@ def test_unit_page_counts_open_flags(client, unit):
     raise_flag(ACTOR, "LOOKUP", "DAMAGED", unit=unit)
     db.session.commit()
     page = _page(client, unit)
-    href = f"/inv/admin/units/{unit.id}#flags"
-    assert f'<a href="{href}" data-show-tab="about">1 open flag</a>' in page and 'id="flags"' in page
+    assert 'id="flags"' in page and "<h2>1 open flag</h2>" in page
     assert "1 open flags" not in page
 
 
-def test_page_opens_on_about(client, unit):
+def test_page_opens_on_the_four_answers(client, unit):
     login(client, "test:invadmin")
     page = _page(client, unit)
-    assert "Last checked" in page and 'id="where"' in page
-    assert "Assigned to: not tracked yet" in page
-    assert "Checked out to: not tracked yet" in page
-    assert "Allocated to: nothing" in page
+    answers = page[page.index('class="asset-answers"'):page.index("</dl>")]
+    for question in ("Where it is", "Who owns it", "Who has it", "Last checked"):
+        assert question in answers
+    assert "Not tracked yet" in answers and "Allocated to: nothing" in answers
 
 
 def test_asset_page_shows_its_allocation(client, alloc):
@@ -1096,17 +1099,18 @@ def test_asset_page_shows_its_allocation(client, alloc):
 def test_edit_tab_for_admin(client, unit):
     login(client, "test:invadmin")
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
-    assert 'name="condition"' in page and "Internal database ID" in page
+    assert 'name="condition"' in page and 'id="history"' not in page
 
 
-def test_unknown_tab_opens_about(client, unit):
+def test_an_unknown_or_old_tab_opens_the_page(client, unit):
     login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{unit.id}?tab=bogus").get_data(as_text=True)
-    start = page.index('class="tab-btn active"')
-    assert 'data-tab="about"' in page[start:start + 200]
+    for tab, jumps in (("bogus", False), ("about", False), ("notes", True), ("history", True)):
+        page = client.get(f"/inv/admin/units/{unit.id}?tab={tab}").get_data(as_text=True)
+        assert 'id="notes"' in page and 'id="history"' in page
+        assert (f'getElementById("{tab}").scrollIntoView()' in page) is jumps
 
 
-def test_edit_tab_for_operator_has_print_only(client, unit):
+def test_an_operator_asking_to_edit_gets_the_page(client, unit):
     login(client, "test:operator")
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     assert "Internal database ID" in page
@@ -1136,7 +1140,7 @@ def test_note_success_returns_to_notes_tab(client, unit):
     login(client, "test:operator")
     resp = client.post(f"/inv/admin/units/{unit.id}/notes",
                        data={"note_type": "PICKER", "body": "Invented"})
-    assert resp.headers["Location"].endswith("tab=notes")
+    assert resp.headers["Location"].endswith(f"/units/{unit.id}#notes")
 
 
 def test_notes_tab_shows_every_note_unfolded(client, unit):
@@ -1149,7 +1153,7 @@ def test_notes_tab_shows_every_note_unfolded(client, unit):
     page = _page(client, unit)
     assert "Show all notes" not in page
     assert all(f"Invented {i}" in page for i in range(4))
-    assert '<span class="tab-count">4</span>' in page and "Picker" in page
+    assert "Picker" in page
 
 
 def test_this_week_line_is_gone(client, inv):
@@ -1163,7 +1167,8 @@ def test_every_form_still_posts_where_it_did(client, inv):
     bare_unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "SN-FORMS1")], name="Forms unit")
     db.session.commit()
     login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{bare_unit.id}?tab=edit").get_data(as_text=True)
+    page = (client.get(f"/inv/admin/units/{bare_unit.id}?tab=edit").get_data(as_text=True)
+            + _page(client, bare_unit))
     base = f"/inv/admin/units/{bare_unit.id}"
     serial = next(i for i in bare_unit.identifiers if i.value == "SN-FORMS1")
     for suffix in ("/details", "/notes", "/print", "/give-number",
@@ -1211,11 +1216,12 @@ def test_unit_page_header_has_name_pill_and_number(client, inv):
     page = _page(client, u)
     head = page[page.index("<h1"):page.index("</h1>")]
     assert "MAG-TV-107" in head and "pill-approved" in head and "In service" in head
-    assert "A6TS" not in head and "A6TS" in page[page.index("</h1>"):page.index('class="request-tab-nav"')]
+    assert "A6TS" not in head
+    assert "A6TS" in page[page.index("</h1>"):page.index('class="asset-answers"')]
 
 
 def _subline(page):
-    head = page[page.index("</h1>"):page.index('class="request-tab-nav"')]
+    head = page[page.index("</h1>"):page.index('class="asset-answers"')]
     start = head.index('<div class="muted"')
     return head[head.index(">", start) + 1:head.index("</div>", start)]
 
@@ -1234,20 +1240,12 @@ def test_header_line_keeps_a_gear_type_with_its_own_name(client, inv):
     assert _subline(_page(client, _named_unit(inv))) == "Laptop · TV"
 
 
-def test_unit_page_has_four_tabs_and_opens_on_about(client, unit):
+def test_only_an_admin_sees_the_edit_button(client, unit):
+    href = f'href="/inv/admin/units/{unit.id}?tab=edit"'
     login(client, "test:invadmin")
-    page = _page(client, unit)
-    for tab in ("about", "notes", "history", "edit"):
-        assert f'data-tab="{tab}"' in page
-    assert 'class="tab-btn active"' in page
-    assert page.index('class="tab-btn active"') < page.index('data-tab="about"') < page.index('data-tab="notes"')
-
-
-def test_unit_page_opens_on_the_named_tab(client, unit):
-    login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
-    start = page.index('class="tab-btn active"')
-    assert 'data-tab="edit"' in page[start:start + 200]
+    assert f'{href}>Edit this asset</a>' in _page(client, unit)
+    login(client, "test:operator")
+    assert href not in _page(client, unit)
 
 
 def test_open_flags_show_a_callout_and_none_shows_nothing(client, unit):
@@ -1256,8 +1254,8 @@ def test_open_flags_show_a_callout_and_none_shows_nothing(client, unit):
     raise_flag(ACTOR, "LOOKUP", "DAMAGED", unit=unit)
     db.session.commit()
     page = _page(client, unit)
-    box = page[page.index('<div class="callout callout-action'):]
-    assert "1 open flag</a>" in box[:200] and "1 open flags" not in page
+    assert 'id="flags" class="callout callout-action' in page
+    assert "1 open flag<" in page and "1 open flags" not in page
 
 
 def test_last_checked_reads_a_check_under_another_event(client, inv):
@@ -1273,7 +1271,7 @@ def test_last_checked_reads_a_check_under_another_event(client, inv):
     login(client, "test:operator")
     page = _page(client, u)
     assert "Last checked" in page and '<span class="works">Works</span>' in page
-    assert f"checked {local_when(when)}" in page
+    assert f"Checked {local_when(when)}" in page
 
 
 def test_never_checked_unit_says_not_checked_yet(client, unit):
@@ -1285,14 +1283,14 @@ def test_add_note_lands_on_the_notes_tab(client, unit):
     login(client, "test:operator")
     resp = client.post(f"/inv/admin/units/{unit.id}/notes",
                        data={"note_type": "PICKER", "body": "Invented"})
-    assert resp.headers["Location"].endswith("tab=notes")
+    assert resp.headers["Location"].endswith(f"/units/{unit.id}#notes")
 
 
-def test_operator_edit_tab_holds_only_print_label(client, inv):
+def test_an_operator_can_print_but_not_edit(client, inv):
     bare = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "SN-OPR1")], name="No number unit")
     db.session.commit()
     login(client, "test:invadmin")
-    assert "/give-number" in _page(client, bare)
+    assert "/give-number" in client.get(f"/inv/admin/units/{bare.id}?tab=edit").get_data(as_text=True)
     login(client, "test:operator")
     page = _page(client, bare)
     assert '/print"' in page
@@ -1303,7 +1301,7 @@ def test_operator_edit_tab_holds_only_print_label(client, inv):
 
 def test_edit_form_says_item(client, unit):
     login(client, "test:invadmin")
-    page = _page(client, unit)
+    page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     assert "<label>Item" in page and "Change item" in page
     assert "Item type" not in page
 
@@ -1348,11 +1346,13 @@ def test_unit_page_query_count_does_not_grow_with_history(client, inv):
     assert measured(big_id) == few
 
 
-def test_refused_note_returns_to_the_notes_tab(client, unit):
+def test_refused_note_returns_to_the_top_where_the_error_shows(client, unit):
     login(client, "test:operator")
     resp = client.post(f"/inv/admin/units/{unit.id}/notes",
                        data={"note_type": "PICKER", "body": ""})
-    assert resp.headers["Location"].endswith("tab=notes")
+    assert resp.headers["Location"].endswith(f"/units/{unit.id}")
+    page = client.get(resp.headers["Location"]).get_data(as_text=True)
+    assert "A note cannot be blank." in page
 
 
 def test_units_table_scrolls_instead_of_breaking_words(client, inv):
@@ -1365,20 +1365,10 @@ def test_units_table_scrolls_instead_of_breaking_words(client, inv):
 
 def test_retire_confirm_listener_runs_in_the_capture_phase(client, unit):
     login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{unit.id}").get_data(as_text=True)
+    page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     script = page[page.index("data-retire-confirm'"):]
     script = script[:script.index("</script>")]
     assert "e.stopPropagation();" in script and script.rstrip().endswith("}, true);")
-
-
-def test_open_flags_callout_opens_about_first(client, unit):
-    raise_flag(ACTOR, "LOOKUP", "DAMAGED", unit=unit)
-    db.session.commit()
-    for who in ("test:operator", "test:invadmin"):
-        login(client, who)
-        page = _page(client, unit)
-        assert f'#flags" data-show-tab="about">1 open flag</a>' in page
-        assert '.tab-btn[data-tab="' in page
 
 
 def test_csv_leaves_last_seen_empty_when_a_unit_was_never_seen(client, inv):
@@ -1448,7 +1438,7 @@ def test_a_rented_asset_on_a_line_keeps_its_item(client, inv):
     login(client, "test:invadmin")
     refusal = "This asset is on a rental, so its item cannot change."
     url = f"/inv/admin/units/{unit_id}"
-    page = client.get(url).get_data(as_text=True)
+    page = client.get(f"{url}?tab=edit").get_data(as_text=True)
     assert refusal in page and f"{url}/item" not in page
     assert "beside the asset's R number" in page
     assert "Model X" in client.get("/inv/admin/units?format=csv").get_data(as_text=True)

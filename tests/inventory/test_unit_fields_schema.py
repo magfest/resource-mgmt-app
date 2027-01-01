@@ -67,19 +67,19 @@ EXPECTED = {
 
 # (kind, field) -> (position, is_active, on_label, label_text)
 LABELS = {
-    ("TV", "MODEL"): (0, 1, 0, None), ("TV", "BRAND"): (1, 1, 0, None),
+    ("TV", "MODEL"): (0, 0, 0, None), ("TV", "BRAND"): (1, 0, 0, None),
     ("TV", "SIZE"): (2, 1, 1, None), ("TV", "RESOLUTION"): (3, 1, 1, None),
     ("TV", "HDMI"): (4, 1, 1, "HDMI"), ("TV", "DISPLAYPORT"): (5, 1, 1, "DP"),
-    ("MONITOR", "MODEL"): (0, 1, 0, None), ("MONITOR", "SIZE"): (1, 1, 1, None),
+    ("MONITOR", "MODEL"): (0, 0, 0, None), ("MONITOR", "SIZE"): (1, 1, 1, None),
     ("MONITOR", "RESOLUTION"): (2, 1, 1, None), ("MONITOR", "HDMI"): (3, 1, 1, "HDMI"),
     ("MONITOR", "DISPLAYPORT"): (4, 1, 1, "DP"),
-    ("PRINTER", "MODEL"): (0, 1, 0, None), ("PRINTER", "PRINT"): (1, 1, 1, None),
+    ("PRINTER", "MODEL"): (0, 0, 0, None), ("PRINTER", "PRINT"): (1, 1, 1, None),
     ("PRINTER", "USB"): (2, 1, 1, "USB"), ("PRINTER", "DUPLEX"): (3, 1, 1, "DUPLEX"),
     ("PRINTER", "TONER"): (4, 1, 0, None), ("PRINTER", "COLOR"): (5, 0, 0, None),
-    ("LABEL_PRINTER", "MODEL"): (0, 1, 0, None), ("LABEL_PRINTER", "MEDIA"): (1, 1, 0, None),
-    ("LAMINATOR", "MODEL"): (0, 1, 0, None),
-    ("PROJECTOR", "MODEL"): (0, 1, 0, None), ("BARCODE_SCANNER", "MODEL"): (0, 1, 0, None),
-    ("CAMERA", "MODEL"): (0, 1, 0, None),
+    ("LABEL_PRINTER", "MODEL"): (0, 0, 0, None), ("LABEL_PRINTER", "MEDIA"): (1, 1, 0, None),
+    ("LAMINATOR", "MODEL"): (0, 0, 0, None),
+    ("PROJECTOR", "MODEL"): (0, 0, 0, None), ("BARCODE_SCANNER", "MODEL"): (0, 0, 0, None),
+    ("CAMERA", "MODEL"): (0, 0, 0, None),
 }
 
 

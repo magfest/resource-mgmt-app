@@ -69,7 +69,44 @@
 .inv-jobs dt { margin-top: 10px; }
 .inv-jobs dd { margin: 0; color: var(--soft); font-size: 14px; }
 
+/* One asset */
+.asset-page { overflow-wrap: anywhere; }
+.asset-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.asset-head h1 { margin: 0; }
+.asset-head .pill { vertical-align: middle; font-weight: 400; white-space: nowrap; }
+.asset-code { font-size: 26px; font-weight: 700; white-space: nowrap; }
+.asset-answers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); margin: 0 0 20px; }
+.asset-answers > div { padding: 13px 16px; border-right: 1px solid var(--line); }
+.asset-answers > div:last-child { border-right: 0; }
+.asset-answers dt { font-size: 14px; color: var(--soft); }
+.asset-answers dd { margin: 0; }
+.asset-answers :is(strong, small), .asset-log small { display: block; }
+.asset-answers small, .asset-log small { color: var(--soft); font-size: 14px; }
+.asset-page .works { color: #1a7f37; }
+.asset-page .broken { color: #b3261e; }
+.asset-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+.asset-actions summary { display: block; width: fit-content; box-sizing: border-box; min-height: 40px; padding: 8px 14px; line-height: 22px; list-style: none; cursor: pointer; border: 1px solid #bbb; border-radius: 6px; }
+.asset-page .callout h2 { margin-top: 0; }
+.asset-page .callout li:last-child { border-bottom: 0; padding-bottom: 0; }
+.asset-actions summary::-webkit-details-marker { display: none; }
+.asset-actions form { margin-top: 8px; }
+.asset-actions form .btn { margin-top: 12px; }
+.asset-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+.asset-facts { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 7px 12px; margin: 0; }
+.asset-facts dt { color: var(--soft); }
+.asset-facts dd { margin: 0; }
+.asset-log { list-style: none; margin: 0 0 12px; padding: 0; }
+.asset-log li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.asset-text { white-space: pre-wrap; }
+.asset-badge { padding: 1px 8px; border-radius: 10px; background: #e8ebee; }
+.asset-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 22rem)); gap: 14px 24px; margin-bottom: 16px; align-items: start; }
+
 @media (max-width: 800px) {
+  .asset-two, .asset-fields { grid-template-columns: minmax(0, 1fr); }
+  .asset-answers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .asset-answers > div:nth-child(2) { border-right: 0; }
+  .asset-answers > div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+  .asset-facts { grid-template-columns: 120px minmax(0, 1fr); }
   .inv table.responsive-cards td > :is(input[type="text"], form:has(input[type="text"])) { flex: 1; min-width: 0; }
   .inv-jobs { grid-template-columns: minmax(0, 1fr); }
   .inv :is(input[type="text"], input[type="search"], input:not([type]), select, textarea) { max-width: none; }

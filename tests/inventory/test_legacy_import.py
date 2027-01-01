@@ -27,29 +27,27 @@ def _csv(header, *rows) -> bytes:
     return (BOM + header + "".join(r + "\n" for r in rows)).encode("utf-8")
 
 
-MODEL = ("MODEL", "Model", INV_FIELD_TEXT, None)
 
 
 @pytest.fixture
 def kinds(inv):
     return {
         "TV": seed_gear_kind("TV", "TV", [
-            MODEL, ("BRAND", "Brand", INV_FIELD_TEXT, None),
-            ("SIZE", "Size", INV_FIELD_NUMBER, "in"),
+                        ("SIZE", "Size", INV_FIELD_NUMBER, "in"),
             ("RESOLUTION", "Resolution", INV_FIELD_CHOICE, ["720p", "1080p", "4k"]),
             ("HDMI", "HDMI", INV_FIELD_BOOL, None)]),
         "MONITOR": seed_gear_kind("MONITOR", "Monitor", [
-            MODEL, ("SIZE", "Size", INV_FIELD_NUMBER, "in"),
+            ("SIZE", "Size", INV_FIELD_NUMBER, "in"),
             ("RESOLUTION", "Resolution", INV_FIELD_CHOICE,
              ["1920x1080", "1920x1200", "2560x1440", "4k"])]),
         "PRINTER": seed_gear_kind("PRINTER", "Printer", [
-            MODEL, ("TONER", "Toner cartridge", INV_FIELD_TEXT, None)]),
+            ("TONER", "Toner cartridge", INV_FIELD_TEXT, None)]),
         "LABEL_PRINTER": seed_gear_kind("LABEL_PRINTER", "Label printer", [
-            MODEL, ("MEDIA", "Tape or media", INV_FIELD_TEXT, None)]),
-        "LAMINATOR": seed_gear_kind("LAMINATOR", "Laminator", [MODEL]),
-        "PROJECTOR": seed_gear_kind("PROJECTOR", "Projector", [MODEL]),
-        "BARCODE_SCANNER": seed_gear_kind("BARCODE_SCANNER", "Barcode scanner", [MODEL]),
-        "CAMERA": seed_gear_kind("CAMERA", "Camera", [MODEL]),
+            ("MEDIA", "Tape or media", INV_FIELD_TEXT, None)]),
+        "LAMINATOR": seed_gear_kind("LAMINATOR", "Laminator", []),
+        "PROJECTOR": seed_gear_kind("PROJECTOR", "Projector", []),
+        "BARCODE_SCANNER": seed_gear_kind("BARCODE_SCANNER", "Barcode scanner", []),
+        "CAMERA": seed_gear_kind("CAMERA", "Camera", []),
     }
 
 
@@ -98,13 +96,13 @@ def test_apply_creates_named_units_with_fields_tag_condition_and_notes(kinds, in
     tag = db.session.query(InvUnitIdentifier).filter_by(unit_id=unit.id).one()
     assert (tag.kind, tag.value) == (INV_IDENT_MAGFEST_TAG, "MT900001")
     values = _values(unit)
-    assert values["BRAND"].text_value == "Roku"
+    assert (unit.manufacturer, unit.model) == ("Roku", None)
     assert values["SIZE"].number_value == Decimal("50")
     assert values["RESOLUTION"].choice.label == "4k"
-    assert "MODEL" not in values
+    assert not {"MODEL", "BRAND"} & set(values)
     assert unit.condition == INV_CONDITION_IN_SERVICE
     assert _note_bodies(unit) == [("IMPORT", "Invented remote note")]
-    assert _values(_unit("MAG-MON-003"))["MODEL"].text_value == "Dell U2713HMT"
+    assert _unit("MAG-MON-003").model == "Dell U2713HMT"
 
 
 def test_row_values_win_over_model_defaults(kinds, inv):
@@ -125,13 +123,13 @@ def test_row_values_win_over_model_defaults(kinds, inv):
     assert _values(_unit("MAG-TV-021"))["SIZE"].number_value == Decimal("70")
 
 
-def test_printer_model_text_goes_to_the_model_field_under_the_chosen_type(kinds, inv):
+def test_printer_model_text_goes_to_the_model_under_the_chosen_type(kinds, inv):
     data = _csv(PRINTER_HEADER,
                 '1,MAG-PNTR-007,,MFC-5890cn,,True,,Returned,"LC61C,LC61M,LC61Y,LC61BK,LC65"')
     apply(data, {"PRINTER|MFC-5890cn": "new:Inkjet Printer"}, inv.category.id, ACTOR)
     unit = _unit("MAG-PNTR-007")
     assert unit.item.item_name == "Inkjet Printer"
-    assert _values(unit)["MODEL"].text_value == "MFC-5890cn"
+    assert unit.model == "MFC-5890cn"
     assert _values(unit)["TONER"].text_value == "LC61C,LC61M,LC61Y,LC61BK,LC65"
 
 
@@ -228,6 +226,14 @@ def test_new_types_are_not_orderable(kinds, inv):
     assert item.unit == "each" and item.gear_kind_id == kinds["LABEL_PRINTER"].id
 
 
+def test_a_model_too_long_for_its_column_is_a_warning(kinds, inv):
+    data = _csv(PRINTER_HEADER, f"1,MAG-PNTR-060,,{'M' * 129},,True,,Returned,")
+    result = apply(data, {f"PRINTER|{'M' * 129}": "new:Printer"}, inv.category.id, ACTOR)
+    assert result.warnings == [
+        "Row 2 (MAG-PNTR-060): Model can be at most 128 characters. Left blank."]
+    assert _unit("MAG-PNTR-060").model is None
+
+
 def test_an_unparseable_size_is_a_warning_and_the_unit_still_imports(kinds, inv):
     data = _csv(TV_HEADER, "1,MAG-TV-050,,Pioneer,big,,1920x1200,,,")
     result = apply(data, {"TV|": "new:TV"}, inv.category.id, ACTOR)
@@ -237,7 +243,7 @@ def test_an_unparseable_size_is_a_warning_and_the_unit_still_imports(kinds, inv)
     ]
     values = _values(_unit("MAG-TV-050"))
     assert "SIZE" not in values and "RESOLUTION" not in values
-    assert values["BRAND"].text_value == "Pioneer"
+    assert _unit("MAG-TV-050").manufacturer == "Pioneer"
 
 
 def test_a_file_with_no_tech_rows_says_so(kinds):
@@ -256,7 +262,7 @@ def test_projector_model_number_column_is_the_model(inv, kinds):
     result = preview(data, {"PROJECTOR|955WH": "new:Projector 955WH"}, None)
     assert result.models[0].key == "PROJECTOR|955WH" and result.models[0].text == "955WH"
     apply(data, {"PROJECTOR|955WH": "new:Projector 955WH"}, inv.category.id, ACTOR)
-    assert _values(_unit("MAG-PROJ-000"))["MODEL"].text_value == "955WH"
+    assert _unit("MAG-PROJ-000").model == "955WH"
 
 
 def test_barcode_scanner_prefix_without_mag_is_recognised(inv, kinds):
