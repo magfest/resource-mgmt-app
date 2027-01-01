@@ -5,6 +5,7 @@ number_value, bool_value or text_value. InvModelDefault has the same columns.
 """
 from __future__ import annotations
 
+import re
 from decimal import Decimal, InvalidOperation
 
 from app import db
@@ -17,7 +18,8 @@ from app.models.constants import (
 _VALUE_COLUMNS = ("choice_id", "number_value", "bool_value", "text_value")
 _TRUE = {"yes", "y", "true", "1"}
 _FALSE = {"no", "n", "false", "0"}
-_MAX_NUMBER = 1000
+# number_value is NUMERIC(8, 2); PostgreSQL refuses a larger number.
+_MAX_NUMBER = 999_999
 _MAX_TEXT = 128
 _NUMBER_SUFFIXES = ('"', "inch", "in")
 _MAX_SHOWN = 3
@@ -30,8 +32,11 @@ def active_fields(gear_kind: InvGearKind | None) -> list[InvField]:
     return [f for f in gear_kind.fields if f.is_active]
 
 
-def parse_value(field: InvField, raw: str | None) -> dict | None:
-    """Turn typed text into the value columns to set; None when blank."""
+def parse_value(field: InvField, raw: str | None, held=None) -> dict | None:
+    """Turn typed text into the value columns to set; None when blank.
+
+    `held` is the value row being replaced. Its option is accepted even when turned off.
+    """
     text = (raw or "").strip()
     if not text:
         return None
@@ -48,7 +53,8 @@ def parse_value(field: InvField, raw: str | None) -> dict | None:
         raise InventoryError(f"{field.name} must be yes or no.")
     if field.field_type == INV_FIELD_CHOICE:
         live = [c for c in field.choices if c.is_active]
-        for choice in live:
+        kept = [held.choice] if held is not None and held.choice is not None else []
+        for choice in kept + live:
             if choice.label.casefold() == text.casefold():
                 return {"choice_id": choice.id}
         options = ", ".join(c.label for c in live)
@@ -60,10 +66,13 @@ def parse_value(field: InvField, raw: str | None) -> dict | None:
 
 def _parse_number(field: InvField, text: str) -> Decimal:
     cleaned = text.casefold()
-    for suffix in _NUMBER_SUFFIXES:
+    own = (field.unit_label.casefold(),) if field.unit_label else ()
+    for suffix in own + _NUMBER_SUFFIXES:
         if cleaned.endswith(suffix):
             cleaned = cleaned[: -len(suffix)].strip()
             break
+    if re.fullmatch(r"[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?", cleaned):
+        cleaned = cleaned.replace(",", "")
     try:
         number = Decimal(cleaned)
     except InvalidOperation:
@@ -71,7 +80,7 @@ def _parse_number(field: InvField, text: str) -> Decimal:
     if not number.is_finite():
         raise InventoryError(f"{field.name} must be a number.")
     if number <= 0 or number > _MAX_NUMBER:
-        raise InventoryError(f"{field.name} must be greater than 0 and at most {_MAX_NUMBER}.")
+        raise InventoryError(f"{field.name} must be greater than 0 and at most {_MAX_NUMBER:,}.")
     return number.quantize(Decimal("0.01"))
 
 
@@ -90,9 +99,9 @@ def _write(row, columns: dict | None) -> bool:
 
 def _set(owner, owner_column: str, model, field: InvField, raw: str | None) -> bool:
     """Create, update or delete the owner's row for a field; True when it changed."""
-    columns = parse_value(field, raw)
     row = (db.session.query(model)
            .filter_by(field_id=field.id, **{owner_column: owner.id}).first())
+    columns = parse_value(field, raw, held=row)
     if columns is None:
         if row is None:
             return False
@@ -127,13 +136,22 @@ def apply_model_defaults(unit: InvUnit) -> None:
             .filter_by(unit_id=unit.id)}
     defaults = db.session.query(InvModelDefault).filter_by(item_id=unit.item_id).all()
     for default in defaults:
-        if default.field_id in have or not default.field.is_active:
+        off = not default.field.is_active or (default.choice and not default.choice.is_active)
+        if default.field_id in have or off:
             continue
         db.session.add(InvUnitValue(
             unit_id=unit.id, field_id=default.field_id,
             **{name: getattr(default, name) for name in _VALUE_COLUMNS}))
     db.session.flush()
     db.session.expire(unit, ["values"])
+
+
+def offered_choices(field: InvField, current: str) -> list[tuple[str, str]]:
+    """(label, shown text) of each option to offer, plus the current one when it is turned off."""
+    offered = [(c.label, c.label) for c in field.choices if c.is_active]
+    if current and current not in {label for label, _ in offered}:
+        offered.append((current, f"{current} (turned off)"))
+    return offered
 
 
 def _number_text(number: Decimal) -> str:

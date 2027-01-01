@@ -154,6 +154,8 @@ class Choices:
         has_assets = db.session.query(InvUnit.item_id)
         owning = db.session.query(InvUnit.owner_department_id).filter(
             InvUnit.owner_department_id.isnot(None))
+        typed = db.session.query(SupplyItem.gear_kind_id).filter(
+            SupplyItem.gear_kind_id.isnot(None))
         places = (db.session.query(InvContainer).filter(InvContainer.is_active.is_(True))
                   .options(selectinload(InvContainer.kind)).all())
         return cls(
@@ -164,7 +166,9 @@ class Choices:
             owners=db.session.query(Department)
             .filter(or_(Department.is_active.is_(True), Department.id.in_(owning)),
                     Department.name != OWNER_DEFAULT).order_by(Department.name).all(),
-            kinds=db.session.query(InvGearKind).order_by(InvGearKind.name).all())
+            kinds=db.session.query(InvGearKind)
+            .filter(or_(InvGearKind.is_active.is_(True), InvGearKind.id.in_(typed)))
+            .order_by(InvGearKind.name).all())
 
 
 class Filters:

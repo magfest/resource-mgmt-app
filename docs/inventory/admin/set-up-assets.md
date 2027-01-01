@@ -1,4 +1,4 @@
-# Find assets and set their owner
+# Set up, find and own assets
 
 An asset is one thing FestOps tracks by itself, such as one TV or one printer. The **Assets** page lists them all.
 
@@ -10,6 +10,17 @@ An asset is one thing FestOps tracks by itself, such as one TV or one printer. T
 4. Select a filter under the boxes to remove it.
 
 The line above the list says how many assets are not shown, and why. Retired assets appear only when **Status** is **Retired**.
+
+## Choose what to record about a kind of asset
+
+Every asset has a model, manufacturer, purchase date and purchase cost. An asset type adds details of its own, such as the screen size of a laptop. Only inventory admins can do this.
+
+1. Open **Inventory**, then **Set up**, then **Asset types**.
+2. Type a name, such as Laptop, and press **Add asset type**.
+3. Under **Add a detail**, name the detail, pick what goes in it, and press **Add detail**. Text, number or dropdown cannot be changed later.
+4. Open **Items**, pick the item, open its **Inventory** tab, and set its **Asset type**.
+
+Nothing is deleted. Turn a detail off to stop asking for it; an asset that already has one still shows it.
 
 ## Set one owner for many assets
 

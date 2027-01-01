@@ -81,6 +81,8 @@ AREAS = (
     Area("Set up", (
         Page("inventory.items", "Items", "What you track, and how each thing is counted",
              ITEMS, SET_UP, covers=("inventory.item_page",)),
+        Page("inventory.asset_types", "Asset types", "The details each kind of asset asks for",
+             ADMIN, SET_UP, covers=("inventory.asset_type",)),
         Page("inventory.checklists", "Checklists", "The questions asked when an asset is checked",
              ADMIN, SET_UP, under="inventory.items"),
         Page("inventory.labels", "Labels", "Print new labels or replace worn ones",

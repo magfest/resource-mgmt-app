@@ -84,7 +84,7 @@ def test_size_accepts_inch_marks_and_refuses_words(inv):
     assert parse_value(size, '45"') == {"number_value": 45}
     assert parse_value(size, "27 in") == {"number_value": 27}
     assert parse_value(size, "") is None
-    for bad in ("big", "0", "1001"):
+    for bad in ("big", "0", "1000000"):
         with pytest.raises(InventoryError) as error:
             parse_value(size, bad)
         assert "Size" in str(error.value)

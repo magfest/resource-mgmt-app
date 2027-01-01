@@ -24,7 +24,9 @@ from app.inventory.printing import (
     REPRINT_CURRENT_DETAILS, REPRINT_MODES, REPRINT_TODAY, REPRINT_ORIGINAL_DATE,
     local_day, local_when, picked_printer, printer_choices, reprint, reprint_options, unit_job_type,
 )
-from app.inventory.unit_fields import details_line, parse_value, set_unit_value, unit_field_rows
+from app.inventory.unit_fields import (
+    details_line, offered_choices, parse_value, set_unit_value, unit_field_rows,
+)
 from app.inventory.last_check import last_seen_dates
 from app.inventory.unit_station import give_unit_number, number_refusal
 from app.models import InvFlag, InvUnit, InvUnitIdentifier, SupplyItem
@@ -155,7 +157,7 @@ def _field_inputs(unit: InvUnit) -> list[dict]:
             value = text[: -len(field.unit_label) - 1]
         inputs.append({
             "field": field, "value": value, "text": text,
-            "choices": ([c.label for c in field.choices if c.is_active]
+            "choices": (offered_choices(field, text)
                         if field.field_type == INV_FIELD_CHOICE else []),
             "is_choice": field.field_type == INV_FIELD_CHOICE,
             "is_bool": field.field_type == INV_FIELD_BOOL, "is_number": number})
@@ -288,10 +290,11 @@ def unit_set_details(unit_id: int):
             if f"field_{field.id}" in request.form}
 
     def change():
+        held = {value.field_id: value for value in unit.values}
         # Parse every field before writing any, so one bad value saves nothing.
         for field, _ in rows:
             if field.id in raws:
-                parse_value(field, raws[field.id])
+                parse_value(field, raws[field.id], held=held.get(field.id))
         set_details(unit, request.form, with_cost=True)
         set_unit_name(unit, request.form.get("name"))
         for field, _ in rows:

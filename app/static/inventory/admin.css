@@ -38,6 +38,8 @@
 .inv label:has(> :is(input:not([type="checkbox"], [type="radio"]), select, textarea)) {
   display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 14px; font-weight: 600;
 }
+/* The rule above sets display, which would show a hidden label. */
+.inv [hidden] { display: none !important; }
 .inv label > :is(input, select, textarea) { font-size: 16px; font-weight: 400; }
 /* A hint under a box is not part of its bold label. */
 .inv label > .muted { font-weight: 400; }
@@ -87,6 +89,23 @@
 .asset-list small { display: block; color: var(--soft); font-size: 14px; }
 .asset-list .asset-name { font-weight: 600; }
 
+/* Asset types */
+.type-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.inv .type-add > button { margin-top: 0; }
+.type-fields { list-style: none; margin: 0 0 16px; padding: 0; max-width: 820px; }
+.type-field { padding: 12px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 16px; }
+.type-field small { display: block; color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+.type-field .inv-more { margin: 6px 0 0; }
+.type-field .inv-more > form, .type-field h3 { margin-top: 12px; }
+.type-head, .type-option { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 16px; }
+.type-head > div { flex: 1; min-width: 0; }
+.type-option form:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.type-option input[type="text"] { width: 14rem; }
+.type-move { display: flex; gap: 6px; }
+.inv .type-move .btn:disabled { opacity: .4; cursor: default; }
+.inv .type-on { display: flex; align-items: center; margin-top: 12px; }
+.inv .type-option .type-on { margin: 0; }
+
 /* One asset */
 .asset-page { overflow-wrap: anywhere; }
 .asset-head { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
@@ -120,6 +139,8 @@
 .asset-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 22rem)); gap: 14px 24px; margin-bottom: 16px; align-items: start; }
 
 @media (max-width: 800px) {
+  .type-option form:first-child { width: 100%; }
+  .type-option input[type="text"] { flex: 1 1 100%; }
   .inv-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inv-filters .wide { grid-column: 1 / -1; }
   .asset-list.responsive-cards td > div { text-align: right; min-width: 0; }

@@ -116,7 +116,8 @@ def set_gear_kind(item_id: int):
         return redirect(url_for("inventory.item_page", item_id=item.id, tab="inventory"))
     raw = request.form.get("gear_kind_id", type=int)
     kind = db.session.get(InvGearKind, raw) if raw else None
-    if raw and kind is None:
+    offered = kind is not None and (kind.is_active or kind.id == item.gear_kind_id)
+    if raw and not offered:
         flash("Pick an asset type from the list.", "error")
         return redirect(url_for("inventory.item_page", item_id=item.id, tab="inventory"))
     item.gear_kind_id = kind.id if kind else None

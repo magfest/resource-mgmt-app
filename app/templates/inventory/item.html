@@ -107,10 +107,11 @@
     <label>Asset type
       <select name="gear_kind_id">
         <option value=""></option>
-        {% for k in gear_kinds %}<option value="{{ k.id }}" {% if item.gear_kind_id == k.id %}selected{% endif %}>{{ k.name }}</option>{% endfor %}
+        {% for k in gear_kinds %}<option value="{{ k.id }}"{% if item.gear_kind_id == k.id %} selected{% endif %}>{{ k.name }}{% if not k.is_active %} (turned off){% endif %}</option>{% endfor %}
       </select>
     </label>
     <button type="submit" class="btn btn-small">Save asset type</button>
+    <div class="muted">Not in the list? Add one on <a href="{{ url_for('inventory.asset_types') }}">Asset types</a>.{% if item.gear_kind %} Change what it asks for on <a href="{{ url_for('inventory.asset_type', kind_id=item.gear_kind_id) }}">{{ item.gear_kind.name }}</a>.{% endif %}</div>
   </form>
   {% else %}
   <table class="pair">
@@ -128,7 +129,7 @@
     <label>{{ field.name }}{% if field.field_type == 'NUMBER' and field.unit_label %} ({{ field.unit_label }}){% endif %}
       {% if field.field_type == 'CHOICE' %}
       <select name="field_{{ field.id }}"><option value=""></option>
-        {% for label in choices %}<option value="{{ label }}" {% if text == label %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        {% for label, shown in choices %}<option value="{{ label }}"{% if text == label %} selected{% endif %}>{{ shown }}</option>{% endfor %}
       </select>
       {% elif field.field_type == 'BOOL' %}
       <select name="field_{{ field.id }}"><option value=""></option>

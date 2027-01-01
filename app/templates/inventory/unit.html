@@ -54,7 +54,7 @@
     {% if f.is_choice %}
     <select name="field_{{ f.field.id }}">
       <option value=""></option>
-      {% for label in f.choices %}<option value="{{ label }}" {% if f.value == label %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      {% for label, shown in f.choices %}<option value="{{ label }}"{% if f.value == label %} selected{% endif %}>{{ shown }}</option>{% endfor %}
     </select>
     {% elif f.is_bool %}
     <select name="field_{{ f.field.id }}">

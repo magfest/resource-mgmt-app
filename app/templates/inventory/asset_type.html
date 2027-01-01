@@ -1,0 +1,107 @@
+{% extends "inventory/_page.html" %}
+{% block title %}{{ kind.name }} - Asset types - Inventory{% endblock %}
+{% macro token() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro mover(action, name, first, last) %}
+<form method="post" action="{{ action }}" class="type-move">{{ token() }}
+  <button type="submit" class="btn" name="step" value="up" aria-label="Move {{ name }} up"{% if first %} disabled{% endif %}>Up</button>
+  <button type="submit" class="btn" name="step" value="down" aria-label="Move {{ name }} down"{% if last %} disabled{% endif %}>Down</button>
+</form>
+{% endmacro %}
+{% macro field_card(f, first, last) %}
+{% set live = options[f.id]|selectattr('is_active')|list %}
+{% set n = used.get(f.id, 0) %}
+<li id="field-{{ f.id }}" class="type-field">
+  <div class="type-head">
+    <div><strong>{{ f.name }}</strong>
+      <small>{{ words[f.field_type] }}{% if f.unit_label %} ({{ f.unit_label }}){% endif %}{% if f.field_type == 'CHOICE' %}: {{ live|map(attribute='label')|join(', ') or 'no options yet' }}{% endif %}</small>
+      <small>{{ n }} asset{{ ' has' if n == 1 else 's have' }} this filled in</small></div>
+    {% if f.is_active %}{{ mover(url_for('inventory.move_asset_field', field_id=f.id), f.name, first, last) }}{% endif %}
+  </div>
+  <details class="inv-more"{% if editing == f.id %} open{% endif %}>
+    <summary>Edit {{ f.name }}</summary>
+    <form method="post" action="{{ url_for('inventory.update_asset_field', field_id=f.id) }}">{{ token() }}
+      <div class="asset-fields">
+        <label>Name <input type="text" name="name" value="{{ f.name }}" required maxlength="{{ name_max }}"></label>
+        {% if f.field_type == 'NUMBER' %}<label>Measured in <input type="text" name="unit_label" value="{{ f.unit_label or '' }}" maxlength="{{ measure_max }}" placeholder="Such as in, W or lb">
+          {% if n %}<span class="muted">Numbers already saved are not converted</span>{% endif %}</label>{% endif %}
+      </div>
+      <label class="type-on"><input type="checkbox" name="is_active" value="1"{% if f.is_active %} checked{% endif %}> Ask for this on new assets</label>
+      <p class="muted">Turned off, it stays on the assets that have it and is asked for nowhere else.</p>
+      <button type="submit" class="btn btn-primary">Save detail</button>
+    </form>
+    {% if f.field_type == 'CHOICE' %}
+    <h3>Options</h3>
+    <p class="muted">Renaming an option renames it on every asset that has it.</p>
+    <ul class="asset-log">
+      {% for c in options[f.id] %}
+      <li class="type-option">
+        <form method="post" action="{{ url_for('inventory.update_asset_option', option_id=c.id) }}">{{ token() }}
+          <input type="text" name="label" value="{{ c.label }}" aria-label="Name of option {{ c.label }}" required maxlength="{{ option_max }}">
+          <label class="type-on"><input type="checkbox" name="is_active" value="1"{% if c.is_active %} checked{% endif %}> Offered</label>
+          <button type="submit" class="btn">Save</button>
+        </form>
+        {% if c.is_active %}{{ mover(url_for('inventory.move_asset_option', option_id=c.id), c.label, loop.first, loop.index == live|length) }}{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="{{ url_for('inventory.create_asset_option', field_id=f.id) }}" class="type-add">{{ token() }}
+      <label>New option <input type="text" name="label" required maxlength="{{ option_max }}"></label>
+      <button type="submit" class="btn">Add option</button>
+    </form>
+    {% endif %}
+  </details>
+</li>
+{% endmacro %}
+{% block inventory %}
+<p><a href="{{ url_for('inventory.asset_types') }}">Back to Asset types</a></p>
+<h1>{{ kind.name }}{% if not kind.is_active %} <span class="pill pill-draft">Turned off</span>{% endif %}</h1>
+<p>{% if items %}Used by {% for i in items %}<a href="{{ url_for('inventory.item_page', item_id=i.id, tab='inventory') }}">{{ i.item_name }}</a>{{ ', ' if not loop.last }}{% endfor %}.
+  {% else %}No item uses this yet. Set it on <a href="{{ url_for('inventory.items') }}">an item's page</a>, under Inventory.{% endif %}</p>
+
+<h2>Details it asks for</h2>
+<div class="inv-showing"><p>Not listed: model, manufacturer, purchase date, purchase cost, owner, tags and numbers. Every asset has those already.</p></div>
+<ul class="type-fields">
+  {% for f in on %}{{ field_card(f, loop.first, loop.last) }}{% else %}<li class="muted">None yet. Add the first one below.</li>{% endfor %}
+</ul>
+
+<h2 id="add">Add a detail</h2>
+<form method="post" action="{{ url_for('inventory.create_asset_field', kind_id=kind.id) }}" class="card" id="add-field">{{ token() }}
+  <div class="asset-fields">
+    <label>Name <input type="text" name="name" required maxlength="{{ name_max }}" placeholder="Such as Screen size"></label>
+    <label>What goes in it
+      <select name="field_type" id="field-type">{% for t in new_types %}<option value="{{ t }}">{{ words[t] }}</option>{% endfor %}</select>
+      <span class="muted">This cannot change later</span></label>
+    <label data-for="NUMBER">Measured in <input type="text" name="unit_label" maxlength="{{ measure_max }}" placeholder="Such as in, W or lb">
+      <span class="muted">Numbers only. Leave blank for a plain count</span></label>
+    <label data-for="CHOICE">Options <textarea name="options" rows="4" placeholder="One on each line"></textarea>
+      <span class="muted">Dropdowns only. For a yes or no question, use Yes and No</span></label>
+  </div>
+  <button type="submit" class="btn btn-primary">Add detail</button>
+</form>
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var pick = document.getElementById('field-type');
+    function show() {
+      document.querySelectorAll('#add-field [data-for]').forEach(function (label) {
+        label.hidden = label.dataset.for !== pick.value;
+      });
+    }
+    pick.addEventListener('change', show);
+    show();
+  })();
+</script>
+
+{% if off %}
+<h2>Turned off</h2>
+<p class="muted">Not asked for on new assets. An asset that already has one still shows it.</p>
+<ul class="type-fields">{% for f in off %}{{ field_card(f, true, true) }}{% endfor %}</ul>
+{% endif %}
+
+<h2>Name and use</h2>
+<form method="post" action="{{ url_for('inventory.update_asset_type', kind_id=kind.id) }}" class="card">{{ token() }}
+  <label>Name <input type="text" name="name" value="{{ kind.name }}" required maxlength="{{ name_max }}"></label>
+  <label class="type-on"><input type="checkbox" name="is_active" value="1"{% if kind.is_active %} checked{% endif %}> Offer this type on items</label>
+  <p class="muted">Turned off, it stays on the items that use it and no other item can pick it.</p>
+  <button type="submit" class="btn">Save asset type</button>
+</form>
+{% endblock %}

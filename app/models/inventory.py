@@ -1001,7 +1001,7 @@ class InvGearKind(db.Model):
                           server_default=db.true())
 
     fields = db.relationship("InvField", backref="gear_kind",
-                             order_by="InvField.position")
+                             order_by="(InvField.position, InvField.id)")
 
 
 class InvField(db.Model):
@@ -1026,7 +1026,7 @@ class InvField(db.Model):
     label_text = db.Column(db.String(16), nullable=True)
 
     choices = db.relationship("InvFieldChoice", backref="field",
-                              order_by="InvFieldChoice.position")
+                              order_by="(InvFieldChoice.position, InvFieldChoice.id)")
 
     __table_args__ = (
         db.UniqueConstraint("gear_kind_id", "code", name="uq_inv_fields_kind_code"),
