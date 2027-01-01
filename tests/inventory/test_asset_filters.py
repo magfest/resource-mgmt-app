@@ -300,3 +300,28 @@ def test_set_owner_needs_an_admin(client, stock):
     login(client, "test:invadmin")
     assert 'name="new_owner"' in _get(client, item=stock.tv.id)
     assert 'name="new_owner"' not in _get(client)
+
+
+def test_a_retired_asset_is_found_by_its_old_numbers(client, inv):
+    from app.inventory.ledger import add_unit, retire_identifier, set_condition
+    login(client, "test:operator")
+    gone = add_unit(inv.laptop, None, Actor(user_id="test:invadmin"),
+                    [("MAGFEST_TAG", "FEST00001"), ("SERIAL", "S000001")], name="Gone 1")
+    kept = add_unit(inv.laptop, None, Actor(user_id="test:invadmin"),
+                    [("SERIAL", "S000002")], name="Kept 1")
+    set_condition(gone, "RETIRED")
+    retire_identifier(kept.identifiers[0])
+    db.session.commit()
+    for number in ("FEST00001", "S000001"):
+        assert "1 retired asset" in _text(_get(client, q=number))
+        assert _names(client, q=number, show="retired") == ["Gone 1"]
+    assert _names(client, q="S000002") == []
+
+
+def test_csv_says_when_a_rental_has_no_vendor(client, inv):
+    login(client, "test:operator")
+    db.session.add(InvUnit(item_id=inv.laptop.id, name="Rented 1", name_key="rented 1",
+                           ownership="RENTED"))
+    db.session.commit()
+    page = client.get("/inv/admin/units?format=csv").get_data(as_text=True)
+    assert "Rented, vendor not recorded" in page and "None" not in page

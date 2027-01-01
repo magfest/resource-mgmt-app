@@ -16,7 +16,7 @@ def _count(n: int, one: str, many: str) -> str:
 
 
 def _joined(words: list[str]) -> str:
-    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
 
 
 def _attention(totals: dict, flags: int, queue: dict, since: str, since_word: str) -> tuple:

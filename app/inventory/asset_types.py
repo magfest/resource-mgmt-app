@@ -25,11 +25,11 @@ OPTION_MAX = InvFieldChoice.label.type.length
 MEASURE_MAX = InvField.unit_label.type.length
 _CODE_MAX = InvField.code.type.length
 
-_BUILT_IN = {"model", "manufacturer", "brand"}
+_BUILT_IN = {"MODEL", "MANUFACTURER", "BRAND"}
 # History and the asset page already use these names for something else.
-_USED_BY_RMS = {"owner", "purchase date", "purchase cost", "name", "condition", "item",
-                "codes", "notes", "old notes", "asset type", "asset tag", "vendor tag",
-                "label", "serial number", "mac address"}
+_USED_BY_RMS = {"OWNER", "PURCHASE_DATE", "PURCHASE_COST", "NAME", "CONDITION", "ITEM",
+                "CODES", "NOTES", "OLD_NOTES", "ASSET_TYPE", "ASSET_TAG", "VENDOR_TAG",
+                "LABEL", "SERIAL_NUMBER", "MAC_ADDRESS"}
 
 
 def listed_fields(kind: InvGearKind) -> list[InvField]:
@@ -69,8 +69,13 @@ def _refuse_clash(name: str, rows) -> None:
         raise InventoryError(refusal)
 
 
+def _plain(name: str) -> str:
+    """The name in the form of a code, so "Model #" is seen to be Model."""
+    return re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")
+
+
 def _free_code(name: str, taken: set[str]) -> str:
-    base = re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")[:_CODE_MAX]
+    base = _plain(name)[:_CODE_MAX]
     if not base:
         raise InventoryError("A name needs at least one letter or number.")
     code, number = base, 2
@@ -112,10 +117,9 @@ def _field_name(kind: InvGearKind, raw: str | None, but: InvField | None = None)
     """A usable field name. Only fields in use clash, so a turned-off name can be made again."""
     name = _clean(raw, NAME_MAX, "A detail")
     _free_code(name, set())
-    key = name.casefold()
-    if key in _BUILT_IN:
+    if _plain(name) in _BUILT_IN:
         raise InventoryError("Every asset already has a Model and a Manufacturer.")
-    if key in _USED_BY_RMS:
+    if _plain(name) in _USED_BY_RMS:
         raise InventoryError(f"RMS already uses the name {name}. Pick another name.")
     _refuse_clash(name, [(f.name, True) for f in kind.fields if f.is_active and f is not but])
     return name

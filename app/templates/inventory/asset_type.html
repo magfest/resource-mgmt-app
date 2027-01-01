@@ -67,13 +67,13 @@
 <h2 id="add">Add a detail</h2>
 <form method="post" action="{{ url_for('inventory.create_asset_field', kind_id=kind.id) }}" class="card" id="add-field">{{ token() }}
   <div class="asset-fields">
-    <label>Name <input type="text" name="name" required maxlength="{{ name_max }}" placeholder="Such as Screen size"></label>
+    <label>Name <input type="text" name="name" value="{{ typed.get('name', '') }}" required maxlength="{{ name_max }}" placeholder="Such as Screen size"></label>
     <label>What goes in it
-      <select name="field_type" id="field-type">{% for t in new_types %}<option value="{{ t }}">{{ words[t] }}</option>{% endfor %}</select>
+      <select name="field_type" id="field-type">{% for t in new_types %}<option value="{{ t }}"{% if typed.get('field_type') == t %} selected{% endif %}>{{ words[t] }}</option>{% endfor %}</select>
       <span class="muted">This cannot change later</span></label>
-    <label data-for="NUMBER">Measured in <input type="text" name="unit_label" maxlength="{{ measure_max }}" placeholder="Such as in, W or lb">
+    <label data-for="NUMBER">Measured in <input type="text" name="unit_label" value="{{ typed.get('unit_label', '') }}" maxlength="{{ measure_max }}" placeholder="Such as in, W or lb">
       <span class="muted">Numbers only. Leave blank for a plain count</span></label>
-    <label data-for="CHOICE">Options <textarea name="options" rows="4" placeholder="One on each line"></textarea>
+    <label data-for="CHOICE">Options <textarea name="options" rows="4" placeholder="One on each line">{{ typed.get('options', '') }}</textarea>
       <span class="muted">Dropdowns only. For a yes or no question, use Yes and No</span></label>
   </div>
   <button type="submit" class="btn btn-primary">Add detail</button>

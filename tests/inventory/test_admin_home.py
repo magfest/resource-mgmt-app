@@ -88,7 +88,7 @@ def test_home_links_to_the_list_with_the_date(client, week, inv):
     for show in ("checked", "not_checked", "broken", "no_number"):
         assert f'href="/inv/admin/units?show={show}&amp;since={day.isoformat()}"' in page
     assert "1 asset is broken" in page and "1 asset has no number" in page
-    assert "No found assets to look at, open flags and labels waiting." in page
+    assert "No found assets to look at, open flags or labels waiting." in page
     assert "print station is offline" not in page
 
 
@@ -169,7 +169,7 @@ def test_home_says_so_when_all_is_well(client, inv):
     page = client.get("/inv/").data.decode()
     assert "Nothing needs attention" in page
     assert ("No broken assets, unchecked assets, assets without a number, found assets to look at, "
-            "open flags and labels waiting.") in page
+            "open flags or labels waiting.") in page
 
 
 def test_operator_home_links_the_planning_pages(client, week):

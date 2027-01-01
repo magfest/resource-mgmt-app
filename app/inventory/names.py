@@ -1,8 +1,10 @@
 """Unit names. A name is unique among live units, compared by name_key."""
 from __future__ import annotations
 
+from sqlalchemy.exc import IntegrityError
+
 from app import db
-from app.inventory.ledger import InventoryError
+from app.inventory.ledger import InventoryError, savepoint
 from app.models import InvUnit
 from app.models.constants import INV_CONDITION_RETIRED
 
@@ -18,11 +20,20 @@ def name_key(raw: str | None) -> str | None:
     return collapsed.casefold() or None
 
 
+def _holder(unit: InvUnit, key: str) -> InvUnit | None:
+    """Another live asset that already has this name."""
+    query = db.session.query(InvUnit).filter(InvUnit.name_key == key,
+                                             InvUnit.condition != INV_CONDITION_RETIRED)
+    if unit.id is not None:
+        query = query.filter(InvUnit.id != unit.id)
+    return query.first()
+
+
 def set_unit_name(unit: InvUnit, raw: str | None) -> bool:
     """Set or clear a unit's name; return True when it changed.
 
-    The partial unique index on name_key backstops a race; the query here
-    gives the volunteer the message first.
+    The partial unique index on name_key decides a race, and the loser gets the same
+    message as a plain repeat.
     """
     name = " ".join((raw or "").split()) or None
     if name is not None and len(name) > MAX_NAME_LENGTH:
@@ -31,16 +42,17 @@ def set_unit_name(unit: InvUnit, raw: str | None) -> bool:
     if name == unit.name:
         return False
     if key is not None:
-        query = (db.session.query(InvUnit)
-                 .filter(InvUnit.name_key == key,
-                         InvUnit.condition != INV_CONDITION_RETIRED))
-        if unit.id is not None:
-            query = query.filter(InvUnit.id != unit.id)
-        holder = query.first()
+        holder = _holder(unit, key)
         if holder is not None:
             raise InventoryError(f"{holder.name} is already the name of another asset.")
-    unit.name = name
-    unit.name_key = key
+    db.session.flush()
+    try:
+        with savepoint():
+            unit.name = name
+            unit.name_key = key
+            db.session.flush()
+    except IntegrityError as error:
+        raise InventoryError(f"{name} is already the name of another asset.") from error
     return True
 
 

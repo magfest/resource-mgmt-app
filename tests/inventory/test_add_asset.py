@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from app import db
+from app.inventory.asset_types import add_field, save_choice
 from app.inventory.unit_fields import set_model_default, unit_field_rows
 from app.models import Department, InvContainer, InvLabelCode, InvPrintJob, InvUnit
 from tests.inventory.helpers import login, route_printer, seed_gear_kind
@@ -270,3 +271,23 @@ def test_someone_who_cannot_add_sees_no_link(client, inv, supply_admin):
     login(client, "test:supplyadmin")
     page = client.get(f"/inv/admin/items/{inv.laptop.id}?tab=assets")
     assert page.status_code == 200 and URL not in _page(page)
+
+
+def test_a_turned_off_default_starts_blank(admin, inv):
+    kind = seed_gear_kind("TV", "TV", [("SIZE", "Size", "NUMBER", "in")])
+    color = add_field(kind, "Color", "CHOICE", None, ["Red", "Blue"])
+    inv.laptop.gear_kind_id = kind.id
+    set_model_default(inv.laptop, color, "Red")
+    save_choice(color.choices[0], "Red", False)
+    db.session.commit()
+    page = _page(admin.get(f"{URL}?item_id={inv.laptop.id}"))
+    assert f'name="field_{color.id}"' in page and "turned off)" not in page
+
+
+def test_two_people_saving_one_name_get_a_message(admin, inv, monkeypatch):
+    from app.inventory import names
+    _post(admin, inv.laptop, name="Lobby 1")
+    monkeypatch.setattr(names, "_holder", lambda unit, key: None)
+    page = _page(_post(admin, inv.laptop, token="bbbb2222", name="lobby 1"))
+    assert "lobby 1 is already the name of another asset." in page
+    assert db.session.query(InvUnit).count() == 1

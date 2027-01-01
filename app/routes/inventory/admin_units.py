@@ -29,7 +29,7 @@ from app.inventory.unit_fields import (
 )
 from app.inventory.last_check import last_seen_dates
 from app.inventory.unit_station import give_unit_number, number_refusal
-from app.models import InvFlag, InvUnit, InvUnitIdentifier, SupplyItem
+from app.models import InvField, InvFlag, InvUnit, InvUnitIdentifier, SupplyItem
 from app.inventory.history import CONDITION_WORDS, COST_KEY
 from app.inventory.people import actor_name, names_for
 from app.inventory.history import unit_history
@@ -175,7 +175,7 @@ def _active_codes(unit: InvUnit) -> list[str]:
 
 
 def _snapshot(unit: InvUnit) -> dict:
-    """What the Changes table compares. Field values are keyed by the field's name."""
+    """What the Changes table compares. Fields are keyed by id; two may share a name."""
     snap = {"codes": _active_codes(unit), "condition": unit.condition,
             "item": unit.item.item_name, "name": unit.name or "",
             "owner": owner_name(unit) or "", "Model": unit.model or "",
@@ -183,8 +183,25 @@ def _snapshot(unit: InvUnit) -> dict:
             "Purchase date": show_purchase_date(unit.purchase_date),
             COST_KEY: show_cost(unit.purchase_cost_cents)}
     for field, text in unit_field_rows(unit):
-        snap[field.name] = text
+        snap[field.id] = text
     return snap
+
+
+def _changes(before: dict, after: dict) -> dict:
+    """What differs, under the names History shows. Details in use are named first."""
+    fields = {key: db.session.get(InvField, key)
+              for key in {**before, **after} if isinstance(key, int)}
+    changes = {}
+    for key in sorted({**before, **after},
+                      key=lambda key: key in fields and not fields[key].is_active):
+        old, new = before.get(key, ""), after.get(key, "")
+        if old == new:
+            continue
+        word = fields[key].name if key in fields else key
+        while word in changes:
+            word += " (earlier)"
+        changes[word] = {"old": old, "new": new}
+    return changes
 
 
 def _audited(action, unit: InvUnit, audit_action: str):
@@ -193,9 +210,7 @@ def _audited(action, unit: InvUnit, audit_action: str):
         before = _snapshot(unit)
         action()
         db.session.expire(unit, ["item"])
-        after = _snapshot(unit)
-        changes = {key: {"old": before.get(key, ""), "new": after.get(key, "")}
-                   for key in {**before, **after} if before.get(key, "") != after.get(key, "")}
+        changes = _changes(before, _snapshot(unit))
         if changes:
             record_unit_change(unit.id, audit_action, changes, admin_actor().user_id)
     return run

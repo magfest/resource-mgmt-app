@@ -44,6 +44,8 @@
 /* A hint under a box is not part of its bold label. */
 .inv label > .muted { font-weight: 400; }
 .inv form > label:not(:has(> input[type="checkbox"])) + :is(label, button, p) { margin-top: 12px; }
+.inv form > .muted + button { margin-top: 12px; }
+.inv form > button + .muted { margin-top: 8px; }
 .inv form .row { justify-content: flex-start; align-items: flex-end; gap: 12px 16px; margin: 0 0 14px; }
 .inv form .row > label { min-width: 0; max-width: 100%; }
 .inv form .row > label:has(> input[type="checkbox"]) { min-height: 40px; display: flex; align-items: center; }

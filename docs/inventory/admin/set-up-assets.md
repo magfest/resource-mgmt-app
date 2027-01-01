@@ -25,7 +25,7 @@ A tag or serial number that is already in use is refused, with a link to the ass
 
 ## Choose what to record about a kind of asset
 
-Every asset has a model, manufacturer, purchase date and purchase cost. An asset type adds details of its own, such as the screen size of a laptop. Only inventory admins can do this.
+Every asset has a model, manufacturer and purchase date. An asset type adds details of its own, such as the screen size of a laptop. Only inventory admins can do this.
 
 1. Open **Inventory**, then **Set up**, then **Asset types**.
 2. Type a name, such as Laptop, and press **Add asset type**.

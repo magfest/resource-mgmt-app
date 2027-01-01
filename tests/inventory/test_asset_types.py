@@ -300,3 +300,38 @@ def test_two_admins_adding_the_same_name_get_a_message(admin, inv, monkeypatch):
 def test_an_item_with_no_type_points_to_the_types_page(admin, inv):
     page = admin.get(f"/inv/admin/items/{inv.laptop.id}?tab=inventory").get_data(as_text=True)
     assert f'href="{TYPES}"' in page
+
+
+@pytest.mark.parametrize("name", ["Model #", "Brand?", "manufacturer:"])
+def test_punctuation_does_not_hide_a_built_in_name(kind, name):
+    with pytest.raises(InventoryError, match="already has a Model"):
+        add_field(kind, name, "TEXT", None)
+
+
+def test_history_tells_same_named_details_apart(admin, inv, kind):
+    old = add_field(kind, "Size", "TEXT", None)
+    unit = _unit(inv)
+    set_unit_value(unit, old, "small")
+    save_field(old, "Size", None, False)
+    new = add_field(kind, "Size", "TEXT", None)
+    move(new, listed_fields(kind), -1)
+    db.session.commit()
+    url = f"/inv/admin/units/{unit.id}"
+    page = _post(admin, f"{url}/details", name="Player 1",
+                 **{f"field_{old.id}": "small", f"field_{new.id}": "large"})
+    assert "changed the size from none to large" in page
+    page = _post(admin, f"{url}/details", name="Player 1",
+                 **{f"field_{old.id}": "tiny", f"field_{new.id}": "huge"})
+    assert "from large to huge" in page and "from small to tiny" in page
+
+
+def test_a_refused_detail_keeps_what_was_typed(admin, kind):
+    page = admin.post(f"{TYPES}/{kind.id}/fields", data={
+        "name": "Mount", "field_type": "CHOICE", "options": "Wall\nFloor\nwall"},
+        follow_redirects=True).get_data(as_text=True)
+    assert "There is already one called Wall" in page
+    assert re.search(r'href="/inv/admin/asset-types"[^>]*aria-current', page)
+    form = page.split('id="add-field"', 1)[1].split("</form>", 1)[0]
+    assert 'value="Mount"' in form and "Wall\nFloor\nwall" in form
+    assert '<option value="CHOICE" selected>' in form
+    assert db.session.query(InvField).filter_by(gear_kind_id=kind.id).count() == 0

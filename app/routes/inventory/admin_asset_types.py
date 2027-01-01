@@ -131,13 +131,17 @@ def create_asset_type():
 @inventory_bp.get("/admin/asset-types/<int:kind_id>")
 @require_inventory_admin
 def asset_type(kind_id: int):
-    kind = _get_or_404(InvGearKind, kind_id)
+    return _type_page(_get_or_404(InvGearKind, kind_id))
+
+
+def _type_page(kind: InvGearKind, typed=None):
+    """The type's page. `typed` refills the Add a detail form after a refusal."""
     fields = listed_fields(kind)
     used = dict(db.session.query(InvUnitValue.field_id, func.count(InvUnitValue.id))
                 .filter(InvUnitValue.field_id.in_([f.id for f in fields]))
                 .group_by(InvUnitValue.field_id).all())
     return render_inventory_page(
-        "inventory/asset_type.html", kind=kind, used=used,
+        "inventory/asset_type.html", kind=kind, typed=typed or {}, used=used,
         on=[f for f in fields if f.is_active], off=[f for f in fields if not f.is_active],
         options={f.id: listed_choices(f) for f in fields},
         items=(db.session.query(SupplyItem).filter_by(gear_kind_id=kind.id)
@@ -179,7 +183,7 @@ def create_asset_field(kind_id: int):
 
     if _run(change, "Added the detail."):
         return _to_type(kind_id, made[0], edit=False)
-    return _to_type(kind_id)
+    return _type_page(_get_or_404(InvGearKind, kind_id), typed=request.form)
 
 
 @inventory_bp.post("/admin/asset-types/fields/<int:field_id>")

@@ -28,11 +28,12 @@ def _token() -> str:
 
 
 def _default_texts(item) -> dict[int, str]:
-    """What each box of the item's asset type starts on."""
+    """What each box of the item's asset type starts on. A turned-off option is not offered."""
     if item is None or item.gear_kind is None:
         return {}
     held = {d.field_id: d for d in
-            db.session.query(InvModelDefault).filter_by(item_id=item.id).all()}
+            db.session.query(InvModelDefault).filter_by(item_id=item.id).all()
+            if d.choice is None or d.choice.is_active}
     return {f.id: field_input(f, display_value(f, held.get(f.id)))["value"]
             for f in active_fields(item.gear_kind)}
 

@@ -63,7 +63,10 @@ def _like_escape(text: str) -> str:
 
 
 def _search_condition(q: str):
-    """Units matched by the resolver, name, model, manufacturer or an active identifier."""
+    """Units matched by the resolver, name, model, manufacturer or a number.
+
+    Retiring an asset retires its numbers too, so a retired asset is matched by those.
+    """
     clauses = []
     resolution = resolve(q)
     if resolution.kind == KIND_UNIT:
@@ -87,7 +90,9 @@ def _search_condition(q: str):
     patterns.discard("")
     for pattern in patterns:
         clauses.append(db.session.query(InvUnitIdentifier.id).filter(
-            InvUnitIdentifier.unit_id == InvUnit.id, InvUnitIdentifier.retired_at.is_(None),
+            InvUnitIdentifier.unit_id == InvUnit.id,
+            or_(InvUnitIdentifier.retired_at.is_(None),
+                InvUnit.condition == INV_CONDITION_RETIRED),
             InvUnitIdentifier.normalized_value.like(
                 f"%{_like_escape(pattern)}%", escape="\\")).exists())
     return or_(*clauses) if clauses else false()
@@ -304,13 +309,20 @@ def _cost_cells(unit: InvUnit, with_cost: bool) -> list[str]:
     return ["" if cents is None else f"{cents // 100}.{cents % 100:02d}"]
 
 
+def _owner_cell(unit: InvUnit) -> str:
+    if is_rented(unit):
+        return f"Rented from {unit.vendor_name}" if unit.vendor_name \
+            else "Rented, vendor not recorded"
+    return owner_name(unit)
+
+
 def _csv_rows(rows: list[dict], with_cost: bool) -> list[list]:
     return [[r["unit"].name or "", r["number"] or "", r["unit"].item.item_name,
              unit_model(r["unit"]) or "", r["check_word"] or "Never",
              local_iso(r["checked_at"]) if r["checked_at"] else "",
              local_iso(r["seen_at"]) if r["seen_at"] else "",
              CONDITION_WORDS.get(r["unit"].condition, r["unit"].condition), r["where"],
-             r["open_flags"], owner_name(r["unit"]) or f"Rented from {r['unit'].vendor_name}",
+             r["open_flags"], _owner_cell(r["unit"]),
              r["unit"].manufacturer or "", r["unit"].purchase_date or "",
              *_cost_cells(r["unit"], with_cost)]
             for r in rows]

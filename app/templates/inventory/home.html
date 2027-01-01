@@ -3,7 +3,7 @@
 {% block inventory %}
 <h1>Inventory</h1>
 <form method="get" action="{{ url_for('inventory.units') }}" class="inv-find">
-  <label>Find an asset by name, number, serial number or MAC
+  <label>Find an asset by name, number, serial number, MAC or model
     <input type="search" name="q" maxlength="128">
   </label>
   <button type="submit" class="btn">Search</button>
