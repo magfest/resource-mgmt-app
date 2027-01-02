@@ -167,6 +167,12 @@
       }
       box.appendChild(lineNode(line));
     });
+    // An answer stored before this field existed can still be replayed.
+    var boxes = order.lensrentals || [];
+    if (boxes.length) {
+      box.appendChild(el('div', 'cnt-section', 'Handed over at pickup'));
+      boxes.forEach(function (text) { box.appendChild(el('div', 'cnt-note', text)); });
+    }
     var foot = el('div', 'cnt-foot');
     foot.appendChild(button('Finish picking', 'cnt-submit', function () { finish(false); }));
     box.appendChild(foot);

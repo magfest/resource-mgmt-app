@@ -18,6 +18,7 @@ from app.inventory.codes import normalize_code
 from app.inventory import labels
 from app.inventory.demand import asset_warning
 from app.inventory.last_check import latest_check_rows
+from app.inventory.lensrentals import summary_lines
 from app.inventory.ledger import Actor, InventoryError, move_unit, savepoint
 from app.inventory.moves import NOTHING_ATTACHED, TWO_ASSETS, WHOLE_QUANTITY
 from app.inventory.pick_labels import finish_pick
@@ -106,6 +107,9 @@ def order_payload(pick: InvPick) -> dict:
                                               _still_to_take(line, picked_ids)) if code],
                    "untagged": line.untagged, "category": line.category}
                   for line in lines],
+        # Boxes to hand over with the order. Information only: never picked, never short.
+        "lensrentals": summary_lines(pick.event_cycle_id, pick.department_id)
+                       .get(pick.department_id, []),
     }
 
 

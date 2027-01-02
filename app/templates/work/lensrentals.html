@@ -1,0 +1,43 @@
+{% extends "layout/base.html" %}
+{% from "inventory/_lr_macros.html" import box_title, piece_count, piece_list %}
+
+{% block title %}LensRentals gear - {{ department.name }}{% endblock %}
+
+{% block content %}
+{% set csv_url = url_for('work.department_lensrentals_csv', event=event_cycle.code, dept=department.code) %}
+<nav class="muted small" style="margin-bottom: 12px;">
+  <a href="{{ url_for('home.index') }}">Home</a>
+  <span style="margin: 0 6px;">&rsaquo;</span>
+  <a href="{{ url_for('work.department_home', event=event_cycle.code, dept=department.code) }}">{{ department.name }}</a>
+  <span style="margin: 0 6px;">&rsaquo;</span>
+  <span>LensRentals gear</span>
+</nav>
+<h1>LensRentals gear</h1>
+<p class="muted">{{ department.name }}, {{ event_cycle.name }}</p>
+{% if orders %}
+<p>&ldquo;Here&rdquo; means FestOps has the sealed box. Check what is inside once you pick it up.</p>
+{% if orders|length > 1 %}<p><a class="btn" href="{{ csv_url }}">Download CSV of all orders</a></p>{% endif %}
+{% endif %}
+{% for entry in orders %}
+<section style="margin-top: 24px;">
+  <h2 style="margin: 0 0 4px; overflow-wrap: anywhere;">LensRentals {{ entry.order.order_number }}</h2>
+  <p><strong>{{ entry.count_text }}</strong></p>
+  {% if entry.boxes %}<p><a class="btn" href="{{ url_for('work.department_lensrentals_csv', event=event_cycle.code, dept=department.code, order=entry.order.order_number) }}">Download CSV</a></p>{% endif %}
+  {% for box, pieces in entry.boxes %}
+  <div class="card mb-16">
+    <div style="display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between;">
+      <span>{{ box_title(box.box_number, box.size, box.carrier, box.tracking) }}</span>
+      {% if box.received_at %}<strong style="color: #1b5e20;">Here</strong>{% else %}<span class="muted">Not here yet</span>{% endif %}
+    </div>
+    {% if pieces %}
+    <details><summary style="padding: 10px 0;">{{ piece_count(pieces) }}</summary>{{ piece_list(pieces) }}</details>
+    {% else %}
+    <p class="muted" style="margin: 8px 0 0;">No contents listed</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% else %}
+<p>No LensRentals orders for this department yet.</p>
+{% endfor %}
+{% endblock %}

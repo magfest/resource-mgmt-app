@@ -1,5 +1,5 @@
-// Rental line page: fetches the received list again every 10 seconds while the tab is showing.
-// Ticked rows stay ticked. The search box is outside the list, so typing in it is not disturbed.
+// Fetches the list in #live-rows again every 10 seconds while the tab is showing. Ticked rows
+// stay ticked and opened sections stay open. Keep typed fields outside the list, which is redrawn.
 (function () {
   'use strict';
 
@@ -8,20 +8,25 @@
   var PAUSE_MS = 30 * 60 * 1000;
   var PAUSED = 'Paused. Tap the page to keep updating.';
   var NOT_UPDATING = 'Not updating. Reload the page.';
-  var rows = document.getElementById('rental-rows');
-  var status = document.getElementById('rental-status');
+  var rows = document.getElementById('live-rows');
+  var status = document.getElementById('live-status');
   var shown = null;     // the last list fetched; an unchanged one is not drawn again
   var fetching = false;
   var lastInput = Date.now();
 
   function ticks() { return Array.prototype.slice.call(rows.querySelectorAll('input[name="unit_id"]')); }
 
+  function sections() { return Array.prototype.slice.call(rows.querySelectorAll('details[id]')); }
+
   function draw(html) {
     var ticked = ticks().filter(function (box) { return box.checked; })
       .map(function (box) { return box.value; });
+    var open = sections().filter(function (section) { return section.open; })
+      .map(function (section) { return section.id; });
     var active = document.activeElement;
     var focused = active && rows.contains(active) ? active.value : null;
     rows.innerHTML = html;
+    sections().forEach(function (section) { section.open = open.indexOf(section.id) !== -1; });
     ticks().forEach(function (box) {
       box.checked = ticked.indexOf(box.value) !== -1;
       if (focused && box.value === focused) { box.focus({preventScroll: true}); }

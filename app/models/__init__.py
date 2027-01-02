@@ -224,7 +224,7 @@ from .inventory import (
     InvPrinter, InvPrintRoute, InvPrintJob, InvItemTotal,
     InvGearKind, InvField, InvFieldChoice, InvUnitValue, InvModelDefault, InvTagLink,
     InvAllocation, InvAllocationEvent, InvPick, InvPickTote, InvPickEntry, InvPickEvent,
-    InvRentalOrder, InvRentalLine,
+    InvRentalOrder, InvRentalLine, InvLrOrder, InvLrBox,
 )
 
 # Re-export telemetry models
@@ -431,6 +431,8 @@ __all__ = [
     "InvUnitNote",
     "InvRentalOrder",
     "InvRentalLine",
+    "InvLrOrder",
+    "InvLrBox",
     "InvStock",
     "InvDevice",
     "InvEnrollCode",

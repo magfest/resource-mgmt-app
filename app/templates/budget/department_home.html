@@ -186,6 +186,15 @@
 </div>
 {% endif %}
 
+{% if lensrentals %}
+<section class="card" style="margin-top: 24px;">
+  <h3 style="margin: 0 0 8px;">LensRentals gear</h3>
+  {% for line in lensrentals %}<div>{{ line }}</div>{% endfor %}
+  <p class="muted small">Check what arrived against the list of gear and serial numbers.</p>
+  <a class="btn btn-primary" href="{{ url_for('work.department_lensrentals', event=event_cycle.code, dept=department.code) }}">Open gear list</a>
+</section>
+{% endif %}
+
 {# Department Info #}
 {% if department.description or department.mailing_list or department.slack_channel or can_edit_info or spaces %}
 <section class="card" style="margin-top: 24px;">

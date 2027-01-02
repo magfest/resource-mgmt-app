@@ -249,7 +249,7 @@ def test_operators_cannot_edit(client, inv, line):
 
 REFRESH_SCRIPT = r"""
 const assert = require('assert');
-let boxes = [];
+let boxes = [], sections = [];
 const rows = {
   dataset: {url: '/rows?q=0001'}, _html: '', writes: 0,
   get innerHTML() { return this._html; },
@@ -257,9 +257,10 @@ const rows = {
     this._html = html; this.writes += 1;
     boxes = [...html.matchAll(/value="(\d+)"/g)].map((m) => ({
       value: m[1], checked: false, focus() { document.activeElement = this; }}));
+    sections = [...html.matchAll(/details id="([\w-]+)"/g)].map((m) => ({id: m[1], open: false}));
   },
   contains: (node) => boxes.includes(node),
-  querySelectorAll: () => boxes
+  querySelectorAll: (what) => (what === 'details[id]' ? sections : boxes)
 };
 const status = {textContent: ''};
 const listeners = {};
@@ -268,7 +269,7 @@ Date.now = () => now;
 const onVisible = () => listeners.visibilitychange();
 globalThis.document = {
   hidden: false, activeElement: null,
-  getElementById: (id) => ({'rental-rows': rows, 'rental-status': status})[id],
+  getElementById: (id) => ({'live-rows': rows, 'live-status': status})[id],
   addEventListener: (type, fn) => { listeners[type] = fn; }
 };
 globalThis.setInterval = (fn, ms) => { every = {fn, ms}; };
@@ -298,6 +299,14 @@ require(process.env.PAGE_JS);
     reply = good; every.fn(); await tick();
     assert.equal(status.textContent, '', 'a good refresh clears the warning');
   }
+  const sectioned = (n) => () => Promise.resolve({ok: true, text: () => Promise.resolve(
+    `<details id="box-1"></details><details id="box-2"></details>${html(n)}`)});
+  const listed = reply;
+  reply = sectioned(4); every.fn(); await tick();
+  sections[1].open = true;
+  reply = sectioned(5); every.fn(); await tick();
+  assert.deepEqual(sections.map((s) => s.open), [false, true], 'an opened list stays open');
+  reply = listed; every.fn(); await tick();
   let finish; reply = () => new Promise((r) => { finish = r; });
   const before = calls.length;
   every.fn(); every.fn();
@@ -324,7 +333,7 @@ def test_refresh_keeps_ticks_and_search(tmp_path):
     path = tmp_path / "refresh_check.js"
     path.write_text(REFRESH_SCRIPT)
     script = os.path.abspath(os.path.join(
-        os.path.dirname(__file__), "..", "..", "app", "static", "inventory", "rental_line.js"))
+        os.path.dirname(__file__), "..", "..", "app", "static", "inventory", "live_rows.js"))
     result = subprocess.run(["node", str(path)], capture_output=True, text=True,
                             env={**os.environ, "PAGE_JS": script})
     assert result.returncode == 0, result.stderr
@@ -335,4 +344,4 @@ def test_the_line_page_refreshes_with_its_search(client, inv, line):
     login(client, "test:operator")
     page = client.get(f"{RENTALS}/lines/{line.id}?q=0001").get_data(as_text=True)
     assert f'data-url="{RENTALS}/lines/{line.id}/rows?q=0001"' in page
-    assert "rental_line.js" in page
+    assert "live_rows.js" in page

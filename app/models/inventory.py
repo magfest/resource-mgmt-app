@@ -147,6 +147,62 @@ class InvRentalLine(db.Model):
     )
 
 
+class InvLrOrder(db.Model):
+    """One LensRentals order for one department at one event, received as sealed boxes.
+
+    Its contents never become assets. The department owns what is inside and FestOps
+    may not open a box, so the pieces are a list to read and nothing scans them.
+    """
+    __tablename__ = "inv_lr_orders"
+
+    id = db.Column(db.Integer, primary_key=True)
+    event_cycle_id = db.Column(
+        db.Integer, db.ForeignKey("event_cycles.id", name="fk_inv_lr_orders_event_cycle_id"),
+        nullable=False, index=True)
+    department_id = db.Column(
+        db.Integer, db.ForeignKey("departments.id", name="fk_inv_lr_orders_department_id"),
+        nullable=False, index=True)
+    order_number = db.Column(db.String(32), nullable=False, unique=True)
+    notes = db.Column(db.Text, nullable=True)
+    # When a manifest page was last saved; NULL means every box was typed by hand.
+    uploaded_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by_user_id = db.Column(db.String(64), nullable=True)
+
+    event_cycle = db.relationship("EventCycle")
+    department = db.relationship("Department")
+    boxes = db.relationship("InvLrBox", back_populates="order",
+                            order_by="InvLrBox.box_number, InvLrBox.id")
+
+
+class InvLrBox(db.Model):
+    """One LensRentals box, known by the tracking number on its shipping label."""
+    __tablename__ = "inv_lr_boxes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(
+        db.Integer, db.ForeignKey("inv_lr_orders.id", name="fk_inv_lr_boxes_order_id"),
+        nullable=False, index=True)
+    box_number = db.Column(db.Integer, nullable=False)
+    size = db.Column(db.String(32), nullable=True)
+    carrier = db.Column(db.String(32), nullable=True)
+    # Stored uppercase with no spaces.
+    tracking = db.Column(db.String(64), nullable=False, unique=True)
+    # A list of [name, number, level]; app/inventory/lr_manifest.py reads and writes it.
+    contents_json = db.Column(db.Text, nullable=False, default="[]")
+    notes = db.Column(db.Text, nullable=True)
+    # A received box that the newest manifest page no longer lists.
+    off_page = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    received_at = db.Column(db.DateTime, nullable=True)
+    received_by_user_id = db.Column(db.String(64), nullable=True)
+    received_shift_id = db.Column(
+        db.Integer, db.ForeignKey("inv_shifts.id", name="fk_inv_lr_boxes_received_shift_id"),
+        nullable=True)
+
+    order = db.relationship("InvLrOrder", back_populates="boxes")
+    received_shift = db.relationship("InvShift")
+
+
 class InvUnit(db.Model):
     """One serialized unit, such as a laptop or a whiteboard."""
     __tablename__ = "inv_units"

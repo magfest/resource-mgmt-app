@@ -1,11 +1,15 @@
 """
-Department landing page - shows all work types for a department.
+Department landing page - shows all work types for a department, and its LensRentals gear list.
 """
 from __future__ import annotations
 
-from flask import abort
+from dataclasses import dataclass
+
+from flask import abort, request
 
 from app import db
+from app.inventory import lensrentals as lr
+from app.inventory.csv_export import csv_response
 from app.models import (
     EventCycle,
     Department,
@@ -33,12 +37,21 @@ from app.routes.spaces.queries import spaces_for_department
 from . import work_bp
 
 
-@work_bp.get("/<event>/<dept>/")
-def department_home(event: str, dept: str):
-    """
-    Department landing page - shows cards/tabs for each work type.
+@dataclass(frozen=True)
+class DepartmentPage:
+    """A department at one event, and what the signed-in user may open there."""
+    event_cycle: EventCycle
+    department: Department
+    dept_membership: DepartmentMembership | None
+    div_membership: DivisionMembership | None
+    access: list[tuple[WorkType, bool, bool]]   # work type, can view, can edit
 
-    URL: /<event>/<dept>/
+
+def _department_page(event: str, dept: str) -> DepartmentPage:
+    """Find the department and check access, for the home page and the gear list.
+
+    Aborts 404 for an unknown or disabled department, and 403 for a user with no
+    work type access in it. Loosening this opens both.
     """
     user_ctx = get_user_ctx()
 
@@ -72,13 +85,10 @@ def department_home(event: str, dept: str):
             event_cycle_id=event_cycle.id,
         ).first()
 
-    # Get all active work types
-    active_work_types = get_active_work_types()
+    # Keep only the work types this user has access to
+    access = []
 
-    # Build work type cards - only include ones user has access to
-    work_type_cards = []
-
-    for wt in active_work_types:
+    for wt in get_active_work_types():
         # Check access via department membership
         has_access = False
         can_view = False
@@ -103,9 +113,29 @@ def department_home(event: str, dept: str):
             can_edit = div_membership.can_edit_work_type(wt.id)
             has_access = can_view or can_edit
 
-        if not has_access:
-            continue
+        if has_access:
+            access.append((wt, can_view, can_edit))
 
+    if not access and not user_ctx.is_super_admin:
+        abort(403, "You do not have access to any work types for this department.")
+
+    return DepartmentPage(event_cycle, department, dept_membership, div_membership, access)
+
+
+@work_bp.get("/<event>/<dept>/")
+def department_home(event: str, dept: str):
+    """
+    Department landing page - shows cards/tabs for each work type.
+
+    URL: /<event>/<dept>/
+    """
+    user_ctx = get_user_ctx()
+    page = _department_page(event, dept)
+    event_cycle, department = page.event_cycle, page.department
+
+    work_type_cards = []
+
+    for wt, can_view, can_edit in page.access:
         # Get portfolio and status for this work type
         portfolio = WorkPortfolio.query.filter_by(
             work_type_id=wt.id,
@@ -146,10 +176,6 @@ def department_home(event: str, dept: str):
         }
         work_type_cards.append(card)
 
-    # Check if user has any access
-    if not work_type_cards and not user_ctx.is_super_admin:
-        abort(403, "You do not have access to any work types for this department.")
-
     # Check if user can manage department members (Div Head, DH, or Admin)
     can_manage_members = can_manage_department_members(
         user_ctx, department.id, event_cycle.id
@@ -166,10 +192,40 @@ def department_home(event: str, dept: str):
         "budget/department_home.html",
         event_cycle=event_cycle,
         department=department,
-        dept_membership=dept_membership,
-        div_membership=div_membership,
+        dept_membership=page.dept_membership,
+        div_membership=page.div_membership,
         work_type_cards=work_type_cards,
         can_manage_members=can_manage_members,
         can_edit_info=can_edit_info,
         spaces=spaces,
+        lensrentals=lr.summary_lines(event_cycle.id, department.id).get(department.id, []),
     )
+
+
+@work_bp.get("/<event>/<dept>/lensrentals")
+def department_lensrentals(event: str, dept: str):
+    """The department's LensRentals boxes and what is in them, to check against. Read-only."""
+    page = _department_page(event, dept)
+    orders = lr.department_orders(page.event_cycle.id, page.department.id)
+    counts = lr.box_counts(order.id for order in orders)
+    return render_page(
+        "work/lensrentals.html",
+        event_cycle=page.event_cycle,
+        department=page.department,
+        orders=[{"order": order, "count_text": lr.count_words(*counts[order.id]),
+                 "boxes": [(box, lr.pieces(box)) for box in order.boxes]} for order in orders],
+    )
+
+
+@work_bp.get("/<event>/<dept>/lensrentals.csv")
+def department_lensrentals_csv(event: str, dept: str):
+    """One row per piece, for all of the department's orders or the one in `?order=`."""
+    page = _department_page(event, dept)
+    orders = lr.department_orders(page.event_cycle.id, page.department.id)
+    number = request.args.get("order")
+    if number is not None:
+        orders = [order for order in orders if order.order_number == number]
+        if not orders:
+            abort(404)
+    return csv_response(f"{page.event_cycle.code}-{page.department.code}-lensrentals.csv",
+                        lr.GEAR_HEADER, lr.gear_rows(orders))
