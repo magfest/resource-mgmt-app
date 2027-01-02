@@ -42,7 +42,7 @@ def test_history_merges_sources_newest_first(inv, unit):
     flag.resolved_at = T0 + timedelta(hours=3)
     db.session.query(InvUnitNote).one().created_at = T0 + timedelta(hours=4)
     db.session.commit()
-    assert [line.text for line in unit_history(unit)] == [
+    assert [line.text for line in unit_history(unit, show_cost=False)] == [
         "added an admin note", "resolved a flag: Damaged", "flagged it: Damaged",
         "moved it to Pallet 9", "added it, not placed yet"]
 
@@ -51,7 +51,7 @@ def test_name_change_sentence(inv, unit):
     record_unit_change(unit.id, ACTION_NAME, {"name": {"old": "TV 3", "new": "Invented TV"}},
                        "test:invadmin")
     db.session.commit()
-    texts = [line.text for line in unit_history(unit)]
+    texts = [line.text for line in unit_history(unit, show_cost=False)]
     assert "changed the name from TV 3 to Invented TV" in texts
 
 
@@ -59,7 +59,7 @@ def test_receipt_undo_sentence(inv, unit):
     record_unit_change(unit.id, ACTION_RECEIPT_UNDO,
                        {"condition": {"old": "IN_SERVICE", "new": "RETIRED"}}, "test:invadmin")
     db.session.commit()
-    texts = [line.text for line in unit_history(unit)]
+    texts = [line.text for line in unit_history(unit, show_cost=False)]
     assert "undid receiving it" in texts
 
 
@@ -74,7 +74,7 @@ def test_shift_actor_reads_as_scanner(inv, unit):
     pallet = make_container(inv, "C8SA", name="Pallet 2")
     move_unit(unit, pallet, Actor(shift_id=shift.id, device_id=device.id))
     db.session.commit()
-    moved = [line for line in unit_history(unit) if line.text.startswith("moved")]
+    moved = [line for line in unit_history(unit, show_cost=False) if line.text.startswith("moved")]
     assert moved[0].who == "Invented Person (scanner)"
 
 
@@ -83,7 +83,7 @@ def test_show_all_is_not_capped(inv, unit):
         record_unit_change(unit.id, ACTION_NAME, {"name": {"old": f"A{i}", "new": f"A{i + 1}"}},
                            "test:invadmin")
     db.session.commit()
-    assert len(unit_history(unit)) >= 60
+    assert len(unit_history(unit, show_cost=False)) >= 60
 
 
 def _selects(fn):
@@ -119,7 +119,7 @@ def test_allocation_changes_show_in_history(alloc):
     for hours, ev in enumerate(events, start=1):
         ev.created_at = datetime.utcnow() + timedelta(hours=hours)
     db.session.commit()
-    texts = [l.text for l in unit_history(unit)][:3]
+    texts = [l.text for l in unit_history(unit, show_cost=False)][:3]
     assert texts == ["released it from Beta Team for TST27: any",
                      "moved its allocation to Beta Team for TST27: any",
                      "allocated it to Alpha Team for TST27: one 4K"]
@@ -138,9 +138,9 @@ def test_history_query_count_is_fixed(inv, alloc):
     _allocation_events(small, alloc, 1)
     db.session.commit()
     db.session.expire_all()
-    first = _selects(lambda: unit_history(small))
+    first = _selects(lambda: unit_history(small, show_cost=False))
     db.session.expire_all()
-    second = _selects(lambda: unit_history(big))
+    second = _selects(lambda: unit_history(big, show_cost=False))
     assert first == second
 
 

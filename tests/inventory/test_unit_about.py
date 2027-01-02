@@ -1,4 +1,4 @@
-"""The facts the About tab shows for one unit."""
+"""The facts the asset page shows for one unit."""
 import pytest
 
 from app import db
@@ -6,7 +6,7 @@ from app.inventory.ledger import (
     Actor, add_identifier, add_unit, create_container, move_unit, retire_identifier,
 )
 from app.inventory.unit_about import (
-    added_line, check_line, detail_rows, find_by_rows, placed_line, where_sentence,
+    added_line, check_line, detail_groups, find_by_rows, placed_line, where_sentence,
 )
 from tests.inventory.helpers import print_codes
 
@@ -53,17 +53,35 @@ def test_check_line_never_checked(inv):
     assert check_line(_unit(inv)) == {"word": None, "text": "Never"}
 
 
-def test_detail_rows_start_with_the_settings_that_drive_the_unit(inv):
+def test_detail_rows_for_a_bare_asset(inv):
     unit = _unit(inv)
-    assert detail_rows(unit) == [
-        ("Item", "Laptop"), ("Asset type", "Not set"),
-        ("Needs an asset tag", "No"), ("Check", "Works or Broken"), ("Owned by", "FestOps")]
+    assert detail_groups(unit) == [
+        ("Every asset", [("Item", "Laptop"), ("Asset type", "Not set"), ("Manufacturer", ""),
+                         ("Model", ""), ("Purchase date", "")]),
+        ("Tags and numbers", find_by_rows(unit) + [
+            ("Asset tag", ""), ("Serial number", ""), ("MAC address", "")]),
+        ("Set on the item", [("Needs an asset tag", "No"), ("Check", "Works or Broken")])]
+
+
+def test_details_say_which_asset_type_they_come_from(inv):
+    from app.inventory.unit_fields import set_unit_value
+    from tests.inventory.helpers import seed_gear_kind
+    old = seed_gear_kind("TV", "TV", [("SIZE", "Size", "NUMBER", "in")])
+    new = seed_gear_kind("LAPTOP", "Laptop", [("OS", "System", "TEXT", None),
+                                              ("RAM", "Memory", "TEXT", None)])
+    inv.laptop.gear_kind_id = new.id
+    unit = _unit(inv)
+    set_unit_value(unit, old.fields[0], "50")
+    set_unit_value(unit, new.fields[0], "Linux")
+    groups = dict(detail_groups(unit))
+    assert groups["From the Laptop type"] == [("System", "Linux"), ("Memory", "")]
+    assert groups["From an earlier asset type"] == [("Size", "50 in")]
 
 
 def test_detail_rows_name_the_gear_type_checklist_and_tag_rule(inv):
     from app.models import InvCheckItem
     from tests.inventory.helpers import seed_gear_kind
-    inv.laptop.gear_kind_id = seed_gear_kind("LAPTOP", "Laptop", [("MODEL", "Model", "TEXT", None)]).id
+    inv.laptop.gear_kind_id = seed_gear_kind("LAPTOP", "Laptop", []).id
     inv.laptop.needs_asset_tag = True
     db.session.add_all([InvCheckItem(item_id=inv.laptop.id, position=1, prompt="Powers on?",
                                      missing_means="FAIL"),
@@ -72,7 +90,7 @@ def test_detail_rows_name_the_gear_type_checklist_and_tag_rule(inv):
                         InvCheckItem(item_id=inv.laptop.id, position=3, prompt="Old line",
                                      missing_means="FAIL", is_active=False)])
     db.session.commit()
-    rows = dict(detail_rows(_unit(inv)))
+    rows = dict(row for _, rows in detail_groups(_unit(inv)) for row in rows)
     assert rows["Asset type"] == "Laptop"
     assert rows["Needs an asset tag"] == "Yes"
     assert rows["Check"] == "2 checklist lines"
@@ -81,11 +99,11 @@ def test_detail_rows_name_the_gear_type_checklist_and_tag_rule(inv):
 def test_detail_rows_for_a_rental(inv):
     unit = _unit(inv)
     unit.ownership = "RENTED"
-    assert detail_rows(unit)[-1] == ("Rented from", "Vendor not recorded")
-    unit.vendor_name = "Invented AV Co"
     unit.rental_reference = "ORD-0001"
-    assert detail_rows(unit)[-2:] == [("Rented from", "Invented AV Co"),
-                                      ("Rental reference", "ORD-0001")]
+    groups = dict(detail_groups(unit, show_cost=True))
+    assert ("Rental reference", "ORD-0001") in groups["Every asset"]
+    assert not {"Purchase date", "Purchase cost"} & set(dict(groups["Every asset"]))
+    assert ("Vendor tag", "") in groups["Tags and numbers"]
 
 
 def test_added_line_uses_the_oldest_movement(inv, places):

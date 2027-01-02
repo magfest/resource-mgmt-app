@@ -64,9 +64,10 @@ def test_resolving_twice_is_refused_with_a_message(client, inv):
 def test_home_link_counts_open_flags(client, inv):
     _, flag = _flag(inv)
     login(client, "test:operator")
-    assert "Flags (1)" in client.get("/inv/").get_data(as_text=True)
+    assert "1 flag is open" in client.get("/inv/").get_data(as_text=True)
     _resolve(client, flag)
-    assert "Flags (0)" in client.get("/inv/").get_data(as_text=True)
+    page = client.get("/inv/").get_data(as_text=True)
+    assert "flag is open" not in page and "open flags" in page
 
 
 def test_user_with_no_inventory_role_gets_403(client, inv):

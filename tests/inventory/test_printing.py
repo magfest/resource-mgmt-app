@@ -269,7 +269,6 @@ def _named_printer(inv, ident_rows, model="MFC-L2820DW", **kw):
     from app.inventory.unit_fields import set_unit_value
     from tests.inventory.helpers import seed_gear_kind
     kind = seed_gear_kind("PRINTER", "Printer", [
-        ("MODEL", "Model", "TEXT", None),
         ("PRINT", "Print", "CHOICE", [("Black and white", "BW"), ("Color", "C")], ON),
         ("USB", "USB", "BOOL", None, {"on_label": True, "label_text": "USB"}),
         ("DUPLEX", "Duplex", "BOOL", None, {"on_label": True, "label_text": "DUPLEX"}),
@@ -279,8 +278,8 @@ def _named_printer(inv, ident_rows, model="MFC-L2820DW", **kw):
     db.session.flush()
     db.session.refresh(inv.laptop)
     unit = _unit(inv, ident_rows, **kw)
-    model_f, prints, usb, duplex = kind.fields
-    set_unit_value(unit, model_f, model)
+    prints, usb, duplex = kind.fields
+    unit.model = model
     set_unit_value(unit, prints, "Black and white")
     set_unit_value(unit, usb, "yes")
     set_unit_value(unit, duplex, "yes")

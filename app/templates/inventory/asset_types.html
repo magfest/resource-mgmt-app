@@ -1,0 +1,28 @@
+{% extends "inventory/_page.html" %}
+{% from "inventory/_showing.html" import showing %}
+{% block title %}Asset types - Inventory{% endblock %}
+{% block inventory %}
+<h1>Asset types</h1>
+<p>An asset type says which details to ask for. A TV asks for its size; a printer asks for its toner. Set an item's type on <a href="{{ url_for('inventory.items') }}">its item page</a>.</p>
+<form method="post" action="{{ url_for('inventory.create_asset_type') }}" class="card mb-16 type-add">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>New asset type <input type="text" name="name" required maxlength="{{ name_max }}" placeholder="Such as Laptop"></label>
+  <button type="submit" class="btn btn-primary">Add asset type</button>
+</form>
+<div class="inv-showing"><p>{{ showing(1, rows|length, rows|length, 'asset type', 'asset types') }} Every asset also has a model, manufacturer, purchase date and purchase cost, whatever its type.</p></div>
+{% if rows %}
+<table class="responsive-cards asset-list">
+  <thead><tr><th>Asset type</th><th>Details it asks for</th><th>Used by</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    {% set n = items.get(r.kind.id, 0) %}
+    <tr class="type-row">
+      <td class="cell-stack"><a class="asset-name" href="{{ url_for('inventory.asset_type', kind_id=r.kind.id) }}">{{ r.kind.name }}</a>{% if not r.kind.is_active %} <span class="pill pill-draft">Turned off</span>{% endif %}</td>
+      <td class="cell-stack">{{ r.fields|join(', ') or 'None yet' }}</td>
+      <td data-label="Used by"><div>{{ n }} item{{ '' if n == 1 else 's' }}</div></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

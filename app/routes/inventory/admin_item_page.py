@@ -22,12 +22,12 @@ from app.inventory.printing import (
 from app.inventory.receipts import run_once
 from app.inventory.receive import MAX_BULK_ASSETS, receive_many
 from app.inventory.stock_report import supplies_on_hand
-from app.inventory.unit_fields import active_fields, display_value
+from app.inventory.unit_fields import active_fields, display_value, offered_choices
 from app.models import (
     CONFIG_AUDIT_UPDATE, EventCycle, InvCheckItem, InvGearKind, InvModelDefault, InvStock,
     InvUnit, SupplyCategory, SupplyItem, TechOpsServiceType,
 )
-from app.models.constants import INV_JOB_ITEM, INV_JOB_OWNED_UNIT
+from app.models.constants import INV_FIELD_CHOICE, INV_JOB_ITEM, INV_JOB_OWNED_UNIT
 from app.routes import get_user_ctx
 
 from . import inventory_bp
@@ -72,12 +72,13 @@ def item_state(item) -> dict:
 
 
 def _defaults(item) -> list:
-    """Return (field, shown value, choice labels) per field of the item's asset type."""
+    """Return (field, shown value, offered choices) per field of the item's asset type."""
     if item.gear_kind is None:
         return []
     held = {d.field_id: d for d in db.session.query(InvModelDefault).filter_by(item_id=item.id)}
-    return [(f, display_value(f, held.get(f.id)), [c.label for c in f.choices if c.is_active])
-            for f in active_fields(item.gear_kind)]
+    shown = [(f, display_value(f, held.get(f.id))) for f in active_fields(item.gear_kind)]
+    return [(f, text, offered_choices(f, text) if f.field_type == INV_FIELD_CHOICE else [])
+            for f, text in shown]
 
 
 @inventory_bp.get("/admin/items/<int:item_id>")
@@ -101,7 +102,10 @@ def item_page(item_id: int):
     ]
     extra = {}
     if rights.sees_inventory and tracked:
-        extra["gear_kinds"] = db.session.query(InvGearKind).order_by(InvGearKind.name).all()
+        extra["gear_kinds"] = (
+            db.session.query(InvGearKind)
+            .filter(InvGearKind.is_active.is_(True) | (InvGearKind.id == item.gear_kind_id))
+            .order_by(InvGearKind.name).all())
         extra["defaults"] = _defaults(item)
         extra["prompt_max"] = InvCheckItem.prompt.type.length
         extra["lines"] = (db.session.query(InvCheckItem).filter_by(item_id=item.id)

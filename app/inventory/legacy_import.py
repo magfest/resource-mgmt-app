@@ -16,13 +16,14 @@ from flask import current_app
 from sqlalchemy import func
 
 from app import db
+from app.inventory.asset_details import MAX_TEXT
 from app.inventory.codes import normalize_code
 from app.inventory.ledger import Actor, InventoryError, add_unit, set_condition
 from app.inventory.names import MAX_NAME_LENGTH, name_key
 from app.inventory.notes import import_note
 from app.inventory.receive import AlreadyReceived, check_tag
 from app.inventory.unit_fields import (
-    MODEL_FIELD_CODE, active_fields, parse_value, set_unit_value,
+    active_fields, parse_value, set_unit_value,
 )
 from app.models import InvGearKind, InvUnit, SupplyCategory, SupplyItem
 from app.models.constants import (
@@ -105,6 +106,7 @@ class _Planned:
     row: LegacyRow
     target: SupplyItem | _NewType
     values: list
+    columns: dict
 
 
 def read_export(data: bytes) -> list[LegacyRow]:
@@ -286,14 +288,20 @@ def _type_name(value: str) -> str:
     return " ".join(value[len(NEW_PREFIX):].split())
 
 
-def _field_values(row: LegacyRow, kind: InvGearKind) -> tuple[list, list[str]]:
-    """The (field, raw) pairs to write and the warnings for values left blank."""
+def _field_values(row: LegacyRow, kind: InvGearKind) -> tuple[list, dict, list[str]]:
+    """The (field, raw) pairs, the asset columns, and the warnings for values left blank."""
     fields = {f.code: f for f in active_fields(kind)}
-    model_code = "BRAND" if kind.code == TV_KIND else MODEL_FIELD_CODE
-    columns = [(model_code, "Model", row.model_text), ("SIZE", "Size", row.size),
+    column, word = (("manufacturer", "Manufacturer") if kind.code == TV_KIND
+                    else ("model", "Model"))
+    built_in, warnings = {}, []
+    if len(row.model_text) > MAX_TEXT:
+        warnings.append(f"{_label(row)}: {word} can be at most {MAX_TEXT} characters. Left blank.")
+    elif row.model_text:
+        built_in[column] = row.model_text
+    columns = [("SIZE", "Size", row.size),
                ("RESOLUTION", "Resolution", row.resolution),
                ("TONER", "Toner cartridge", row.toner)]
-    values, warnings = [], []
+    values = []
     for code, column, raw in columns:
         if not raw:
             continue
@@ -307,7 +315,7 @@ def _field_values(row: LegacyRow, kind: InvGearKind) -> tuple[list, list[str]]:
             warnings.append(f"{_label(row)}: {error} Left blank.")
             continue
         values.append((target, raw))
-    return values, warnings
+    return values, built_in, warnings
 
 
 def _plan(data: bytes, mapping: dict[str, str],
@@ -364,10 +372,10 @@ def _plan(data: bytes, mapping: dict[str, str],
         if problem is not None:
             review.append((row.line, f"{_label(row)}: {problem}"))
             continue
-        values, warnings = _field_values(row, kind)
+        values, built_in, warnings = _field_values(row, kind)
         result.warnings.extend(warnings)
         result.ready.append(row)
-        planned.append(_Planned(row, target, values))
+        planned.append(_Planned(row, target, values, built_in))
     result.review = [text for _, text in sorted(review, key=lambda r: r[0])]
     return result, planned
 
@@ -403,6 +411,8 @@ def apply(data: bytes, mapping: dict[str, str], category_id: int | None,
             identifiers = [(INV_IDENT_MAGFEST_TAG, row.tag)] if row.tag else []
             # add_unit copies the model defaults first, so the row's values win.
             unit = add_unit(item, None, actor, identifiers, name=row.name)
+            for column, text in plan.columns.items():
+                setattr(unit, column, text)
             for target, raw in plan.values:
                 set_unit_value(unit, target, raw)
             condition = condition_for(row.status)

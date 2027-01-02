@@ -1,0 +1,28 @@
+{% extends "inventory/_page.html" %}
+{% block title %}Set owner - Assets - Inventory{% endblock %}
+{% block inventory %}
+{% macro assets(n, noun='asset') %}{{ n }} {{ noun }}{{ '' if n == 1 else 's' }}{% endmacro %}
+{% set back = url_for('inventory.units', **change.filters.args()) %}
+<p><a href="{{ back }}">Back to Assets</a></p>
+<h1>{% if changing %}Set the owner of {{ assets(changing|length) }} to {{ change.new_name }}?{% else %}Nothing to change.{% endif %}</h1>
+<p>Found with {% for c in change.filters.chosen %}{{ c.label }}: {{ c.word }}{{ '.' if loop.last else ', ' }}{% endfor %}
+  {% if change.rented %}{{ assets(change.rented, 'rented asset') }} {{ 'is' if change.rented == 1 else 'are' }} skipped.{% endif %}
+  {% if already %}{{ assets(already) }} already belong{{ 's' if already == 1 else '' }} to {{ change.new_name }}.{% endif %}</p>
+{% if changing %}
+<table class="asset-list">
+  <thead><tr><th>Asset</th><th>Item</th><th>Owner now</th></tr></thead>
+  <tbody>
+  {% for u in changing[:names_shown] %}
+    <tr><td>{{ u.name or unit_code(u) or 'No number yet' }}</td><td>{{ u.item.item_name }}</td><td>{{ owner_name(u) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if changing|length > names_shown %}<p class="muted">Showing the first {{ names_shown }} of {{ changing|length }}. All {{ changing|length }} change when you save.</p>{% endif %}
+<form method="post" action="{{ url_for('inventory.units_set_owner', **change.args) }}" class="mt-16">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="seen" value="{{ change.seen }}">
+  <button type="submit" class="btn btn-primary">Set the owner</button>
+  <a class="btn" href="{{ back }}">Cancel</a>
+</form>
+{% else %}<p><a class="btn" href="{{ back }}">Back to the list</a></p>{% endif %}
+{% endblock %}

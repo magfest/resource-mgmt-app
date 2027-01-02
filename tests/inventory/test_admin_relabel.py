@@ -66,6 +66,7 @@ def test_page_lists_old_labels_by_group_and_hides_replaced_ones(client, old):
                  "Tag FEST00009", "I-0101", "Q01A", "Blue Pen"):
         assert text in page, text
     assert "C-0044" not in page and "C01K" not in page
+    page = page.split("<h1", 1)[1]
     assert page.index("Places") < page.index("C-0043") < page.index("Assets")
 
 

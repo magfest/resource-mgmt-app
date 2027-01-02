@@ -226,7 +226,7 @@ def _is_a_number(normalized: str) -> bool:
                     InvUnitIdentifier.retired_at.is_(None)).first() is not None)
 
 
-def _require_serial_shape(raw: str, normalized: str) -> None:
+def require_serial_shape(raw: str, normalized: str) -> None:
     """Refuse a scan that is an asset number or an item barcode before anything is written.
 
     A mis-scan must not turn a tag, a UPC or a sign-in card into a serial.
@@ -246,7 +246,7 @@ def checked_serial(unit: InvUnit, raw) -> str:
     active unit holds. The caller adds the identifier.
     """
     text, normalized = _clean_serial(raw)
-    _require_serial_shape(text, normalized)
+    require_serial_shape(text, normalized)
     holders = _units_with_serial(normalized, exclude=unit)
     if holders:
         raise InventoryError(f"{text} belongs to {unit_phrase(holders[0])}. Nothing was changed.")

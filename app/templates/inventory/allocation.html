@@ -1,6 +1,6 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Allocation - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <style nonce="{{ csp_nonce }}">
   .alloc-list { list-style: none; margin: 0 0 16px; padding: 0; }
   .alloc-list > li { width: 100%; box-sizing: border-box; padding: 10px 0; border-bottom: 1px solid #e5e7eb; overflow-wrap: anywhere; }
@@ -78,6 +78,10 @@
   <a href="{{ url_for('inventory.allocation', **dict(base, lines=key)) }}"{% if lines_show == key %} aria-current="true"{% endif %}>{{ label }}</a>{% if not loop.last %} · {% endif %}
   {% endfor %}
 </p>
+<div class="inv-showing"><p><strong>Showing {{ lines_count }} line{{ '' if lines_count == 1 else 's' }}.</strong>
+  {% if lines_left_out %}Not shown: {{ lines_left_out }} that {{ 'does' if lines_left_out == 1 else 'do' }} not match "{{ 'Has notes' if lines_show == 'notes' else 'Still short' }}".
+  <a href="{{ url_for('inventory.allocation', **dict(base, lines='all')) }}">Show all</a>.{% endif %}
+  Draft, archived and rejected lines appear only while an asset is allocated to them.</p></div>
 {% for group in groups %}
 <h2 class="alloc-dept">{{ group.name }} · {{ group.line_count }} line{{ '' if group.line_count == 1 else 's' }} · {{ group.allocated }} of {{ group.requested }} allocated{% if group.short > 0 %} · {{ group.short }} short{% endif %}{% if group.on_removed > 0 %} · {{ group.on_removed }} on removed lines{% endif %}</h2>
 <ul class="alloc-list">
@@ -106,6 +110,9 @@
   ·
   <a href="{{ url_for('inventory.allocation', **dict(base, show='unallocated')) }}"{% if unallocated_only %} aria-current="true"{% endif %}>Unallocated only</a>
 </p>
+<div class="inv-showing"><p><strong>Showing {{ assets_count }} asset{{ '' if assets_count == 1 else 's' }}.</strong>
+  {% if assets_left_out and dept_id %}Not shown: {{ assets_left_out }} allocated to other departments or events.{% endif %}
+  {% if unallocated_only %}Allocated assets are not shown. <a href="{{ url_for('inventory.allocation', **no_show) }}">Show all assets</a>.{% endif %}</p></div>
 {% set saving = can_allocate and rows %}
 {% if saving %}
 <form id="alloc-save" method="post" action="{{ url_for('inventory.allocation_save') }}">

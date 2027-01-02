@@ -11,7 +11,7 @@ from app.models import InvContainer, InvFlag, InvUnit, User
 from app.models.constants import INV_STATION_NAMES
 
 from . import inventory_bp
-from .helpers import render_inventory_page, require_inventory_operator
+from .helpers import page_of, render_inventory_page, require_inventory_operator
 from app.routes import get_user_ctx
 
 RESOLVED_LIMIT = 50
@@ -61,11 +61,14 @@ def flag_rows(flags) -> list[dict]:
 def flags():
     open_flags = (db.session.query(InvFlag).filter(InvFlag.resolved_at.is_(None))
                   .order_by(InvFlag.created_at.desc(), InvFlag.id.desc()).all())
-    resolved = (db.session.query(InvFlag).filter(InvFlag.resolved_at.isnot(None))
-                .order_by(InvFlag.resolved_at.desc(), InvFlag.id.desc())
-                .limit(RESOLVED_LIMIT).all())
+    done = db.session.query(InvFlag).filter(InvFlag.resolved_at.isnot(None))
+    total = done.count()
+    page, pages = page_of(total, RESOLVED_LIMIT)
+    resolved = (done.order_by(InvFlag.resolved_at.desc(), InvFlag.id.desc())
+                .limit(RESOLVED_LIMIT).offset((page - 1) * RESOLVED_LIMIT).all())
     return render_inventory_page("inventory/flags.html", open_rows=flag_rows(open_flags),
-                                 resolved_rows=flag_rows(resolved), resolved_limit=RESOLVED_LIMIT)
+                                 resolved_rows=flag_rows(resolved), resolved_total=total,
+                                 first=(page - 1) * RESOLVED_LIMIT + 1, page=page, pages=pages)
 
 
 @inventory_bp.post("/admin/flags/<int:flag_id>/resolve")

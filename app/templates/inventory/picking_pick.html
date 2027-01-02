@@ -1,7 +1,7 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block page_attrs %} data-flash-at-anchor{% endblock %}
 {% block title %}{{ pick.code }} - Picking{% endblock %}
-{% block content %}
+{% block inventory %}
 <style nonce="{{ csp_nonce }}">
   .tote { border: 1px solid #ddd; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px; }
   .tote-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }

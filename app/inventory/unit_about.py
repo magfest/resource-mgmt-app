@@ -1,18 +1,19 @@
-"""Read-only facts for the About tab of an asset page."""
+"""Read-only facts for an asset page."""
 from __future__ import annotations
 
 from app import db
+from app.inventory.asset_details import is_rented, show_cost as money, show_purchase_date
 from app.inventory.checks import active_check_items
 from app.inventory.describe import TAG_ORDER
 from app.inventory.last_check import check_word, latest_check_rows
 from app.inventory.people import actor_name, names_for
 from app.inventory.printing import local_when
 from app.inventory.tree import place_name, top_of, unplaced_text
-from app.inventory.unit_fields import model_number, unit_field_rows
+from app.inventory.unit_fields import unit_field_rows, unit_model
 from app.models import InvMovement
 from app.models.constants import (
     INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAC, INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL,
-    INV_IDENT_VENDOR_TAG, INV_OWNERSHIP_RENTED,
+    INV_IDENT_VENDOR_TAG,
 )
 
 _FIXED_WORDS = {INV_IDENT_MAGFEST_TAG: "Asset tag", INV_IDENT_FESTOPS_LABEL: "Label",
@@ -56,18 +57,6 @@ def check_line(unit) -> dict:
     return {"word": word, "text": f"checked {local_when(prep.created_at)} by {who}"}
 
 
-def _owner_rows(unit) -> list[tuple[str, str]]:
-    if unit.ownership != INV_OWNERSHIP_RENTED:
-        return [("Owned by", "FestOps")]
-    rows = [("Rented from", unit.vendor_name or "Vendor not recorded")]
-    if unit.rental_reference:
-        rows.append(("Rental reference", unit.rental_reference))
-    line = unit.rental_line
-    if line is not None and line.model and not model_number(unit):
-        rows.append(("Model", line.model))
-    return rows
-
-
 def added_line(unit) -> str:
     """When and by whom the asset was added, from its oldest movement."""
     movement = (db.session.query(InvMovement).filter(InvMovement.unit_id == unit.id)
@@ -96,20 +85,48 @@ def find_by_rows(unit) -> list[tuple[str, str]]:
     return rows
 
 
-def detail_rows(unit) -> list[tuple[str, str]]:
-    """The item settings that decide how this asset behaves, then its own field values.
+def kind_heading(kind) -> str:
+    return f"From the {kind.name} type"
 
-    The settings come from its Supply item: the asset type picks its fields, the
-    asset-tag rule and checklist decide what the Check station asks. Ownership
-    decides whether it is counted on home.
+
+def type_heading(unit, field=None) -> str:
+    """Name the asset type a field comes from. An item that changed type leaves older fields."""
+    kind = unit.item.gear_kind
+    if kind is None or (field is not None and field.gear_kind_id != kind.id):
+        return "From an earlier asset type"
+    return kind_heading(kind)
+
+
+def detail_groups(unit, show_cost: bool = False) -> list[tuple[str, list[tuple[str, str]]]]:
+    """The asset's details under headings that say where each group comes from.
+
+    A detail nobody has filled in keeps its row with empty text, so a blank is never
+    mistaken for hidden.
     """
     item = unit.item
+    rented = is_rented(unit)
     lines = len(active_check_items(item))
     check = (f"{lines} checklist line{'' if lines == 1 else 's'}" if lines
              else "Works or Broken")
-    rows = [("Item", item.item_name),
-            ("Asset type", item.gear_kind.name if item.gear_kind else "Not set"),
-            ("Needs an asset tag", "Yes" if item.needs_asset_tag else "No"),
-            ("Check", check)]
-    rows += _owner_rows(unit)
-    return rows + [(field.name, text) for field, text in unit_field_rows(unit) if text]
+    bought = [("Purchase date", show_purchase_date(unit.purchase_date))]
+    if show_cost:
+        bought.append(("Purchase cost", money(unit.purchase_cost_cents)))
+    if rented:
+        # A rental is not bought, so a blank here is not a gap.
+        bought = [row for row in bought + [("Rental reference", unit.rental_reference)] if row[1]]
+    groups = {"Every asset": [
+        ("Item", item.item_name),
+        ("Asset type", item.gear_kind.name if item.gear_kind else "Not set"),
+        ("Manufacturer", unit.manufacturer), ("Model", unit_model(unit)), *bought]}
+    for field, text in unit_field_rows(unit):
+        groups.setdefault(type_heading(unit, field), []).append((field.name, text))
+    held = {i.kind for i in unit.identifiers if i.retired_at is None}
+    expected = (INV_IDENT_VENDOR_TAG if rented else INV_IDENT_MAGFEST_TAG,
+                INV_IDENT_SERIAL, INV_IDENT_MAC)
+    groups["Tags and numbers"] = (
+        [row for row in find_by_rows(unit) if row[0] != "Name"]
+        + [(_FIXED_WORDS[kind], "") for kind in expected if kind not in held])
+    groups["Set on the item"] = [
+        ("Needs an asset tag", "Yes" if item.needs_asset_tag else "No"), ("Check", check)]
+    return [(heading, [(label, text or "") for label, text in rows])
+            for heading, rows in groups.items()]

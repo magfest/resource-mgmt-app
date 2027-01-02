@@ -1,6 +1,7 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% block title %}Print queue - Inventory{% endblock %}
-{% block content %}
+{% from "inventory/_showing.html" import showing, pager %}
+{% block inventory %}
 <h1>Print queue</h1>
 <div class="mb-16">
   {% for p, st in statuses %}
@@ -13,18 +14,20 @@
   <p class="muted">No active printers.</p>
   {% endfor %}
 </div>
+<div class="inv-showing"><p>{{ showing(first, first + jobs|length - 1, total, 'label that is waiting or failed', 'labels that are waiting or failed', ', newest first') }}
+  Not shown: labels already printed or cancelled. Print one again from its asset page or <a href="{{ url_for('inventory.labels') }}">Labels</a>.</p></div>
 {% if jobs %}
-<table>
+<table class="responsive-cards">
   <thead><tr><th>Printer</th><th>Number</th><th>Status</th><th>Error</th><th>Asked by</th><th>Queued (UTC)</th><th></th></tr></thead>
   <tbody>
   {% for j in jobs %}
     <tr>
-      <td>{{ j.printer.name }}{{ ' (inactive)' if not j.printer.is_active }}</td>
-      <td>{% if j.job_type == signin_card %}Sign-in card for {{ j.fields.name }}{% else %}<code>{{ j.code }}</code>{% endif %}</td>
-      <td>{{ j.status|capitalize }}</td>
-      <td>{{ j.error or '' }}</td>
-      <td class="muted">{{ users.get(j.performed_by_user_id) or ('Scanner' if j.device_id else '') }}</td>
-      <td class="muted">{{ j.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td data-label="Printer">{{ j.printer.name }}{{ ' (inactive)' if not j.printer.is_active }}</td>
+      <td data-label="Number">{% if j.job_type == signin_card %}Sign-in card for {{ j.fields.name }}{% else %}<code>{{ j.code }}</code>{% endif %}</td>
+      <td data-label="Status">{{ j.status|capitalize }}</td>
+      <td data-label="Error">{{ j.error or '' }}</td>
+      <td data-label="Asked by" class="muted">{{ users.get(j.performed_by_user_id) or ('Scanner' if j.device_id else '') }}</td>
+      <td data-label="Queued (UTC)" class="muted">{{ j.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
       <td>
         {% if j.status == failed and j.job_type != signin_card %}
         <form method="post" action="{{ url_for('inventory.reprint_job', job_id=j.id) }}">
@@ -49,7 +52,6 @@
   {% endfor %}
   </tbody>
 </table>
-{% else %}
-<p>No labels are waiting or failed.</p>
+{{ pager(page, pages, 'inventory.print_queue', {}) }}
 {% endif %}
 {% endblock %}

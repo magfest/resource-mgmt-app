@@ -302,7 +302,8 @@ def test_operator_sees_fields_but_cannot_save(client, inv, unit):
 def test_unit_without_gear_kind_points_to_items_page(client, unit):
     login(client, "test:invadmin")
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
-    assert "Set this item's asset type on the Items page to add fields." in page
+    assert "This item has no asset type" in page
+    assert f"/inv/admin/items/{unit.item_id}?tab=inventory" in page
 
 
 def test_units_search_shows_name_before_number(client, unit):
@@ -440,16 +441,15 @@ def test_unicode_digit_filter_is_ignored(client, inv):
         assert _ids_in(resp.get_data(as_text=True), units) == [u.id for u in units]
 
 
-def test_retired_units_are_hidden_until_searched_for_and_the_page_says_so(client, inv):
+def test_retired_units_are_hidden_and_the_page_says_so(client, inv):
     from app.inventory.ledger import set_condition
     kind, units = _tvs(inv)
     set_condition(units[0], "RETIRED")
     db.session.commit()
     login(client, "test:operator")
     page = client.get("/inv/admin/units", query_string={"kind": "TV"}).get_data(as_text=True)
-    assert "Retired assets are hidden." in page
+    assert "1 retired asset (" in page and "show=retired" in page
     assert units[0].id not in _ids_in(page, units)
-    assert "Retired assets are hidden." not in _search(client, "TV-1")
 
 
 def test_un_retiring_into_a_held_name_is_refused(client, inv, unit):
@@ -620,8 +620,10 @@ def test_kind_and_search_lists_load_related_rows_up_front(client, inv):
     login(client, "test:operator")
     _placed_tvs(inv, 0, 3)
     for args in ({"kind": "TV"}, {"q": "placed tv"}):
+        db.session.expire_all()
         few = _selects(lambda: client.get("/inv/admin/units", query_string=args))
         _placed_tvs(inv, len(db.session.query(InvUnit).all()), 4)
+        db.session.expire_all()
         more = _selects(lambda: client.get("/inv/admin/units", query_string=args))
         assert more == few, args
 
@@ -649,15 +651,15 @@ def test_unit_without_a_number_says_so_and_never_shows_its_database_id(client, n
     login(client, "test:operator")
     page = _search(client, "Lobby")
     assert "Lobby Laptop" in page
-    assert '<span class="muted">No number yet</span>' in page
+    assert "<small>No number yet</small>" in page
     assert f"unit {nameless_number.id}" not in page
 
 
 def test_unit_page_shows_the_internal_id_as_a_muted_line(client, nameless_number):
     login(client, "test:operator")
     page = client.get(f"/inv/admin/units/{nameless_number.id}?tab=edit").get_data(as_text=True)
-    assert (f'<div class="muted">Internal database ID: {nameless_number.id}. '
-            "For troubleshooting only; it is never printed or scanned.</div>") in page
+    assert (f'<p class="muted">Internal database ID: {nameless_number.id}. '
+            "For troubleshooting only; it is never printed or scanned.</p>") in page
     assert f"unit {nameless_number.id}" not in page
 
 
@@ -703,13 +705,14 @@ def test_units_page_lists_without_a_search(client, inv):
     assert _list(client).data.count(b'class="unit-row"') == 3
 
 
-def test_retired_units_show_only_when_searched_for(client, inv):
+def test_retired_units_show_only_when_asked_for(client, inv):
     _, units = _week_units(inv)
     units[0].condition = "RETIRED"
     db.session.commit()
     login(client, "test:operator")
     assert _list(client).data.count(b'class="unit-row"') == 2
-    assert _list(client, q="WK-000").data.count(b'class="unit-row"') == 1
+    assert _list(client, q="WK-000").data.count(b'class="unit-row"') == 0
+    assert _list(client, q="WK-000", show="retired").data.count(b'class="unit-row"') == 1
 
 
 def _check(unit, days_ago, status="CHECKED", event=None):
@@ -786,8 +789,7 @@ def test_units_list_has_the_new_columns(client, inv):
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
     heads = re.findall(r"<th>(.*?)</th>", page)
-    assert heads == ["Name", "Number", "Item", "Last checked",
-                     "Last seen", "Condition", "Where", "Flags"]
+    assert heads == ["Asset", "Item", "Owner", "Where", "Last checked", "Condition"]
     assert "Number and name" not in page and "This week" not in page
 
 
@@ -803,7 +805,7 @@ def test_units_list_cells_for_a_checked_named_unit(client, inv):
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
     stamp = local_day(datetime.utcnow() - timedelta(days=3))
-    assert f'<a href="/inv/admin/units/{u.id}">Front desk</a>' in page
+    assert f'href="/inv/admin/units/{u.id}">Front desk</a>' in page
     assert "WK-000" in page
     assert f"Works · {stamp}" in page
     assert "Back shelf" in page
@@ -822,8 +824,7 @@ def test_units_list_links_a_nameless_numberless_unit(client, inv):
     db.session.commit()
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
-    assert (f'<a href="/inv/admin/units/{u.id}"><span class="muted">No number yet</span></a>'
-            in page)
+    assert f'href="/inv/admin/units/{u.id}">No number yet</a>' in page
 
 
 def test_units_list_summary_line(client, inv):
@@ -837,7 +838,7 @@ def test_units_list_summary_line(client, inv):
     since = _since(10)
     page = _list(client, since=since).get_data(as_text=True)
     day = local_day(since_start(date.fromisoformat(since)))
-    assert f"2 assets, 2 of 2 checked since {day}, 1 broken" in page
+    assert "Showing all 2 assets." in page and f"2 of 2 checked since {day}, 1 broken." in page
 
 
 def test_units_list_says_so_when_the_date_cannot_be_used(client, inv):
@@ -868,7 +869,7 @@ def test_page_shows_where_and_counts(client, inv):
     _check(units[0], 2)
     login(client, "test:operator")
     page = _list(client, since=_since(10)).get_data(as_text=True)
-    assert "2 assets, 1 of 2 checked since" in page and ", 0 broken" in page
+    assert "1 of 2 checked since" in page and ", 0 broken." in page
     assert "C6TS Back shelf" in page
     assert ">More filters<" in page
 
@@ -893,7 +894,8 @@ def test_units_csv_headers(client, inv):
     login(client, "test:operator")
     first = _list(client, format="csv").get_data(as_text=True).splitlines()[0]
     assert first == ("Name,Number,Item,Model number,Last checked,"
-                     "Last checked at,Last seen,Condition,Where,Open flags")
+                     "Last checked at,Last seen,Condition,Where,Open flags,"
+                     "Owner,Manufacturer,Purchase date")
 
 
 def test_csv_neutralises_formulas(client, inv):
@@ -926,7 +928,7 @@ def test_local_iso_converts_utc():
 def test_csv_filename_uses_local_date(client, inv, monkeypatch):
     from datetime import date
     _week_units(inv, 1)
-    monkeypatch.setattr("app.routes.inventory.admin_units.local_today",
+    monkeypatch.setattr("app.routes.inventory.admin_asset_list.local_today",
                         lambda: date(2026, 12, 4))
     login(client, "test:operator")
     assert 'filename="assets-2026-12-04.csv"' in _list(client, format="csv").headers[
@@ -957,7 +959,7 @@ def test_pager_next_link_keeps_the_filters(client, inv):
     db.session.commit()
     login(client, "test:operator")
     page = _list(client, q="pager", kind="TV", show="not_checked").get_data(as_text=True)
-    href = unescape(re.search(r'<a href="([^"]*)">Next</a>', page).group(1))
+    href = unescape(re.search(r'href="([^"]*)">Next</a>', page).group(1))
     assert "q=pager" in href and "kind=TV" in href and "show=not_checked" in href
     assert "page=2" in href
 
@@ -1008,15 +1010,17 @@ def test_unit_page_status_says_works_with_local_time(client, inv):
     _prep(event, u, "CHECKED", datetime(2026, 12, 8, 15, 14))
     login(client, "test:operator")
     page = _page(client, u)
-    assert '<span class="works">Works</span> &middot; checked Dec 8 at 10:14 AM' in page
-    assert page.index("Last checked") < page.index('id="where"')
+    checked = page[page.index('id="checked"'):page.index("</dl>")]
+    assert '<span class="works">Works</span>' in checked
+    assert "Checked Dec 8 at 10:14 AM" in checked
 
 
 def test_unit_page_status_says_broken(client, inv):
     event, (u,) = _week_units(inv, 1)
     _prep(event, u, "FAILED_CHECK")
     login(client, "test:operator")
-    assert '<span class="broken">Broken</span> &middot; checked' in _page(client, u)
+    page = _page(client, u)
+    assert '<span class="broken">Broken</span>' in page and "<small>Checked " in page
 
 
 def test_unit_page_status_not_checked_has_no_time(client, inv):
@@ -1068,18 +1072,17 @@ def test_unit_page_counts_open_flags(client, unit):
     raise_flag(ACTOR, "LOOKUP", "DAMAGED", unit=unit)
     db.session.commit()
     page = _page(client, unit)
-    href = f"/inv/admin/units/{unit.id}#flags"
-    assert f'<a href="{href}" data-show-tab="about">1 open flag</a>' in page and 'id="flags"' in page
+    assert 'id="flags"' in page and "<h2>1 open flag</h2>" in page
     assert "1 open flags" not in page
 
 
-def test_page_opens_on_about(client, unit):
+def test_page_opens_on_the_four_answers(client, unit):
     login(client, "test:invadmin")
     page = _page(client, unit)
-    assert "Last checked" in page and 'id="where"' in page
-    assert "Assigned to: not tracked yet" in page
-    assert "Checked out to: not tracked yet" in page
-    assert "Allocated to: nothing" in page
+    answers = page[page.index('class="asset-answers"'):page.index("</dl>")]
+    for question in ("Where it is", "Who owns it", "Who has it", "Last checked"):
+        assert question in answers
+    assert "Not tracked yet" in answers and "Allocated to: nothing" in answers
 
 
 def test_asset_page_shows_its_allocation(client, alloc):
@@ -1096,17 +1099,18 @@ def test_asset_page_shows_its_allocation(client, alloc):
 def test_edit_tab_for_admin(client, unit):
     login(client, "test:invadmin")
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
-    assert 'name="condition"' in page and "Internal database ID" in page
+    assert 'name="condition"' in page and 'id="history"' not in page
 
 
-def test_unknown_tab_opens_about(client, unit):
+def test_an_unknown_or_old_tab_opens_the_page(client, unit):
     login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{unit.id}?tab=bogus").get_data(as_text=True)
-    start = page.index('class="tab-btn active"')
-    assert 'data-tab="about"' in page[start:start + 200]
+    for tab, jumps in (("bogus", False), ("about", False), ("notes", True), ("history", True)):
+        page = client.get(f"/inv/admin/units/{unit.id}?tab={tab}").get_data(as_text=True)
+        assert 'id="notes"' in page and 'id="history"' in page
+        assert (f'getElementById("{tab}").scrollIntoView()' in page) is jumps
 
 
-def test_edit_tab_for_operator_has_print_only(client, unit):
+def test_an_operator_asking_to_edit_gets_the_page(client, unit):
     login(client, "test:operator")
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     assert "Internal database ID" in page
@@ -1136,7 +1140,7 @@ def test_note_success_returns_to_notes_tab(client, unit):
     login(client, "test:operator")
     resp = client.post(f"/inv/admin/units/{unit.id}/notes",
                        data={"note_type": "PICKER", "body": "Invented"})
-    assert resp.headers["Location"].endswith("tab=notes")
+    assert resp.headers["Location"].endswith(f"/units/{unit.id}#notes")
 
 
 def test_notes_tab_shows_every_note_unfolded(client, unit):
@@ -1149,7 +1153,7 @@ def test_notes_tab_shows_every_note_unfolded(client, unit):
     page = _page(client, unit)
     assert "Show all notes" not in page
     assert all(f"Invented {i}" in page for i in range(4))
-    assert '<span class="tab-count">4</span>' in page and "Picker" in page
+    assert "Picker" in page
 
 
 def test_this_week_line_is_gone(client, inv):
@@ -1163,7 +1167,8 @@ def test_every_form_still_posts_where_it_did(client, inv):
     bare_unit = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "SN-FORMS1")], name="Forms unit")
     db.session.commit()
     login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{bare_unit.id}?tab=edit").get_data(as_text=True)
+    page = (client.get(f"/inv/admin/units/{bare_unit.id}?tab=edit").get_data(as_text=True)
+            + _page(client, bare_unit))
     base = f"/inv/admin/units/{bare_unit.id}"
     serial = next(i for i in bare_unit.identifiers if i.value == "SN-FORMS1")
     for suffix in ("/details", "/notes", "/print", "/give-number",
@@ -1211,11 +1216,12 @@ def test_unit_page_header_has_name_pill_and_number(client, inv):
     page = _page(client, u)
     head = page[page.index("<h1"):page.index("</h1>")]
     assert "MAG-TV-107" in head and "pill-approved" in head and "In service" in head
-    assert "A6TS" not in head and "A6TS" in page[page.index("</h1>"):page.index('class="request-tab-nav"')]
+    assert "A6TS" not in head
+    assert "A6TS" in page[page.index("</h1>"):page.index('class="asset-answers"')]
 
 
 def _subline(page):
-    head = page[page.index("</h1>"):page.index('class="request-tab-nav"')]
+    head = page[page.index("</h1>"):page.index('class="asset-answers"')]
     start = head.index('<div class="muted"')
     return head[head.index(">", start) + 1:head.index("</div>", start)]
 
@@ -1234,20 +1240,12 @@ def test_header_line_keeps_a_gear_type_with_its_own_name(client, inv):
     assert _subline(_page(client, _named_unit(inv))) == "Laptop · TV"
 
 
-def test_unit_page_has_four_tabs_and_opens_on_about(client, unit):
+def test_only_an_admin_sees_the_edit_button(client, unit):
+    href = f'href="/inv/admin/units/{unit.id}?tab=edit"'
     login(client, "test:invadmin")
-    page = _page(client, unit)
-    for tab in ("about", "notes", "history", "edit"):
-        assert f'data-tab="{tab}"' in page
-    assert 'class="tab-btn active"' in page
-    assert page.index('class="tab-btn active"') < page.index('data-tab="about"') < page.index('data-tab="notes"')
-
-
-def test_unit_page_opens_on_the_named_tab(client, unit):
-    login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
-    start = page.index('class="tab-btn active"')
-    assert 'data-tab="edit"' in page[start:start + 200]
+    assert f'{href}>Edit this asset</a>' in _page(client, unit)
+    login(client, "test:operator")
+    assert href not in _page(client, unit)
 
 
 def test_open_flags_show_a_callout_and_none_shows_nothing(client, unit):
@@ -1256,8 +1254,8 @@ def test_open_flags_show_a_callout_and_none_shows_nothing(client, unit):
     raise_flag(ACTOR, "LOOKUP", "DAMAGED", unit=unit)
     db.session.commit()
     page = _page(client, unit)
-    box = page[page.index('<div class="callout callout-action'):]
-    assert "1 open flag</a>" in box[:200] and "1 open flags" not in page
+    assert 'id="flags" class="callout callout-action' in page
+    assert "1 open flag<" in page and "1 open flags" not in page
 
 
 def test_last_checked_reads_a_check_under_another_event(client, inv):
@@ -1273,7 +1271,7 @@ def test_last_checked_reads_a_check_under_another_event(client, inv):
     login(client, "test:operator")
     page = _page(client, u)
     assert "Last checked" in page and '<span class="works">Works</span>' in page
-    assert f"checked {local_when(when)}" in page
+    assert f"Checked {local_when(when)}" in page
 
 
 def test_never_checked_unit_says_not_checked_yet(client, unit):
@@ -1285,14 +1283,14 @@ def test_add_note_lands_on_the_notes_tab(client, unit):
     login(client, "test:operator")
     resp = client.post(f"/inv/admin/units/{unit.id}/notes",
                        data={"note_type": "PICKER", "body": "Invented"})
-    assert resp.headers["Location"].endswith("tab=notes")
+    assert resp.headers["Location"].endswith(f"/units/{unit.id}#notes")
 
 
-def test_operator_edit_tab_holds_only_print_label(client, inv):
+def test_an_operator_can_print_but_not_edit(client, inv):
     bare = add_unit(inv.laptop, None, ACTOR, [("SERIAL", "SN-OPR1")], name="No number unit")
     db.session.commit()
     login(client, "test:invadmin")
-    assert "/give-number" in _page(client, bare)
+    assert "/give-number" in client.get(f"/inv/admin/units/{bare.id}?tab=edit").get_data(as_text=True)
     login(client, "test:operator")
     page = _page(client, bare)
     assert '/print"' in page
@@ -1303,7 +1301,7 @@ def test_operator_edit_tab_holds_only_print_label(client, inv):
 
 def test_edit_form_says_item(client, unit):
     login(client, "test:invadmin")
-    page = _page(client, unit)
+    page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     assert "<label>Item" in page and "Change item" in page
     assert "Item type" not in page
 
@@ -1348,37 +1346,30 @@ def test_unit_page_query_count_does_not_grow_with_history(client, inv):
     assert measured(big_id) == few
 
 
-def test_refused_note_returns_to_the_notes_tab(client, unit):
+def test_refused_note_returns_to_the_top_where_the_error_shows(client, unit):
     login(client, "test:operator")
     resp = client.post(f"/inv/admin/units/{unit.id}/notes",
                        data={"note_type": "PICKER", "body": ""})
-    assert resp.headers["Location"].endswith("tab=notes")
+    assert resp.headers["Location"].endswith(f"/units/{unit.id}")
+    page = client.get(resp.headers["Location"]).get_data(as_text=True)
+    assert "A note cannot be blank." in page
 
 
-def test_units_table_scrolls_instead_of_breaking_words(client, inv):
+def test_assets_table_stacks_on_a_phone(client, inv):
     _week_units(inv, 1)
     login(client, "test:operator")
     page = _list(client).get_data(as_text=True)
-    assert '<table class="units-table">' in page
-    assert "table-layout: auto" in page and "width: max-content" in page
+    assert '<table class="responsive-cards asset-list">' in page
+    assert all(f'data-label="{word}"' in page
+               for word in ("Owner", "Where", "Last checked", "Condition"))
 
 
 def test_retire_confirm_listener_runs_in_the_capture_phase(client, unit):
     login(client, "test:invadmin")
-    page = client.get(f"/inv/admin/units/{unit.id}").get_data(as_text=True)
+    page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     script = page[page.index("data-retire-confirm'"):]
     script = script[:script.index("</script>")]
     assert "e.stopPropagation();" in script and script.rstrip().endswith("}, true);")
-
-
-def test_open_flags_callout_opens_about_first(client, unit):
-    raise_flag(ACTOR, "LOOKUP", "DAMAGED", unit=unit)
-    db.session.commit()
-    for who in ("test:operator", "test:invadmin"):
-        login(client, who)
-        page = _page(client, unit)
-        assert f'#flags" data-show-tab="about">1 open flag</a>' in page
-        assert '.tab-btn[data-tab="' in page
 
 
 def test_csv_leaves_last_seen_empty_when_a_unit_was_never_seen(client, inv):
@@ -1394,7 +1385,7 @@ def test_csv_leaves_last_seen_empty_when_a_unit_was_never_seen(client, inv):
 def test_assets_list_and_page_use_the_new_words(client, unit):
     login(client, "test:invadmin")
     listing = client.get("/inv/admin/units").get_data(as_text=True)
-    assert "<h1>Assets</h1>" in listing and "<th>Number</th>" in listing
+    assert "<h1>Assets</h1>" in listing and "<th>Asset</th>" in listing
     assert "<th>Item</th>" in listing
     page = client.get(f"/inv/admin/units/{unit.id}?tab=edit").get_data(as_text=True)
     assert "<h2>Numbers</h2>" in page and "Change item" in page and "Add a number" in page
@@ -1417,10 +1408,10 @@ def test_assets_list_filters_found(client, inv, unit):
     assert other.condition == "IN_SERVICE"
 
 
-def test_assets_page_marks_the_found_button_pressed(client, inv, unit):
+def test_assets_page_keeps_found_picked(client, inv, unit):
     login(client, "test:invadmin")
     html = client.get("/inv/admin/units?show=found").get_data(as_text=True)
-    assert 'value="found" class="btn btn-small" aria-pressed="true"' in html
+    assert '<option value="found" selected>' in html
 
 
 def test_an_allocated_asset_cannot_change_item(client, alloc):
@@ -1448,7 +1439,7 @@ def test_a_rented_asset_on_a_line_keeps_its_item(client, inv):
     login(client, "test:invadmin")
     refusal = "This asset is on a rental, so its item cannot change."
     url = f"/inv/admin/units/{unit_id}"
-    page = client.get(url).get_data(as_text=True)
+    page = client.get(f"{url}?tab=edit").get_data(as_text=True)
     assert refusal in page and f"{url}/item" not in page
     assert "beside the asset's R number" in page
     assert "Model X" in client.get("/inv/admin/units?format=csv").get_data(as_text=True)

@@ -1,7 +1,7 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
 {% from "inventory/_lr_macros.html" import event_and_department %}
 {% block title %}LensRentals boxes - Inventory{% endblock %}
-{% block content %}
+{% block inventory %}
 <h1>LensRentals boxes</h1>
 <p class="muted">Each order belongs to one department. Boxes are scanned in at the Receive station and handed over unopened.</p>
 {% if is_inv_admin %}

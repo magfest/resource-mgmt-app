@@ -230,6 +230,6 @@ def test_move_unit_marks_a_lost_asset_found(inv):
 
     assert lost.condition == "FOUND"
     assert repair.condition == "REPAIR"
-    lines = [(line.who, line.text) for line in unit_history(lost)]
+    lines = [(line.who, line.text) for line in unit_history(lost, show_cost=False)]
     assert ("Invadmin", "changed the condition from Lost to Found") in lines
-    assert not any("condition" in line.text for line in unit_history(repair))
+    assert not any("condition" in line.text for line in unit_history(repair, show_cost=False))

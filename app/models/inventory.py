@@ -7,9 +7,11 @@ stock only as of October 2026; a NULL owner_department_id means FestOps.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Integer
+from sqlalchemy.orm import validates
 
 from app import db
 from app.models.constants import (
@@ -203,6 +205,13 @@ class InvLrBox(db.Model):
     received_shift = db.relationship("InvShift")
 
 
+def name_sort_key(key: str | None) -> str | None:
+    """Pad each number in a name key to 8 digits, so TV 2 sorts before TV 10."""
+    if key is None:
+        return None
+    return re.sub(r"[0-9]+", lambda m: (m[0].lstrip("0") or "0").zfill(8), key)
+
+
 class InvUnit(db.Model):
     """One serialized unit, such as a laptop or a whiteboard."""
     __tablename__ = "inv_units"
@@ -231,6 +240,19 @@ class InvUnit(db.Model):
     name = db.Column(db.String(64), nullable=True)
     # Lowercased name with spaces collapsed; the unique index runs on this.
     name_key = db.Column(db.String(64), nullable=True)
+    # Set from name_key below. 64 characters hold at most 32 numbers of 8 digits each.
+    name_sort = db.Column(db.String(320), nullable=True)
+    # NULL means FestOps. Owner is a label and grants no access; a rental has none.
+    owner_department_id = db.Column(
+        db.Integer, db.ForeignKey("departments.id", name="fk_inv_units_owner_department_id"),
+        nullable=True, index=True,
+    )
+    model = db.Column(db.String(128), nullable=True)
+    manufacturer = db.Column(db.String(128), nullable=True)
+    # 2024, 2024-03 or 2024-03-15, so text order is date order.
+    purchase_date = db.Column(db.String(10), nullable=True)
+    # Shown to inventory admins only, on pages, history and CSVs.
+    purchase_cost_cents = db.Column(db.Integer, nullable=True)
     notes = db.Column(db.Text, nullable=True)
     # Free text carried over from the old tech exports. Kept apart from notes
     # so an import never overwrites what a person typed.
@@ -238,6 +260,7 @@ class InvUnit(db.Model):
 
     item = db.relationship("SupplyItem")
     rental_line = db.relationship("InvRentalLine")
+    owner_department = db.relationship("Department")
     current_container = db.relationship("InvContainer")
     identifiers = db.relationship("InvUnitIdentifier", backref="unit",
                                   order_by="InvUnitIdentifier.id")
@@ -250,6 +273,11 @@ class InvUnit(db.Model):
             sqlite_where=db.text(_LIVE_NAME_KEY),
         ),
     )
+
+    @validates("name_key")
+    def _sort_with_name(self, _, key):
+        self.name_sort = name_sort_key(key)
+        return key
 
 
 class InvUnitIdentifier(db.Model):
@@ -973,7 +1001,7 @@ class InvGearKind(db.Model):
                           server_default=db.true())
 
     fields = db.relationship("InvField", backref="gear_kind",
-                             order_by="InvField.position")
+                             order_by="(InvField.position, InvField.id)")
 
 
 class InvField(db.Model):
@@ -998,7 +1026,7 @@ class InvField(db.Model):
     label_text = db.Column(db.String(16), nullable=True)
 
     choices = db.relationship("InvFieldChoice", backref="field",
-                              order_by="InvFieldChoice.position")
+                              order_by="(InvFieldChoice.position, InvFieldChoice.id)")
 
     __table_args__ = (
         db.UniqueConstraint("gear_kind_id", "code", name="uq_inv_fields_kind_code"),

@@ -36,10 +36,12 @@ def items():
             .options(joinedload(SupplyItem.gear_kind))
             .filter(SupplyItem.is_active.is_(not show_inactive))
             .order_by(SupplyCategory.name, SupplyItem.item_name).all())
+    left_out = (db.session.query(SupplyItem)
+                .filter(SupplyItem.is_active.is_(show_inactive)).count())
     categories = (db.session.query(SupplyCategory).filter_by(is_active=True)
                   .order_by(SupplyCategory.name).all())
     return render_inventory_page("inventory/items.html", items=rows, categories=categories,
-                                 show_inactive=show_inactive,
+                                 show_inactive=show_inactive, left_out=left_out,
                                  rights=item_rights(get_user_ctx()))
 
 
@@ -114,7 +116,8 @@ def set_gear_kind(item_id: int):
         return redirect(url_for("inventory.item_page", item_id=item.id, tab="inventory"))
     raw = request.form.get("gear_kind_id", type=int)
     kind = db.session.get(InvGearKind, raw) if raw else None
-    if raw and kind is None:
+    offered = kind is not None and (kind.is_active or kind.id == item.gear_kind_id)
+    if raw and not offered:
         flash("Pick an asset type from the list.", "error")
         return redirect(url_for("inventory.item_page", item_id=item.id, tab="inventory"))
     item.gear_kind_id = kind.id if kind else None

@@ -1,92 +1,118 @@
-{% extends "layout/base.html" %}
+{% extends "inventory/_page.html" %}
+{% from "inventory/_showing.html" import showing, pager %}
 {% block title %}Assets - Inventory{% endblock %}
-{% block content %}
-<h1>Assets</h1>
-{% macro page_link(n) %}{{ url_for('inventory.units', page=n, **keep) }}{% endmacro %}
-<form method="get" class="card mb-16">
-  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end;">
-    <label style="flex: 2 1 220px;">Find an asset by name, number, serial number or MAC
-      <input type="text" name="q" value="{{ q }}" maxlength="128" autofocus>
+{% macro option(value, word, name) %}<option value="{{ value }}"{% if values.get(name) == value|string %} selected{% endif %}>{{ word }}</option>{% endmacro %}
+{% block inventory %}
+<div class="asset-head">
+  <h1>Assets</h1>
+  <a class="btn" href="{{ url_for('inventory.asset_new') }}">Add an asset</a>
+</div>
+{% set more_open = filters.kind or filters.show in ('checked', 'not_checked') or filters.fell_back %}
+<form method="get" id="asset-filters">
+  <div class="inv-filters">
+    <label class="wide">Search
+      <input type="search" name="q" value="{{ values.get('q', '') }}" maxlength="128" placeholder="Name, number, serial, MAC or model" autofocus>
     </label>
-    <label style="flex: 1 1 140px;">Asset type
-      <select name="kind" id="kind-select">
-        <option value="">Any</option>
-        {% for k in kinds %}<option value="{{ k.code }}"{% if kind and kind.id == k.id %} selected{% endif %}>{{ k.name }}</option>{% endfor %}
-      </select>
+    <label>Item
+      <select name="item"><option value="">Any item</option>
+        {% for i in choices['items'] %}{{ option(i.id, i.item_name, 'item') }}{% endfor %}</select>
     </label>
-    <button type="submit" class="btn btn-small">Search</button>
-    <label style="flex: 1 1 140px;">Since
-      <input type="date" name="since" value="{{ since }}">
+    <label>Location
+      <select name="place"><option value="">Anywhere</option>{{ option('none', 'Not placed yet', 'place') }}
+        {% for c, path in choices.places %}{{ option(c.id, path, 'place') }}{% endfor %}</select>
     </label>
-    {% for value, word in show_buttons %}
-    <button type="submit" name="show" value="{{ value }}" class="btn btn-small"{% if show == value %} aria-pressed="true" style="font-weight: bold;"{% endif %}>{{ word }}</button>
-    {% endfor %}
+    <label>Owner
+      <select name="owner"><option value="">Any owner</option>{{ option('festops', 'FestOps', 'owner') }}{{ option('rented', 'Rented', 'owner') }}
+        {% for d in choices.owners %}{{ option(d.id, d.name, 'owner') }}{% endfor %}</select>
+    </label>
+    <label>Status
+      <select name="show"><option value="">All but retired</option>
+        {% for value, word in status_words.items() %}{{ option(value, word, 'show') }}{% endfor %}</select>
+    </label>
+    <button type="submit" class="btn btn-primary">Search</button>
   </div>
-  {% if filter_fields %}
-  <details class="mt-8">
+  <details class="inv-more"{% if more_open %} open{% endif %}>
     <summary>More filters</summary>
-    {% for f in filter_fields %}
-    <label>{{ f.name }}
-      <select name="f_{{ f.id }}">
-        <option value="">Any</option>
-        {% if f.field_type == 'BOOL' %}
-          <option value="yes"{% if chosen.get(f.id) == 'yes' %} selected{% endif %}>Yes</option>
-          <option value="no"{% if chosen.get(f.id) == 'no' %} selected{% endif %}>No</option>
-        {% else %}
-          {% for c in f.choices %}<option value="{{ c.id }}"{% if chosen.get(f.id) == c.id|string %} selected{% endif %}>{{ c.label }}</option>{% endfor %}
-        {% endif %}
-      </select>
-    </label>
-    {% endfor %}
+    <div class="inv-filters">
+      <label>Asset type
+        <select name="kind" id="kind-select"><option value="">Any type</option>
+          {% for k in choices.kinds %}{{ option(k.code, k.name, 'kind') }}{% endfor %}</select>
+      </label>
+      {% for f in filters.fields %}
+      {% set name = 'f_%d' % f.id %}
+      <label>{{ f.name }}
+        <select name="{{ name }}"><option value="">Any</option>
+          {% if f.field_type == 'BOOL' %}{{ option('yes', 'Yes', name) }}{{ option('no', 'No', name) }}
+          {% else %}{% for c in f.choices %}{{ option(c.id, c.label, name) }}{% endfor %}{% endif %}</select>
+      </label>
+      {% endfor %}
+      <label>Count checks since
+        <input type="date" name="since" value="{{ filters.day.isoformat() }}" max="{{ today }}">
+      </label>
+    </div>
+    {% if not filters.kind %}<p class="muted">Pick an asset type to filter on its own fields.</p>{% endif %}
   </details>
-  {% else %}
-  <details class="mt-8">
-    <summary>More filters</summary>
-    <p class="muted">Pick an asset type to filter on its fields.</p>
-  </details>
-  {% endif %}
 </form>
 <script nonce="{{ csp_nonce }}">
   document.getElementById('kind-select').addEventListener('change', function () {
     this.form.submit();
   });
 </script>
-{% if fell_back %}<p class="muted">That date could not be used, so this shows the last 30 days.</p>{% endif %}
-{% if not q %}<p class="muted">Retired assets are hidden.</p>{% endif %}
-<p>{{ total }} asset{{ '' if total == 1 else 's' }}, {{ checked }} of {{ counted }} checked since {{ since_word }}, {{ broken }} broken
-  &middot; <a href="{{ url_for('inventory.units', format='csv', **keep) }}">Download CSV</a></p>
-<style nonce="{{ csp_nonce }}">
-  .units-table { table-layout: auto; width: max-content; min-width: 100%; }
-  .units-table th, .units-table td { overflow-wrap: normal; word-wrap: normal; }
-  .units-table th, .units-table .nowrap { white-space: nowrap; }
-</style>
-<div style="overflow-x: auto;">
-<table class="units-table">
-  <thead><tr><th>Name</th><th>Number</th><th>Item</th><th>Last checked</th><th>Last seen</th><th>Condition</th><th>Where</th><th>Flags</th></tr></thead>
+{% if filters.fell_back %}<p class="muted">That date could not be used, so this shows the last 30 days.</p>{% endif %}
+
+{% if filters.chosen %}
+<div class="inv-chips">
+  {% for c in filters.chosen %}<a class="inv-chip" href="{{ url_for('inventory.units', **filters.args(without=c)) }}"><span class="sr-only">Remove </span>{{ c.label }}: {{ c.word }}</a>{% endfor %}
+  {% if filters.chosen|length > 1 %}<a href="{{ url_for('inventory.units') }}">Clear all filters</a>{% endif %}
+</div>
+{% endif %}
+
+<div class="inv-showing">
+  <div>
+    <p>{{ showing(first, first + rows|length - 1, total, 'asset', 'assets') }}
+      {% if counted %}{{ checked }} of {{ counted }} checked since {{ since_word }}, {{ broken }} broken.{% endif %}</p>
+    {% if retired or unmatched %}
+    <p>Not shown:
+      {% if retired %}{{ retired }} retired asset{{ '' if retired == 1 else 's' }} (<a href="{{ url_for('inventory.units', **filters.args(show='retired')) }}">show retired</a>){{ ' and' if unmatched else '.' }}{% endif %}
+      {% if unmatched %}{{ unmatched }} asset{{ ' that does' if unmatched == 1 else 's that do' }} not match your filters.{% endif %}</p>
+    {% endif %}
+  </div>
+  {% if total %}<p><a href="{{ url_for('inventory.units', **filters.args(format='csv')) }}">Download these as CSV</a></p>{% endif %}
+</div>
+
+{% if is_inv_admin and filters.chosen and total %}
+<details class="inv-more">
+  <summary>Set the owner of {{ 'this asset' if total == 1 else 'these %d assets' % total }}</summary>
+  <form method="get" action="{{ url_for('inventory.units_owner') }}" class="inv-filters">
+    {% for name, value in filters.args().items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <label>New owner
+      <select name="new_owner" required><option value="">Pick an owner</option><option value="festops">FestOps</option>
+        {% for d in new_owners %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit" class="btn">Review the change</button>
+  </form>
+</details>
+{% endif %}
+
+{% if rows %}
+<table class="responsive-cards asset-list">
+  <thead><tr><th>Asset</th><th>Item</th><th>Owner</th><th>Where</th><th>Last checked</th><th>Condition</th></tr></thead>
   <tbody>
   {% for r in rows %}
-    {% set page_url = url_for('inventory.unit_page', unit_id=r.unit.id) %}
+    {% set u = r.unit %}
+    {% set owner = owner_name(u) %}
     <tr class="unit-row">
-      <td>{% if r.unit.name %}<a href="{{ page_url }}">{{ r.unit.name }}</a>{% endif %}</td>
-      <td>{% if r.number %}{% if r.unit.name %}{{ r.number }}{% else %}<a href="{{ page_url }}">{{ r.number }}</a>{% endif %}{% elif r.unit.name %}<span class="muted">No number yet</span>{% else %}<a href="{{ page_url }}"><span class="muted">No number yet</span></a>{% endif %}</td>
-      <td>{{ r.unit.item.item_name }}</td>
-      <td class="nowrap">{% if r.check_word %}{{ r.check_word }} · {{ r.checked_day }}{% else %}Never{% endif %}</td>
-      <td class="nowrap">{{ r.seen_day or 'Never' }}</td>
-      <td>{{ condition_words.get(r.unit.condition, r.unit.condition) }}</td>
-      <td>{{ r.where }}</td>
-      <td>{% if r.open_flags %}{{ r.open_flags }} open{% else %}<span class="muted">None</span>{% endif %}</td>
+      <td class="cell-stack"><a class="asset-name" href="{{ url_for('inventory.unit_page', unit_id=u.id) }}">{{ u.name or r.number or 'No number yet' }}</a>
+        {% if u.name %}<small>{{ r.number or 'No number yet' }}</small>{% endif %}</td>
+      <td class="cell-stack">{{ u.item.item_name }}<small>{{ unit_model(u) or 'Model not recorded' }}</small></td>
+      <td data-label="Owner"><div>{% if owner %}{{ owner }}{% else %}{{ u.vendor_name or 'Vendor not recorded' }}<small>Rented</small>{% endif %}</div></td>
+      <td data-label="Where"><div>{{ r.where }}</div></td>
+      <td data-label="Last checked"><div>{% if r.check_word %}{{ r.check_word }} · {{ r.checked_day }}{% else %}Never{% endif %}<small>{{ 'Last seen ' ~ r.seen_day if r.seen_day else 'Never seen' }}</small></div></td>
+      <td data-label="Condition"><div><span class="pill {{ condition_pills.get(u.condition, 'pill-draft') }}">{{ condition_words.get(u.condition, u.condition) }}</span>{% if r.open_flags %}<small><a href="{{ url_for('inventory.unit_page', unit_id=u.id, _anchor='flags') }}">{{ r.open_flags }} open flag{{ '' if r.open_flags == 1 else 's' }}</a></small>{% endif %}</div></td>
     </tr>
-  {% else %}
-    <tr><td colspan="8" class="muted">No asset matches.</td></tr>
   {% endfor %}
   </tbody>
 </table>
-</div>
-{% if pages > 1 %}
-<p>
-  {% if page > 1 %}<a href="{{ page_link(page - 1) }}">Previous</a>{% endif %}
-  Page {{ page }} of {{ pages }}
-  {% if page < pages %}<a href="{{ page_link(page + 1) }}">Next</a>{% endif %}
-</p>
 {% endif %}
+{{ pager(page, pages, 'inventory.units', filters.args()) }}
 {% endblock %}

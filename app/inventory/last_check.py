@@ -17,7 +17,7 @@ from app.inventory.printing import INV_LOCAL_TZ, local_today
 from app.models import InvCheck, InvMovement, InvPrepStatus, InvUnit, InvUnitIdentifier
 from app.models.constants import (
     INV_CHECK_OPEN, INV_CHECK_VOIDED, INV_CONDITION_FOUND, INV_CONDITION_IN_SERVICE,
-    INV_CONDITION_REPAIR,
+    INV_CONDITION_LOST, INV_CONDITION_REPAIR,
     INV_CONDITION_RETIRED, INV_OWNERSHIP_OWNED, INV_PREP_CHECKED, INV_PREP_FAILED_CHECK,
     INV_PREP_VOIDED,
 )
@@ -26,7 +26,12 @@ CHECK_WORKS = "WORKS"
 CHECK_BROKEN = "BROKEN"
 CHECK_WORDS = {CHECK_WORKS: "Works", CHECK_BROKEN: "Broken"}
 
-CHECK_FILTERS = ("checked", "not_checked", "broken", "no_number", "found")
+# Filters that read the asset's lasting condition, not its checks.
+CONDITION_FILTERS = {
+    "in_service": INV_CONDITION_IN_SERVICE, "repair": INV_CONDITION_REPAIR,
+    "lost": INV_CONDITION_LOST, "found": INV_CONDITION_FOUND, "retired": INV_CONDITION_RETIRED,
+}
+CHECK_FILTERS = ("checked", "not_checked", "broken", "no_number", *CONDITION_FILTERS)
 
 
 def _latest_ids():
@@ -130,8 +135,8 @@ def check_filter(show: str, since: datetime):
         return true()
     if show == "no_number":
         return and_(InvUnit.ownership == INV_OWNERSHIP_OWNED, ~_has_number())
-    if show == "found":
-        return InvUnit.condition == INV_CONDITION_FOUND
+    if show in CONDITION_FILTERS:
+        return InvUnit.condition == CONDITION_FILTERS[show]
     row = _latest_row_of_unit()
     if show == "checked":
         clause = row.filter(InvPrepStatus.created_at >= since).exists()
