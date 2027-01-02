@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app import db
 from app.inventory.checks import finish_check, open_check_for, put_away, unit_code
-from app.inventory.labels import PREFIX_ASSET, issue
+from app.inventory.labels import PREFIX_ASSET, PREFIX_RENTAL, issue
 from app.inventory.ledger import (
     NUMBER_KINDS, Actor, InventoryError, add_identifier, move_unit, savepoint,
 )
@@ -76,7 +76,7 @@ def number_refusal(unit: InvUnit) -> str | None:
     """
     if unit.condition == INV_CONDITION_RETIRED:
         return "A retired asset cannot be given a number."
-    if unit.ownership != INV_OWNERSHIP_OWNED:
+    if unit.ownership != INV_OWNERSHIP_OWNED and unit.rental_line_id is None:
         return "A rented asset gets no number yet."
     # Queried, not read from unit.identifiers, which may be loaded and stale.
     if (db.session.query(InvUnitIdentifier.id)
@@ -98,7 +98,9 @@ def tag_required(unit: InvUnit) -> bool:
 
 
 def give_unit_number(unit: InvUnit) -> str:
-    """Issue a new A code for a unit with none, store it as its number, and return it.
+    """Issue a new code for a unit with none, store it as its number, and return it.
+
+    An asset on a rental line gets an R code for that rental's event; others get an A code.
 
     A second click reaches add_identifier or the registry's one-ACTIVE-row index and
     is refused there; replace_number would swap the number instead.
@@ -106,14 +108,21 @@ def give_unit_number(unit: InvUnit) -> str:
     refusal = number_refusal(unit)
     if refusal:
         raise InventoryError(refusal)
+    line = unit.rental_line
     with savepoint():
-        code = issue(PREFIX_ASSET, INV_CODE_ENTITY_UNIT, unit.id)
+        code = (issue(PREFIX_RENTAL, INV_CODE_ENTITY_UNIT, unit.id, line.order.event_cycle_id)
+                if line is not None else issue(PREFIX_ASSET, INV_CODE_ENTITY_UNIT, unit.id))
         add_identifier(unit, INV_IDENT_FESTOPS_LABEL, code)
     return code
 
 
 def needs_info_label(unit: InvUnit) -> bool:
-    """True when the unit has a number and no current, usable info label job."""
+    """True when an owned unit has a number and no current, usable info label job.
+
+    A rented asset's label prints only when someone asks for it.
+    """
+    if unit.ownership != INV_OWNERSHIP_OWNED:
+        return False
     number = unit_number(unit)
     if number is None:
         return False

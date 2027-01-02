@@ -1,4 +1,5 @@
-// Receive station for owned assets: set up once, then scan each asset and stick on its label.
+// Receive station: set up once, then scan each asset. An owned asset gets a label every time;
+// a rental gets one only when the person asks, or when it has no number to scan.
 // The scan order is chosen at setup because tags have no format; the app cannot tell a tag
 // from a serial by reading it. All text from the server or from people goes in with textContent.
 (function (root) {
@@ -6,13 +7,18 @@
 
   var MAX_SERIAL = 64;  // the label prints at most 64 characters and must never cut a serial
   var STEPS = {BOTH: ['tag', 'serial'], TAG: ['tag'], SERIAL: ['serial']};
-  var STEP_TEXT = {tag: 'Scan the ASSET TAG', serial: 'Scan the SERIAL'};
-  var SKIP_TEXT = {tag: 'Skip asset tag', serial: 'Skip serial'};
+  var OWNED = 'OWNED';
+  var RENTAL = 'RENTAL';
+  var TAG_NAME = {OWNED: 'asset tag', RENTAL: 'vendor tag'};
   var MODE_TEXT = {BOTH: 'Asset tag, then serial', TAG: 'Asset tag only', SERIAL: 'Serial only'};
   var MESSAGES = {
-    sameCode: 'That is the same number as the asset tag. Scan the SERIAL.',
     notStarted: 'Press Start scanning first.',
     needItem: 'Choose an item first.',
+    stillSaving: 'Still saving. Try again in a moment.',
+    needRental: 'Choose a rental first.',
+    noRentals: 'No open rentals. An inventory admin adds them on the Rentals page.',
+    needsLabel: 'No tag or serial. It needs a label.',
+    shared: 'Another asset has this number too. Print a label.',
     noItems: 'No serialized item matches that.',
     cancelled: 'Not saved.',
     serialLong: 'That serial is longer than ' + MAX_SERIAL + ' characters. It cannot print whole.'
@@ -24,8 +30,9 @@
 
   // The numbers for one asset. scan() and skip() return {kind: 'hold'}, {kind: 'refuse', message},
   // or {kind: 'submit', payload: {tag, serial}}. A skipped step sends no value; the server
-  // gives every asset an A code, so a missing tag leaves the asset with that number alone.
-  function createLoop(mode) {
+  // gives every asset an A or R code, so a missing tag leaves the asset with that number alone.
+  function createLoop(mode, source) {
+    var tagName = TAG_NAME[source] || TAG_NAME.OWNED;
     var steps = STEPS[mode] || STEPS.BOTH;
     var index = 0;
     var held = {tag: null, serial: null};
@@ -38,13 +45,13 @@
     }
     return {
       step: function () { return steps[index]; },
-      prompt: function () { return STEP_TEXT[steps[index]]; },
-      skipText: function () { return SKIP_TEXT[steps[index]]; },
+      prompt: function () { return 'Scan the ' + (steps[index] === 'tag' ? tagName.toUpperCase() : 'SERIAL'); },
+      skipText: function () { return 'Skip ' + (steps[index] === 'tag' ? tagName : 'serial'); },
       held: function () { return {tag: held.tag, serial: held.serial}; },
       scan: function (code) {
         var step = steps[index];
         if (step === 'serial' && held.tag && sameCode(held.tag, code)) {
-          return {kind: 'refuse', message: MESSAGES.sameCode};
+          return {kind: 'refuse', message: 'That is the same number as the ' + tagName + '. Scan the SERIAL.'};
         }
         if (step === 'serial' && String(code).trim().length > MAX_SERIAL) {
           return {kind: 'refuse', message: MESSAGES.serialLong};
@@ -52,6 +59,8 @@
         return advance(step, code);
       },
       skip: function () { return advance(steps[index], null); },
+      // Back to the last step with the earlier numbers kept.
+      redo: function () { index = steps.length - 1; held[steps[index]] = null; },
       reset: function () { index = 0; held = {tag: null, serial: null}; }
     };
   }
@@ -69,10 +78,12 @@
       busy: function () { return tail !== null; },
       run: function (fn) {
         var result = (tail || Promise.resolve()).then(fn);
-        var mine = result.then(function () {}, function () {});
+        var mine = result.then(function () {}, function () {}).then(function () {
+          if (tail === mine) { tail = null; }
+        });
         tail = mine;
-        mine.then(function () { if (tail === mine) { tail = null; } });
-        return result;
+        // The gate is free again by the time the caller hears back.
+        return mine.then(function () { return result; });
       }
     };
   }
@@ -87,14 +98,23 @@
   var panel = document.getElementById('panel');
   var field = document.getElementById('scan-input');
 
-  var setup = {item: null, mode: 'BOTH', location: null, target: null, bulk: true};
+  // `line` is the rental line being received, as the server listed it, with its live count.
+  var setup = {source: OWNED, line: null, item: null, mode: 'BOTH', location: null, target: null,
+               bulk: true};
   var running = false;     // the scan loop is showing; false while setup is
   var locating = false;    // setup is waiting for a container scan
   var loop = createLoop(setup.mode);
   var done = 0;
-  var last = null;         // {unit_id, code} of the unit received last
+  // The asset received last: {unit_id, code, line, scanned}. `line` is a rental line's id and
+  // `scanned` the code that saved it.
+  var last = null;
   var note = null;         // {code, text, waiting} outcome shown above the buttons
   var already = null;      // the answer's `already` while the Already received screen shows
+  var unnumbered = false;  // the No tag or serial screen shows
+  // One request id for a piece with no number, kept until something saves. If a reply is lost
+  // and the person cancels, tapping again repeats the request and cannot make a second asset.
+  var unnumberedId = null;
+  var scanned = null;      // the code being handled
   var busy = false;        // a Reprint or Undo is in flight
   var gate = createGate(); // scans and Skip run through it, one at a time
 
@@ -114,15 +134,27 @@
 
   function refocus() { field.focus(); }
 
+  function isRental() { return setup.source === RENTAL; }
+
+  function orderName(line) {
+    return line.vendor + (line.reference ? ', order ' + line.reference : '');
+  }
+
+  function lineName(line) {
+    return orderName(line) + ': ' + line.item + (line.model ? ', ' + line.model : '');
+  }
+
   function progressNode() {
-    var p = progress(done, setup.target);
+    var count = isRental() ? setup.line.received : done;
+    var target = isRental() ? setup.line.expected : setup.target;
+    var p = progress(count, target);
     var node = el('div', 'rcv-progress' + (p.over ? ' over' : ''), p.text);
-    if (p.over) { node.appendChild(el('span', 'rcv-flag', ' over the target')); }
-    if (!setup.target) { return node; }
+    if (p.over) { node.appendChild(el('span', 'rcv-flag', isRental() ? ' more than expected' : ' over the target')); }
+    if (!target) { return node; }
     var wrap = el('div');
     var bar = el('div', 'rcv-bar' + (p.over ? ' over' : ''));
     var fill = el('i');
-    fill.style.width = Math.min(100, Math.round(done / setup.target * 100)) + '%';
+    fill.style.width = Math.min(100, Math.round(count / target * 100)) + '%';
     bar.appendChild(fill);
     wrap.appendChild(node);
     wrap.appendChild(bar);
@@ -130,7 +162,7 @@
   }
 
   function summary() {
-    var parts = [setup.item ? setup.item.name : ''];
+    var parts = [isRental() ? lineName(setup.line) : setup.item ? setup.item.name : ''];
     if (setup.location) { parts.push(setup.location.code); }
     return parts.filter(Boolean).join(' · ');
   }
@@ -139,6 +171,7 @@
     var box = el('div', 'rcv-note');
     if (!note) { return box; }
     box.appendChild(el('div', 'rcv-note-line', note.text));
+    if (note.warning) { box.appendChild(el('div', 'rcv-wait', note.warning)); }
     if (note.waiting) {
       box.appendChild(el('div', 'rcv-wait', 'Waiting for printer'));
       if (note.code) {
@@ -150,7 +183,8 @@
 
   function footer() {
     var row = el('div', 'rcv-foot');
-    var reprint = button('Reprint last', 'rcv-small', reprintLast);
+    var rented = last ? last.line : isRental();
+    var reprint = button(rented ? 'Print label' : 'Reprint last', 'rcv-small', reprintLast);
     var undo = button('Undo last', 'rcv-small', undoLast);
     reprint.disabled = undo.disabled = !last;
     row.appendChild(reprint);
@@ -176,11 +210,26 @@
       box.appendChild(el('div', 'rcv-sub', 'Nothing was created'));
       // A scan clears `already` while this screen shows; the button keeps its own copy.
       var shown = already;
-      box.appendChild(button(shown.code ? 'Reprint ' + shown.code : 'Reprint label', 'rcv-big', function () {
+      var words = isRental() ? 'Print label' : shown.code ? 'Reprint ' + shown.code : 'Reprint label';
+      box.appendChild(button(words, 'rcv-big', function () {
         reprint(shown.unit_id, shown.code);
       }));
       box.appendChild(button('Keep scanning', 'rcv-big', function () {
         already = null;
+        render();
+        refocus();
+      }));
+      panel.appendChild(box);
+      return;
+    }
+    if (unnumbered) {
+      box.appendChild(el('div', 'rcv-head', summary()));
+      box.appendChild(progressNode());
+      box.appendChild(el('div', 'rcv-step', MESSAGES.needsLabel));
+      box.appendChild(button('Receive and print label', 'rcv-big', receiveUnnumbered));
+      box.appendChild(button('Go back', 'rcv-big', function () {
+        if (gate.busy()) { return; }
+        unnumbered = false;
         render();
         refocus();
       }));
@@ -192,10 +241,14 @@
     box.appendChild(noteNode());
     box.appendChild(el('div', 'rcv-step', loop.prompt()));
     var held = loop.held();
-    if (held.tag) { box.appendChild(el('div', 'rcv-held', 'Asset tag: ' + held.tag + ' ✓')); }
+    if (held.tag) { box.appendChild(el('div', 'rcv-held', (isRental() ? 'Vendor tag: ' : 'Asset tag: ') + held.tag + ' ✓')); }
     box.appendChild(button(loop.skipText(), 'rcv-skip', skip));
     box.appendChild(footer());
     box.appendChild(button('Change setup', 'rcv-link', function () {
+      if (gate.busy()) {
+        S.showMessage(MESSAGES.stillSaving, 'info');
+        return;
+      }
       running = false;
       already = null;
       loop.reset();
@@ -215,9 +268,38 @@
   function renderSetup() {
     panel.textContent = '';
     var box = el('div', 'rcv');
-    box.appendChild(el('div', 'rcv-title', 'Receive owned assets'));
-    if (done > 0) { box.appendChild(progressNode()); }
+    box.appendChild(el('div', 'rcv-title', isRental() ? 'Receive rentals' : 'Receive owned assets'));
+    if (isRental() ? setup.line : done > 0) { box.appendChild(progressNode()); }
     box.appendChild(noteNode());
+    box.appendChild(sourceNode());
+    if (isRental()) {
+      box.appendChild(row('Rental', setup.line ? lineName(setup.line) : 'Choose rental', chooseLine));
+      box.appendChild(locationNode());
+    } else {
+      renderOwnedSetup(box);
+    }
+    box.appendChild(button('Start scanning', 'rcv-go', start));
+    box.appendChild(footer());
+    panel.appendChild(box);
+  }
+
+  function sourceNode() {
+    var wrap = el('div', 'rcv-row');
+    wrap.appendChild(el('div', 'rcv-label', 'What you are receiving'));
+    [[OWNED, 'Owned'], [RENTAL, 'Rental']].forEach(function (opt) {
+      var on = setup.source === opt[0];
+      var b = button(opt[1], 'rcv-pick' + (on ? ' on' : ''), function () {
+        setup.source = opt[0];
+        S.showMessage('', 'info');
+        renderSetup();
+      });
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      wrap.appendChild(b);
+    });
+    return wrap;
+  }
+
+  function renderOwnedSetup(box) {
     box.appendChild(row('Item', setup.item ? setup.item.name : 'Choose item', chooseItem));
     var modes = el('div', 'rcv-row');
     modes.appendChild(el('div', 'rcv-label', 'Scan for each asset'));
@@ -230,23 +312,7 @@
       modes.appendChild(b);
     });
     box.appendChild(modes);
-    var locText = locating ? 'Scan where it\'s going'
-      : setup.location ? setup.location.code + (setup.location.name ? ' ' + setup.location.name : '')
-      : 'Not set';
-    var locExtra = null;
-    if (locating || setup.location) {
-      locExtra = button(locating ? 'Cancel' : 'Clear', 'rcv-link', function () {
-        // Cancel abandons the re-scan; only Clear drops the one already set.
-        if (!locating) { setup.location = null; }
-        locating = false;
-        renderSetup();
-      });
-    }
-    box.appendChild(row('Where it\'s going (optional)', locText, function () {
-      locating = true;
-      S.showMessage('', 'info');
-      renderSetup();
-    }, locExtra));
+    box.appendChild(locationNode());
     var tgtExtra = setup.target ? button('Clear target', 'rcv-link', function () {
       setup.target = null;
       renderSetup();
@@ -269,23 +335,44 @@
       style.appendChild(b);
     });
     box.appendChild(style);
-    box.appendChild(button('Start scanning', 'rcv-go', start));
-    box.appendChild(footer());
-    panel.appendChild(box);
   }
 
+  function locationNode() {
+    var locText = locating ? 'Scan where it\'s going'
+      : setup.location ? setup.location.code + (setup.location.name ? ' ' + setup.location.name : '')
+      : 'Not set';
+    var locExtra = null;
+    if (locating || setup.location) {
+      locExtra = button(locating ? 'Cancel' : 'Clear', 'rcv-link', function () {
+        // Cancel abandons the re-scan; only Clear drops the one already set.
+        if (!locating) { setup.location = null; }
+        locating = false;
+        renderSetup();
+      });
+    }
+    return row('Where it\'s going (optional)', locText, function () {
+      locating = true;
+      S.showMessage('', 'info');
+      renderSetup();
+    }, locExtra);
+  }
+
+  function scanMode() { return isRental() ? setup.line.scan_mode : setup.mode; }
+
   function start() {
-    if (!setup.item) {
+    if (isRental() ? !setup.line : !setup.item) {
       S.feedback('error');
-      S.showMessage(MESSAGES.needItem, 'error');
+      S.showMessage(isRental() ? MESSAGES.needRental : MESSAGES.needItem, 'error');
       return;
     }
     S.showMessage('', 'info');
     locating = false;
     running = true;
     already = null;
+    unnumbered = false;
+    unnumberedId = null;
     note = null;
-    loop = createLoop(setup.mode);
+    loop = createLoop(scanMode(), setup.source);
     render();
     refocus();
   }
@@ -323,6 +410,28 @@
     });
   }
 
+  function chooseLine() {
+    S.read(cfg.rentalLinesUrl, {}).then(function (answer) {
+      if (answer.need_name) { return; }
+      if (!answer.ok || !answer.lines.length) {
+        S.feedback('error');
+        S.showMessage(answer.ok ? MESSAGES.noRentals : answer.message, 'error');
+        return;
+      }
+      S.showMessage('', 'info');
+      S.choose(answer.lines.map(function (line) {
+        return {label: lineName(line) + ' (' + progress(line.received, line.expected).text + ')',
+                value: line};
+      }), function (line) {
+        setup.line = line;
+        renderSetup();
+        refocus();
+      });
+      panel.appendChild(button('Back', 'choice', function () { renderSetup(); refocus(); }));
+      refocus();
+    });
+  }
+
   function setupScan(code) {
     if (!locating) {
       S.feedback('error');
@@ -348,6 +457,7 @@
   // Skip does nothing while a scan or submit is in flight; a second tap must not skip the next step.
   function skip() {
     if (gate.busy()) { return; }
+    scanned = null;
     gate.run(function () { return handleStep(loop.skip()); });
     refocus();
   }
@@ -371,18 +481,61 @@
       render();
       return Promise.resolve({ok: false});
     }
-    return submit(act.payload);
+    if (isRental() && !act.payload.tag && !act.payload.serial) {
+      loop.reset();
+      unnumbered = true;
+      unnumberedId = unnumberedId || S.requestId();
+      render();
+      return Promise.resolve({ok: false});
+    }
+    return submit(act.payload, false);
   }
 
-  function submit(payload) {
-    var body = {item_id: setup.item.id, tag: payload.tag, serial: payload.serial,
+  function receiveUnnumbered() {
+    if (gate.busy()) { return; }
+    gate.run(function () { return submit({tag: null, serial: null}, true); });
+    refocus();
+  }
+
+  // Records a received rental. A label that did not print is not mentioned.
+  function rentalReceived(answer) {
+    setup.line.received = answer.received;
+    setup.line.expected = answer.expected;
+    last = {unit_id: answer.unit_id, code: answer.code, line: setup.line.id, scanned: scanned};
+    unnumberedId = null;
+    var waiting = !!answer.label && S.printerWaiting(answer.label);
+    note = {code: answer.code, waiting: waiting,
+            text: answer.label ? answer.code + (waiting ? ' is queued' : ' sent to printer')
+              : 'Last: ' + [answer.code, answer.tag, answer.serial].filter(Boolean).join(', '),
+            warning: answer.shared ? MESSAGES.shared : null};
+  }
+
+  function submit(payload, printLabel) {
+    var body = {tag: payload.tag, serial: payload.serial,
                 container_code: setup.location ? setup.location.code : null};
-    return S.write(cfg.receiveUrl, body).then(function (answer) {
-      loop.reset();
+    if (isRental()) {
+      body.line_id = setup.line.id;
+      body.print_label = printLabel;
+    } else {
+      body.item_id = setup.item.id;
+    }
+    var url = isRental() ? cfg.rentalReceiveUrl : cfg.receiveUrl;
+    return S.write(url, body, printLabel ? unnumberedId : null).then(function (answer) {
+      var refused = !answer.ok && !answer.already && !answer.need_name && !answer.fatal;
+      // A refused serial keeps the vendor tag, so the person can scan or skip the serial alone.
+      if (isRental() && refused && payload.tag && payload.serial) { loop.redo(); } else { loop.reset(); }
       if (answer.need_name || answer.fatal) { return {ok: false}; }
+      if (answer.ok && isRental()) {
+        rentalReceived(answer);
+        already = null;
+        unnumbered = false;
+        S.feedback('ok');
+        render();
+        return {ok: true};
+      }
       if (answer.ok) {
         done += 1;
-        last = {unit_id: answer.unit_id, code: answer.code};
+        last = {unit_id: answer.unit_id, code: answer.code, scanned: scanned};
         var waiting = S.printerWaiting(answer);
         note = {code: answer.code, waiting: waiting,
                 text: waiting ? answer.code + ' is queued' : answer.code + ' sent to printer'};
@@ -406,8 +559,11 @@
   // In BOTH mode the server checks the tag before it is held, so a bad tag is refused at the
   // tag step. If the check cannot reach the server the tag is held and receive decides.
   function scanStep(code) {
-    if (setup.mode !== 'BOTH' || loop.step() !== 'tag') { return handleStep(loop.scan(code)); }
-    return S.read(cfg.checkTagUrl, {tag: code}).then(function (answer) {
+    if (scanMode() !== 'BOTH' || loop.step() !== 'tag') { return handleStep(loop.scan(code)); }
+    var check = isRental()
+      ? S.read(cfg.rentalCheckUrl, {line_id: setup.line.id, step: 'tag', code: code})
+      : S.read(cfg.checkTagUrl, {tag: code});
+    return check.then(function (answer) {
       if (answer.need_name || answer.fatal) { return {ok: false}; }
       if (answer.ok || answer.message === S.messages.offline) {
         return handleStep(loop.scan(code));
@@ -418,14 +574,17 @@
       }
       S.feedback('error');
       S.showMessage(answer.message, 'error');
+      render();
       return {ok: false};
     });
   }
 
   function onScan(code) {
     return gate.run(function () {
+      scanned = code;
       if (!running) { return setupScan(code); }
-      if (already) { already = null; }
+      already = null;
+      unnumbered = false;
       return scanStep(code);
     });
   }
@@ -446,7 +605,7 @@
   function reprint(unitId, code) {
     guarded(cfg.reprintUrl, {unit_id: unitId}, function (answer) {
       var waiting = S.printerWaiting(answer);
-      note = {code: answer.code, waiting: waiting, text: 'Reprinting ' + (code || answer.code || 'label')};
+      note = {code: answer.code, waiting: waiting, text: (isRental() ? 'Printing ' : 'Reprinting ') + (code || answer.code || 'label')};
       already = null;
       S.feedback('ok');
       S.showMessage('', 'info');
@@ -462,8 +621,14 @@
   function undoLast() {
     if (!last) { return; }
     guarded(cfg.undoUrl, {unit_id: last.unit_id}, function (answer) {
-      done = Math.max(0, done - 1);
-      note = {code: null, waiting: false, text: last.code + ' undone. ' + answer.message};
+      if (last.line) {
+        // Choosing a rental again fetches a new copy of its line, so match by id.
+        if (setup.line && setup.line.id === last.line) { setup.line.received = answer.received; }
+      } else {
+        done = Math.max(0, done - 1);
+      }
+      note = {code: null, waiting: false, text: (last.code + ' undone. ' + answer.message).trim()};
+      if (last.scanned) { S.forgetScan(last.scanned); }
       last = null;
       S.feedback('ok');
       S.showMessage('', 'info');

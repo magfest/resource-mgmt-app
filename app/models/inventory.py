@@ -94,6 +94,59 @@ class InvContainer(db.Model):
                              backref="children")
 
 
+class InvRentalOrder(db.Model):
+    """One order from a rental vendor for one event.
+
+    vendor_key is the lowercased name with spaces collapsed. Orders sharing a key share
+    one spelling of vendor_name, because a vendor tag is unique only within that name.
+    """
+    __tablename__ = "inv_rental_orders"
+
+    id = db.Column(db.Integer, primary_key=True)
+    event_cycle_id = db.Column(
+        db.Integer, db.ForeignKey("event_cycles.id", name="fk_inv_rental_orders_event_cycle_id"),
+        nullable=False, index=True)
+    vendor_name = db.Column(db.String(128), nullable=False)
+    vendor_key = db.Column(db.String(128), nullable=False, index=True)
+    # The vendor's own order number.
+    reference = db.Column(db.String(128), nullable=True)
+    notes = db.Column(db.Text, nullable=True)
+    # A closed order is hidden from the scanner and refuses receipts.
+    closed_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by_user_id = db.Column(db.String(64), nullable=True)
+
+    event_cycle = db.relationship("EventCycle")
+    lines = db.relationship("InvRentalLine", back_populates="order", order_by="InvRentalLine.id")
+
+
+class InvRentalLine(db.Model):
+    """One kind of rented asset on an order: its item, model and expected count.
+
+    The received count is never stored; it is the line's assets that are not retired.
+    """
+    __tablename__ = "inv_rental_lines"
+
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(
+        db.Integer, db.ForeignKey("inv_rental_orders.id", name="fk_inv_rental_lines_order_id"),
+        nullable=False, index=True)
+    item_id = db.Column(
+        db.Integer, db.ForeignKey("supply_items.id", name="fk_inv_rental_lines_item_id"),
+        nullable=False)
+    model = db.Column(db.String(64), nullable=True)
+    expected_count = db.Column(db.Integer, nullable=False)
+    scan_mode = db.Column(db.String(8), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    order = db.relationship("InvRentalOrder", back_populates="lines")
+    item = db.relationship("SupplyItem")
+
+    __table_args__ = (
+        db.CheckConstraint("expected_count > 0", name="ck_inv_rental_lines_expected_positive"),
+    )
+
+
 class InvUnit(db.Model):
     """One serialized unit, such as a laptop or a whiteboard."""
     __tablename__ = "inv_units"
@@ -108,6 +161,10 @@ class InvUnit(db.Model):
     ownership = db.Column(db.String(16), nullable=False, default=INV_OWNERSHIP_OWNED)
     vendor_name = db.Column(db.String(128), nullable=True)
     rental_reference = db.Column(db.String(128), nullable=True)
+    rental_line_id = db.Column(
+        db.Integer, db.ForeignKey("inv_rental_lines.id", name="fk_inv_units_rental_line_id"),
+        nullable=True, index=True,
+    )
     current_container_id = db.Column(
         db.Integer,
         db.ForeignKey("inv_containers.id", name="fk_inv_units_current_container_id"),
@@ -124,6 +181,7 @@ class InvUnit(db.Model):
     imported_notes = db.Column(db.Text, nullable=True)
 
     item = db.relationship("SupplyItem")
+    rental_line = db.relationship("InvRentalLine")
     current_container = db.relationship("InvContainer")
     identifiers = db.relationship("InvUnitIdentifier", backref="unit",
                                   order_by="InvUnitIdentifier.id")

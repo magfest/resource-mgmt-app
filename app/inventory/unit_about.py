@@ -8,7 +8,7 @@ from app.inventory.last_check import check_word, latest_check_rows
 from app.inventory.people import actor_name, names_for
 from app.inventory.printing import local_when
 from app.inventory.tree import place_name, top_of, unplaced_text
-from app.inventory.unit_fields import unit_field_rows
+from app.inventory.unit_fields import model_number, unit_field_rows
 from app.models import InvMovement
 from app.models.constants import (
     INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAC, INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL,
@@ -62,6 +62,9 @@ def _owner_rows(unit) -> list[tuple[str, str]]:
     rows = [("Rented from", unit.vendor_name or "Vendor not recorded")]
     if unit.rental_reference:
         rows.append(("Rental reference", unit.rental_reference))
+    line = unit.rental_line
+    if line is not None and line.model and not model_number(unit):
+        rows.append(("Model", line.model))
     return rows
 
 

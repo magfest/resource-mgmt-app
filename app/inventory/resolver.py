@@ -96,7 +96,7 @@ def _entity(code: str) -> Resolution | None:
         container = db.session.query(InvContainer).filter_by(label_code=code).first()
         if container is not None:
             return Resolution(KIND_CONTAINER, code, container=container, prefix=prefix)
-    elif prefix == labels.PREFIX_ASSET:
+    elif prefix in (labels.PREFIX_ASSET, labels.PREFIX_RENTAL):
         found = _from_units(code, _units_with([INV_IDENT_FESTOPS_LABEL], {code}))
         if found:
             return found
@@ -119,7 +119,7 @@ def _resolve_label(code: str) -> Resolution | None:
         return None
     if row.status == INV_CODE_UNASSIGNED:
         # A printed label waiting for its first scan.
-        if row.prefix in labels.BINDABLE:
+        if row.prefix in labels.BIND_ON_SCAN:
             return Resolution(KIND_UNUSED, code, prefix=row.prefix)
         return Resolution(KIND_UNKNOWN, code, prefix=row.prefix,
                           refusal=labels.NOT_IN_USE.format(letter=row.prefix))

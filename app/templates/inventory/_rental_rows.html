@@ -1,0 +1,22 @@
+<p><strong>{{ count_text }}</strong>{% if q %} &middot; {{ rows|length }} matching "{{ q }}"{% endif %}</p>
+{% if rows %}
+<table class="responsive-cards">
+  <thead><tr><th>Print</th><th>R code</th><th>Vendor tag</th><th>Serial</th><th>Label</th><th>Received</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td data-label="Print">{% if r.code %}<input type="checkbox" name="unit_id" value="{{ r.unit_id }}" aria-label="Print a label for {{ r.code }}" style="width: 22px; height: 22px;">{% endif %}</td>
+      <td data-label="R code"><a href="{{ url_for('inventory.unit_page', unit_id=r.unit_id) }}">{{ r.code or 'No code' }}</a></td>
+      <td data-label="Vendor tag"{% if not r.tag %} class="blank"{% endif %}>{{ r.tag or '-' }}</td>
+      <td data-label="Serial"{% if not r.serial %} class="blank"{% endif %}>{{ r.serial or '-' }}</td>
+      <td data-label="Label"{% if not r.label %} class="blank"{% endif %}>{{ r.label or '-' }}</td>
+      <td data-label="Received">{{ r.received }} by {{ r.who }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% elif q %}
+<p class="muted">Nothing here matches. It may not be received yet, or it may be on another rental.</p>
+{% else %}
+<p class="muted">Nothing received yet.</p>
+{% endif %}

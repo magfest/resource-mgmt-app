@@ -30,7 +30,7 @@
 <p>Nothing to print.</p>
 {% endif %}
 {% if back_url or next_url %}
-<p class="mb-16">{% if next_url %}<a class="btn" href="{{ next_url }}">{{ next_label }}</a> {% endif %}{% if back_url %}<a href="{{ back_url }}">Back to the item</a>{% endif %}</p>
+<p class="mb-16">{% if next_url %}<a class="btn" href="{{ next_url }}">{{ next_label }}</a> {% endif %}{% if back_url %}<a href="{{ back_url }}">{{ back_label }}</a>{% endif %}</p>
 {% endif %}
 <ul>{% for s in specs|unique(attribute='code') %}<li><code>{{ s.code }}</code> {% if s.title %}{{ s.title }} {% endif %}{{ s.rows|map('last')|join(', ') }}{% if copies[s.code] > 1 %} <strong>x {{ copies[s.code] }}</strong>{% endif %}</li>{% endfor %}</ul>
 {% for layout, text in zpl.items() %}<textarea hidden data-zpl="{{ layout }}">{{ text }}</textarea>{% endfor %}

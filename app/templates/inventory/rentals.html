@@ -1,0 +1,45 @@
+{% extends "layout/base.html" %}
+{% block title %}Rentals - Inventory{% endblock %}
+{% block content %}
+<h1>Rentals</h1>
+<p class="muted">Each order lists what a vendor is sending. Every piece is scanned in at the Receive station.</p>
+{% if is_inv_admin %}
+<form method="post" action="{{ url_for('inventory.create_rental') }}" class="card mb-16">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <strong>Add a rental order</strong>
+  <div style="display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end;" class="mb-16">
+    <label style="flex: 1 1 180px;">Event
+      <select name="event_cycle_id" required>
+        {% for e in events %}<option value="{{ e.id }}"{% if e.id == default_event_id %} selected{% endif %}>{{ e.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label style="flex: 1 1 200px;">Vendor
+      <input type="text" name="vendor" required maxlength="128" list="rental-vendors" autocomplete="off">
+    </label>
+    <datalist id="rental-vendors">{% for v in vendors %}<option value="{{ v }}"></option>{% endfor %}</datalist>
+    <label style="flex: 1 1 160px;">Vendor's order number (optional)
+      <input type="text" name="reference" maxlength="128" autocomplete="off">
+    </label>
+    <label style="flex: 1 1 100%;">Notes (optional)
+      <textarea name="notes" rows="2"></textarea>
+    </label>
+  </div>
+  <button type="submit" class="btn btn-primary">Add order</button>
+</form>
+{% endif %}
+{% for order in orders %}
+<div class="card mb-16">
+  <a href="{{ url_for('inventory.rental_order', order_id=order.id) }}"><strong>{{ order.vendor_name }}{% if order.reference %}, order {{ order.reference }}{% endif %}</strong></a>
+  <span class="muted">{{ order.event_cycle.name }}{% if order.closed_at %} &middot; Closed{% endif %}</span>
+  <ul>
+  {% for line in order.lines %}
+    <li><a href="{{ url_for('inventory.rental_line', line_id=line.id) }}">{{ line.item.item_name }}{% if line.model %}, {{ line.model }}{% endif %}</a>: {{ counts[line.id] }}</li>
+  {% else %}
+    <li class="muted">Nothing added yet.</li>
+  {% endfor %}
+  </ul>
+</div>
+{% else %}
+<p class="muted">No rentals yet.</p>
+{% endfor %}
+{% endblock %}

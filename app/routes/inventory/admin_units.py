@@ -31,6 +31,7 @@ from app.inventory.printing import (
 from app.inventory.resolver import KIND_AMBIGUOUS, KIND_UNIT, resolve
 from app.inventory.unit_fields import (
     active_fields, details_line, model_number, parse_value, set_unit_value, unit_field_rows,
+    unit_model,
 )
 from app.inventory.last_check import (
     CHECK_FILTERS, CHECK_WORDS, check_filter, check_word, last_seen_dates,
@@ -182,7 +183,7 @@ def _unit_rows(units: list[InvUnit]) -> list[dict]:
 
 def _csv_rows(rows: list[dict]) -> list[list]:
     return [[r["unit"].name or "", r["number"] or "", r["unit"].item.item_name,
-             model_number(r["unit"]) or "", r["check_word"] or "Never",
+             unit_model(r["unit"]) or "", r["check_word"] or "Never",
              local_iso(r["checked_at"]) if r["checked_at"] else "",
              local_iso(r["seen_at"]) if r["seen_at"] else "",
              CONDITION_WORDS.get(r["unit"].condition, r["unit"].condition), r["where"],
@@ -427,6 +428,8 @@ def unit_set_item(unit_id: int):
     def change():
         if item is None or not item.is_active or not item.is_serialized:
             raise InventoryError("Pick an active item that is tracked as assets.")
+        if item.id != unit.item_id and unit.rental_line_id is not None:
+            raise InventoryError("This asset is on a rental, so its item cannot change.")
         if item.id != unit.item_id and current_allocation(unit.id) is not None:
             raise InventoryError(f"{unit_phrase(unit)} is allocated. "
                                  f"Release it before changing its item.")

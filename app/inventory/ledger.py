@@ -29,7 +29,7 @@ from app.models.constants import (
     INV_CONDITION_LOST, INV_CONDITION_REPAIR, INV_CONDITION_RETIRED,
     INV_ALIAS_LABEL, INV_CODE_ACTIVE, INV_CODE_ENTITY_CONTAINER, INV_CODE_ENTITY_UNIT,
     INV_DISCARD_REASONS, INV_IDENT_FESTOPS_LABEL, INV_IDENT_MAGFEST_TAG,
-    INV_IDENT_UNIQUE_KINDS, INV_IDENT_VENDOR_TAG, INV_OWNERSHIP_OWNED,
+    INV_IDENT_UNIQUE_KINDS, INV_IDENT_VENDOR_TAG, INV_OWNERSHIP_OWNED, INV_OWNERSHIP_RENTED,
 )
 
 # An owned asset's number is its A code, stored as a FESTOPS_LABEL identifier.
@@ -374,6 +374,8 @@ def replace_number(unit: InvUnit, kind: str, value: str, actor: Actor) -> InvUni
         raise InventoryError(str(error)) from error
     code = None
     if kind == INV_IDENT_FESTOPS_LABEL:
+        if unit.ownership == INV_OWNERSHIP_RENTED:
+            raise InventoryError("A rented asset keeps its R code.")
         code = labels.label_code(value)
         if code is None or code[0] != labels.PREFIX_ASSET:
             raise InventoryError(
@@ -459,9 +461,11 @@ def retire_received_unit(unit: InvUnit, actor: Actor) -> None:
 
 
 def add_unit(item, container, actor, identifiers: list[tuple[str, str]],
-             name: str | None = None) -> InvUnit:
+             name: str | None = None, rental_line=None) -> InvUnit:
     """Create a unit from (kind, value) identifiers, a name, or both.
 
+    A rental line makes the unit rented; its vendor is set before the identifiers,
+    because a vendor tag is checked against that vendor's other tags.
     A unit with no identifiers needs a name. The container may be None for
     gear that has not been shelved yet. A refusal raises InventoryError; the
     caller rolls back the partial unit.
@@ -478,6 +482,11 @@ def add_unit(item, container, actor, identifiers: list[tuple[str, str]],
     with savepoint():
         unit = InvUnit(item_id=item.id, current_container_id=container_id,
                        created_by_user_id=actor.user_id)
+        if rental_line is not None:
+            unit.ownership = INV_OWNERSHIP_RENTED
+            unit.rental_line_id = rental_line.id
+            unit.vendor_name = rental_line.order.vendor_name
+            unit.rental_reference = rental_line.order.reference
         db.session.add(unit)
         db.session.flush()
         set_unit_name(unit, name)

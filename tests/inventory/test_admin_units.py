@@ -1433,3 +1433,25 @@ def test_an_allocated_asset_cannot_change_item(client, alloc):
     assert db.session.get(InvUnit, unit.id).item_id == alloc.tv.id
     page = client.get(resp.headers["Location"]).get_data(as_text=True)
     assert "A001 is allocated. Release it before changing its item." in page
+
+
+def test_a_rented_asset_on_a_line_keeps_its_item(client, inv):
+    from app.inventory.rentals import add_line, create_order, receive_rental
+    from app.models import EventCycle
+    event = EventCycle(code="TST27", name="Test 2027", is_default=True, sort_order=1)
+    db.session.add(event)
+    db.session.flush()
+    line = add_line(create_order(event.id, "Vendor A", None, None, "test:invadmin"),
+                    inv.laptop, "Model X", 5, "TAG")
+    unit_id = receive_rental(line.id, ACTOR, tag="0001234")["unit_id"]
+    db.session.commit()
+    login(client, "test:invadmin")
+    refusal = "This asset is on a rental, so its item cannot change."
+    url = f"/inv/admin/units/{unit_id}"
+    page = client.get(url).get_data(as_text=True)
+    assert refusal in page and f"{url}/item" not in page
+    assert "beside the asset's R number" in page
+    assert "Model X" in client.get("/inv/admin/units?format=csv").get_data(as_text=True)
+    r = client.post(f"{url}/item", data={"item_id": inv.wap.id}, follow_redirects=True)
+    assert refusal in r.get_data(as_text=True)
+    assert db.session.get(InvUnit, unit_id).item_id == inv.laptop.id

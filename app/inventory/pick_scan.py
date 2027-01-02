@@ -437,6 +437,14 @@ def _scan(code: str | None, pick_code: str | None, tote_code: str | None,
     return answer
 
 
+def _asked_for(units, pick: InvPick | None) -> list[InvUnit]:
+    """The units that fill a line of the open order. Two vendors can share a tag number."""
+    if pick is None:
+        return []
+    lines = _lines(pick)
+    return [unit for unit in units if any(line.fills(unit) for line in lines)]
+
+
 def _resolved(resolution, code: str | None, pick: InvPick | None, tote_code: str | None,
               actor: Actor) -> dict:
     if resolution.kind == KIND_CONTAINER:
@@ -452,6 +460,9 @@ def _resolved(resolution, code: str | None, pick: InvPick | None, tote_code: str
         return _item_scan(item, pick, tote_code)
     if resolution.kind == KIND_AMBIGUOUS:
         if all(isinstance(c, InvUnit) for c in resolution.candidates):
+            wanted = _asked_for(resolution.candidates, pick)
+            if len(wanted) == 1:
+                return _unit_scan(wanted[0], pick, tote_code, actor)
             raise InventoryError(TWO_ASSETS)
         raise InventoryError(TWO_ITEMS)
     if resolution.kind == KIND_UNUSED:

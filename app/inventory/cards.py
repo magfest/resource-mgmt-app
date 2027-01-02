@@ -10,7 +10,7 @@ from app.inventory.describe import describe_actor, describe_movement, unit_tag
 from app.inventory.resolver import (
     KIND_CONTAINER, KIND_ITEM, KIND_UNIT, Resolution,
 )
-from app.inventory.unit_fields import unit_field_rows
+from app.inventory.unit_fields import model_number, unit_field_rows
 from app.inventory.printing import local_day
 from app.inventory.tree import display_name, path_text
 from app.models import (
@@ -78,6 +78,8 @@ def _unit_card(unit: InvUnit) -> dict:
     lines += _flag_lines(InvFlag.unit_id == unit.id)
     container = unit.current_container
     fields = [[field.name, text] for field, text in unit_field_rows(unit) if text]
+    if unit.rental_line and unit.rental_line.model and not model_number(unit):
+        fields.append(["Model", unit.rental_line.model])
     return {"title": unit.item.item_name, "tag": unit_tag(unit) or "",
             "numberless": unit_tag(unit) is None, "name": unit.name, "fields": fields, "notes": note.body if (note := latest_note(unit.id)) else None,
             "path": path_text(container) if container else "Not placed yet",

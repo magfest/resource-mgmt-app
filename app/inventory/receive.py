@@ -16,7 +16,7 @@ from app.inventory.ledger import (
 )
 from app.inventory.printing import (
     cancel_job, fields_for_unit, local_today, printer_for, printer_status,
-    request_label, unit_number,
+    request_label, unit_job_type, unit_number,
 )
 from app.inventory.resolver import KIND_CONTAINER, resolve
 from app.inventory.sign_in import SIGN_IN_CARD, is_card_code
@@ -25,8 +25,8 @@ from app.models import InvContainer, InvMovement, InvPrintJob, InvUnit, InvUnitI
 from app.models.constants import (
     INV_ACTION_ADD, INV_CONDITION_RETIRED, INV_JOB_CLAIMED, INV_JOB_FAILED,
     INV_JOB_SENT, INV_IDENT_FESTOPS_LABEL, INV_CODE_ENTITY_UNIT,
-    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_JOB_OWNED_UNIT,
-    INV_JOB_QUEUED, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, INV_OWNERSHIP_OWNED,
+    INV_IDENT_MAGFEST_TAG, INV_IDENT_SERIAL, INV_IDENT_VENDOR_TAG, INV_JOB_OWNED_UNIT,
+    INV_JOB_QUEUED, INV_JOB_SOURCE_BATCH, INV_JOB_SOURCE_SCAN, INV_OWNERSHIP_RENTED,
 )
 
 # zpl._field cuts text at 64 characters, and a label must never print a cut serial.
@@ -116,7 +116,7 @@ def label_job(unit: InvUnit, actor: Actor, client_request_id, printed_date=None,
                fields=None) -> InvPrintJob:
     number = unit_number(unit)
     return request_label(
-        INV_JOB_OWNED_UNIT, number, fields or fields_for_unit(unit), actor,
+        unit_job_type(unit), number, fields or fields_for_unit(unit), actor,
         INV_JOB_SOURCE_SCAN, printed_date=printed_date or local_today(), unit=unit,
         client_request_id=client_request_id)
 
@@ -140,6 +140,10 @@ def check_tag(tag: str) -> None:
         raise InventoryError(NOT_PRINTABLE)
     held = _active_holder(INV_IDENT_MAGFEST_TAG, normalize_code(tag))
     if held is not None:
+        raise AlreadyReceived(held)
+    # Taking a rental's vendor tag as an asset tag would make a second asset for one piece.
+    held = _active_holder(INV_IDENT_VENDOR_TAG, normalize_code(tag))
+    if held is not None and held.ownership == INV_OWNERSHIP_RENTED:
         raise AlreadyReceived(held)
     refusal = retired_tag_refusal(tag)
     if refusal:
@@ -272,22 +276,26 @@ def undo_message(unit_id: int) -> str:
     """What to tell the person after an undo: the label was stopped, or it may exist.
 
     FAILED counts as printed; a claim that timed out may have reached the printer.
+    Blank when no label was ever asked for, as with most rentals.
     """
-    collected = (db.session.query(InvPrintJob.id)
-                 .filter(InvPrintJob.unit_id == unit_id,
-                         InvPrintJob.status.in_(
-                             (INV_JOB_CLAIMED, INV_JOB_SENT, INV_JOB_FAILED)))
-                 .first())
-    return THROW_AWAY if collected is not None else LABEL_CANCELLED
+    statuses = {status for (status,) in
+                db.session.query(InvPrintJob.status).filter(InvPrintJob.unit_id == unit_id)}
+    if not statuses:
+        return ""
+    collected = statuses & {INV_JOB_CLAIMED, INV_JOB_SENT, INV_JOB_FAILED}
+    return THROW_AWAY if collected else LABEL_CANCELLED
 
 
 def reprint_unit(unit_id, actor: Actor, client_request_id=None) -> dict:
-    """Queue the unit's label again with the fields and date of its newest label."""
+    """Queue the unit's label again with the fields and date of its newest label.
+
+    A rented asset may never have had a label, so it always prints as it is now.
+    """
     unit = db.session.get(InvUnit, unit_id) if type(unit_id) is int else None
     if unit is None or unit.condition == INV_CONDITION_RETIRED:
         raise InventoryError("That asset is not in use, so it has no label to print.")
-    if unit.ownership != INV_OWNERSHIP_OWNED:
-        raise InventoryError("Only owned assets print from this station.")
+    if unit.ownership == INV_OWNERSHIP_RENTED:
+        return label_answer(unit, label_job(unit, actor, client_request_id))
     previous = (db.session.query(InvPrintJob).filter_by(unit_id=unit.id)
                 .order_by(InvPrintJob.id.desc()).first())
     job = label_job(
